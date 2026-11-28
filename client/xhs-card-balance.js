@@ -55,15 +55,42 @@ function contrastRatio(l1, l2) {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
 }
 
+const DECORATIVE_TEXT_SEL = [
+  '[data-xhs-decor]',
+  '[aria-hidden="true"]',
+  '.mo-giant-num',
+  '.vn-wm',
+  '.p5-no',
+  '[class*="wm"]',
+  '[class*="water"]',
+  '[class*="ghost"]',
+  '[class*="giant-num"]',
+].join(', ')
+
+function isDecorativeWatermark(el, cs, text) {
+  if (!el) return false
+  if (cs.pointerEvents === 'none') return true
+  if (el.closest(DECORATIVE_TEXT_SEL)) return true
+  const fs = parseFloat(cs.fontSize)
+  if (fs >= 64 && text.length <= 6 && !el.closest('h1, h2, h3, .cd-title, .cd-title-xl, .p1-title, .p4-big, .p7-title, .cd-metric-num')) {
+    return true
+  }
+  return false
+}
+
 function effectiveBackground(el, root) {
   let cur = el
   while (cur && cur.nodeType === 1) {
-    const bg = parseRgba(getComputedStyle(cur).backgroundColor)
-    if (bg && bg[3] >= 0.65) return { rgba: bg, owner: cur }
+    const cs = getComputedStyle(cur)
+    const bg = parseRgba(cs.backgroundColor)
+    if (bg && bg[3] >= 0.65) return { rgba: bg, owner: cur, unmeasurable: false }
+    if (cs.backgroundImage && cs.backgroundImage !== 'none') {
+      return { rgba: [0, 0, 0, 0], owner: cur, unmeasurable: true }
+    }
     if (cur === root) break
     cur = cur.parentElement
   }
-  return { rgba: [247, 247, 250, 1], owner: root }
+  return { rgba: [247, 247, 250, 1], owner: root, unmeasurable: false }
 }
 
 function buildContrastGuardCss(root, elements, paths) {
@@ -78,13 +105,15 @@ function buildContrastGuardCss(root, elements, paths) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   while (walker.nextNode()) {
     const node = walker.currentNode
-    if (!node.textContent.trim()) continue
+    const text = node.textContent.trim()
+    if (!text) continue
     const el = node.parentElement
     if (!el || seen.has(el) || el.closest('svg,style,script')) continue
     seen.add(el)
     const path = paths.get(el)
     if (!path) continue
     const cs = getComputedStyle(el)
+    if (isDecorativeWatermark(el, cs, text)) continue
     const fg = parseRgba(cs.color)
     if (!fg || fg[3] < 0.2) continue
     if (cs.webkitTextStrokeWidth && parseFloat(cs.webkitTextStrokeWidth) > 0 && fg[3] < 0.1) continue
@@ -92,6 +121,7 @@ function buildContrastGuardCss(root, elements, paths) {
     if (!rect.width || !rect.height) continue
     const fgLum = relativeLuminance(fg)
     const bgInfo = effectiveBackground(el, root)
+    if (bgInfo.unmeasurable) continue
     const hasOwnBg = bgInfo.owner !== root && bgInfo.owner !== p1Scene && !bgInfo.owner.matches('.ap-layout')
     const bgLum = relativeLuminance(bgInfo.rgba)
 
@@ -193,6 +223,7 @@ function validateXhsArtboard(root, main) {
     if (!el || seen.has(el) || el.closest('svg,style,script')) continue
     seen.add(el)
     const cs = getComputedStyle(el)
+    if (isDecorativeWatermark(el, cs, text)) continue
     const fs = parseFloat(cs.fontSize)
     if (fs > 0 && !el.closest('header,.cd-header,footer,.cd-footer,[class*="-tag"],[class*="-badge"],[class*="-no"],[class*="-pageno"]')) {
       minFontSize = Math.min(minFontSize, fs)
@@ -201,7 +232,7 @@ function validateXhsArtboard(root, main) {
       const fg = parseRgba(cs.color)
       if (fg && fg[3] >= 0.4) {
         const bgInfo = effectiveBackground(el, root)
-        if (contrastRatio(relativeLuminance(fg), relativeLuminance(bgInfo.rgba)) < 2.1) {
+        if (!bgInfo.unmeasurable && contrastRatio(relativeLuminance(fg), relativeLuminance(bgInfo.rgba)) < 2.1) {
           lowContrast = true
         }
       }
@@ -210,8 +241,12 @@ function validateXhsArtboard(root, main) {
   if (minFontSize < 15) violations.push('font_too_small')
   if (lowContrast) violations.push('low_contrast')
 
+  const isAlpine = Boolean(root.querySelector('.ap-layout'))
+  const hasVisibleContent = root.textContent.trim().length > 0 || Boolean(root.querySelector('img, svg:not([data-xhs-decor])'))
+  const ok = violations.length === 0
   return {
-    ok: violations.length === 0,
+    ok,
+    shouldFallback: !hasVisibleContent || (isAlpine && !ok),
     violations,
     metrics: {
       scrollWidth,
@@ -224,15 +259,19 @@ function validateXhsArtboard(root, main) {
 
 export function balanceXhsArtboard(root, sheet) {
   sheet.textContent = ''
-  const alpine = root.querySelector('.ap-layout')
-  const mainSelector = alpine ? '.xhs-artboard .cd-main' : '.xhs-artboard > .cd-main'
-  const main = root.querySelector(alpine ? '.cd-main' : ':scope > .cd-main')
+  const alpine = Boolean(root.querySelector('.ap-layout'))
+  const directMain = root.querySelector(':scope > .cd-main')
+  const main = directMain || root.querySelector('.cd-main')
+  const mainSelector = main
+    ? (directMain ? '.xhs-artboard > .cd-main' : '.xhs-artboard .cd-main')
+    : '.xhs-artboard > :not(.xhs-ambient-decor)'
+  const measureOverflow = () => Math.max(mainOverflow(main), root.scrollHeight - 1440)
   let fitRules = ''
-  if (mainOverflow(main) > 3) {
-    let smallestOverflow = mainOverflow(main)
-    for (const zoom of [0.95, 0.9, 0.85, 0.8, 0.75]) {
+  if (measureOverflow() > 3) {
+    let smallestOverflow = measureOverflow()
+    for (const zoom of [0.95, 0.9, 0.85, 0.8, 0.75, 0.7]) {
       sheet.textContent = mainSelector + ' {zoom:' + zoom + '}'
-      const overflow = mainOverflow(main)
+      const overflow = measureOverflow()
       if (overflow < smallestOverflow) {
         fitRules = sheet.textContent
         smallestOverflow = overflow
@@ -276,20 +315,29 @@ export function balanceXhsArtboard(root, sheet) {
   if (alpine && root.querySelector('.p1-scene, .p7-mountain, .p8-mountain, [class*="-mountain"], .p5-slope')) {
     return applyFinal(fitRules)
   }
+  const airyEditorial = Boolean(
+    root.querySelector('.mo-issue-bar, .mo-body-with-rail, .mo-letter-end, .ny-masthead, .ny-cols, .ed-asym, .ed-dropquote, .nb-paper'),
+  )
+  if (airyEditorial) {
+    return applyFinal(fitRules)
+  }
   const nodes = [...root.querySelectorAll('img,svg:not([data-xhs-decor])')]
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   const sizes = new Map()
   while (walker.nextNode()) {
     const node = walker.currentNode
-    if (!node.textContent.trim() || node.parentElement.closest('svg,style')) continue
+    const text = node.textContent.trim()
+    if (!text || node.parentElement.closest('svg,style')) continue
     nodes.push(node)
     const el = node.parentElement
-    const size = parseFloat(getComputedStyle(el).fontSize)
-    if (size >= 12 && size < 48 && el.textContent.trim().length >= 5 &&
+    const cs = getComputedStyle(el)
+    if (isDecorativeWatermark(el, cs, text)) continue
+    const size = parseFloat(cs.fontSize)
+    if (size >= 12 && size < 42 && text.length >= 5 &&
         !el.closest('header,.cd-header,footer,.cd-footer') && !el.style.fontSize) sizes.set(el, size)
   }
   let best = measure(root, nodes)
-  if (!best || best.score < 10000 || !sizes.size) {
+  if (!best || best.score < 16000 || !sizes.size) {
     return applyFinal(fitRules)
   }
   const maxOverflow = Math.max(1, best.overflow + 1)
@@ -300,12 +348,12 @@ export function balanceXhsArtboard(root, sheet) {
     (el.scrollHeight > el.clientHeight + 3 || el.scrollWidth > el.clientWidth + 3) &&
     /hidden|clip|auto|scroll/.test(getComputedStyle(el).overflow))
   let accepted = fitRules
-  for (const factor of [1.14, 1.28, 1.45, 1.65]) {
+  for (const factor of [1.12, 1.22]) {
     sheet.textContent = fitRules + [...sizes].map(([el, size]) =>
-      paths.get(el) + '{font-size:' + Math.min(56, size * factor) + 'px!important;line-height:1.42!important}'
+      paths.get(el) + '{font-size:' + Math.min(38, size * factor) + 'px!important;line-height:1.45!important}'
     ).join('\n')
     const next = measure(root, nodes)
-    if (mainOverflow(main) <= 3 && !hasNewClip() && next.overflow <= maxOverflow && next.score < best.score) {
+    if (measureOverflow() <= 3 && !hasNewClip() && next.overflow <= maxOverflow && next.score < best.score) {
       accepted = sheet.textContent
       best = next
     }
@@ -324,18 +372,18 @@ export function balanceXhsArtboard(root, sheet) {
     }
   }
   if (rowCandidates.size) {
-    for (const padding of [14, 24, 36, 50]) {
+    for (const padding of [12, 20, 28]) {
       const rules = [...rowCandidates].map(el => paths.get(el) + '{padding-block:' + padding + 'px!important}')
       sheet.textContent = textRules + '\n' + rules.join('\n')
       const next = measure(root, nodes)
-      if (mainOverflow(main) > 3 || next.overflow > maxOverflow || hasNewClip()) break
+      if (measureOverflow() > 3 || next.overflow > maxOverflow || hasNewClip()) break
       if (next.score < best.score) {
         accepted = sheet.textContent
         best = next
       }
     }
   }
-  if (best.score >= 25000) {
+  if (best.score >= 32000) {
     const flowContainers = elements.filter(el => {
       if (el.closest('header,.cd-header,footer,.cd-footer')) return false
       const cs = getComputedStyle(el)
@@ -347,7 +395,7 @@ export function balanceXhsArtboard(root, sheet) {
     })
     const baseRules = accepted
     for (const mode of [
-      'justify-content:center!important;align-content:center!important;align-items:center!important;',
+      'justify-content:center!important;align-content:center!important;',
       'justify-content:space-evenly!important;align-content:space-evenly!important;',
     ]) {
       const rules = flowContainers
@@ -356,7 +404,7 @@ export function balanceXhsArtboard(root, sheet) {
       if (!rules.length) continue
       sheet.textContent = baseRules + '\n' + rules.join('\n')
       const next = measure(root, nodes)
-      if (mainOverflow(main) <= 3 && next.overflow <= maxOverflow && !hasNewClip() && next.score < best.score) {
+      if (measureOverflow() <= 3 && next.overflow <= maxOverflow && !hasNewClip() && next.score < best.score) {
         accepted = sheet.textContent
         best = next
       }

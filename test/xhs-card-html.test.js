@@ -231,8 +231,8 @@ test('synthesizeCardHtml 为全部 8 种版式生成纵向自适应、高密度�
   const gridHtml = synthesizeCardHtml(samples.grid, { index: 2, total: 7 })
   assert.doesNotMatch(gridHtml, /高内聚模块设计|100% 就绪|ACTIVE/)
 
-  // 7 套内置视觉 Design Kit 原语全部就绪且可准确匹配
-  assert.equal(XHS_STYLE_KITS.length, 7)
+  // 9 套内置视觉 Design Kit 原语全部就绪且可准确匹配
+  assert.equal(XHS_STYLE_KITS.length, 9)
   assert.equal(resolveXhsStyleKit('像《纽约客》特稿混搭早期苹果印刷广告')?.id, 'newyorker')
   assert.equal(resolveXhsStyleKit('瑞士海报网格 × 编辑部荧光笔批注')?.id, 'swiss')
   assert.equal(resolveXhsStyleKit('像《Monocle》或《知日》编辑部专题')?.id, 'monocle')

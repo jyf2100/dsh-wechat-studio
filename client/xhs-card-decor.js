@@ -22,15 +22,24 @@ export const XHS_DECOR_SCOPES = Object.freeze([
   { id: 'none', label: '关闭装饰' },
 ])
 
-export function resolveAutoDecorPreset({ deckStyle = 'tech', designPrompt = '', artDirection = null } = {}) {
-  const text = `${designPrompt || ''} ${artDirection?.genre || ''} ${artDirection?.visualLanguage || ''}`
+function matchDecorFromText(text) {
+  if (!text) return ''
   if (/瑞士山岳|山岳铁路|alpine railway/i.test(text)) return 'none'
   if (/手账|备课本|笔记线条/i.test(text)) return 'none'
   if (/黑胶|唱片|vinyl|潮流.*zine/i.test(text)) return 'orbital-arc'
-  if (/工业.*说明书|工具说明书|工程实测|终端/i.test(text)) return 'blueprint-tech'
+  if (/工业.*说明书|工具说明书/i.test(text)) return 'blueprint-tech'
+  if (/工程实测|终端/i.test(text)) return 'silk-dots'
   if (/瑞士.*荧光笔|瑞士海报|大字报/i.test(text)) return 'swiss-grid'
-  if (/纽约客|复古.*报纸|专栏/i.test(text)) return 'editorial-frame'
-  if (/monocle|知日|日系.*杂志|暖纸/i.test(text)) return 'ink-wash'
+  if (/纽约客|复古.*报纸|苹果印刷|报纸分栏/i.test(text)) return 'editorial-frame'
+  if (/monocle|知日|日系.*杂志|暖纸|杂志画报/i.test(text)) return 'ink-wash'
+  return ''
+}
+
+export function resolveAutoDecorPreset({ deckStyle = 'tech', designPrompt = '', artDirection = null } = {}) {
+  const fromPrompt = matchDecorFromText(String(designPrompt || '').trim())
+  if (fromPrompt) return fromPrompt
+  const fromArt = matchDecorFromText(`${artDirection?.genre || ''} ${artDirection?.visualLanguage || ''}`.trim())
+  if (fromArt) return fromArt
   if (deckStyle === 'editorial') return 'ink-wash'
   if (deckStyle === 'bold') return 'orbital-arc'
   return 'silk-dots'

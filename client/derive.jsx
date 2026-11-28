@@ -964,7 +964,7 @@ function XhsArtboardShadow({ html, fallbackHtml = '', decorSvg = '', className, 
     }
     const balance = () => {
       let finalReport = balanceXhsArtboard(rootEl, balanceSheet)
-      if (finalReport && !finalReport.ok && fallbackHtml && fallbackHtml !== html && rootEl.dataset.fallbackApplied !== '1') {
+      if (finalReport?.shouldFallback && fallbackHtml && fallbackHtml !== html && rootEl.dataset.fallbackApplied !== '1') {
         rootEl.dataset.fallbackApplied = '1'
         if (fallbackStyleText) styleEl.textContent = fallbackStyleText
         const combinedFallback = decorSvg ? `${decorSvg}${fallbackHtml}` : fallbackHtml
@@ -1232,7 +1232,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
   // 配色主题与版式 HTML 完全正交：切换配色仅更新 --xhs-* CSS 变量，绝不覆盖卡片 HTML
   const switchStylePreset = presetId => {
-    updateTweaks({ preset: presetId, accent: '', surface: '' })
+    updateTweaks({ preset: presetId, accent: '', surface: '', cardBg: '' })
   }
 
   const appendRefImages = async (fileList, { max, currentCount, setter, label }) => {

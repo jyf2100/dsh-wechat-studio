@@ -1,0 +1,305 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import {
+  XHS_ARTBOARD_CSS,
+  resolveXhsThemeVars,
+  themeVarsToCssText,
+} from '../client/xhs-card-html.js'
+import { createArticle } from '../src/article.js'
+import { generateDerivative } from '../src/derive.js'
+import { Store } from '../src/store.js'
+import { buildXhsDeckPreviewHtml } from '../src/xhs-cli-export.js'
+import * as styleKits from '../src/xhs-style-kits.js'
+
+const {
+  XHS_DESIGN_STYLE_OPTIONS,
+  XHS_STYLE_KITS,
+  resolveXhsStyleKit,
+} = styleKits
+
+const CHROME_CANDIDATES = [
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+]
+const CHROME_BIN = CHROME_CANDIDATES.find(p => fs.existsSync(p)) || null
+const BALANCE_SRC = fs.readFileSync(new URL('../client/xhs-card-balance.js', import.meta.url), 'utf8')
+  .replace(/\bexport\s+function\s+balanceXhsArtboard/, 'function balanceXhsArtboard')
+
+test('Part 1 隔离：对比度守卫不涂黑大号水印与深色渐变白字，且不给纵向主区强加水平居中', { skip: !CHROME_BIN }, () => {
+  const vars = themeVarsToCssText(resolveXhsThemeVars({ deckStyle: 'editorial', tweaks: { preset: 'editorial' } }))
+  const monocleHtml = `
+    <div class="cd-header"><div class="mo-issue-bar"><span>MONOCLE ISSUE</span><span>02 / 08</span></div></div>
+    <div class="cd-main">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;position:relative">
+        <h1 class="cd-title">这次我跑了什么</h1>
+        <span id="wm-mo" class="mo-giant-num">02</span>
+        <span id="wm-custom" style="font-size:120px;font-weight:900;color:#EAE4DC;line-height:1">2.0</span>
+      </div>
+      <div class="mo-hairline-item"><p>第一项开放式留白内容</p></div>
+      <div style="background:linear-gradient(135deg,#141210,#2B2520);padding:22px;border-radius:12px">
+        <p id="grad-white" style="color:#FFFFFF;font-size:24px">深色渐变横幅上的白色结论文字</p>
+      </div>
+    </div>
+    <div class="cd-footer"><span>FIELD NOTES</span><span>02 / 08</span></div>
+  `
+  const vinylHtml = `
+    <div class="vn-wm">01</div>
+    <div class="cd-main">
+      <span class="vn-sticker">SIDE A · TRACK 01</span>
+      <h1 class="cd-title-xl">黑胶封面自绘版式</h1>
+      <p style="font-size:13px;color:var(--xhs-ink3)">33 RPM STEREO · MICRO LABEL ARCHIVE EDITION</p>
+    </div>
+  `
+  const nestedNotebookHtml = `
+    <div class="nb-paper" style="display:flex;flex-direction:column;flex:1;min-height:0;padding-top:32px;padding-bottom:24px">
+      <div class="cd-header"><span class="nb-stamp">实测手账</span><h2 class="cd-title">嵌套容器溢出自动缩放</h2></div>
+      <div class="cd-main" style="gap:28px">
+        ${Array.from({ length: 8 }, (_, i) => `<div class="nb-tape-note" style="padding:26px 24px"><strong style="font-size:30px">第 ${i + 1} 条手账批注</strong><p style="font-size:24px">在包裹了 .nb-paper 外层容器时，内部 .cd-main 依然应自动微缩防溢出，而不是跳过缩放触发回退。</p></div>`).join('')}
+      </div>
+      <div class="cd-footer"><span>手账页脚</span><span>03 / 07</span></div>
+    </div>
+  `
+  const brokenAlpineEnd = `
+    <div class="ap-layout p7-wrap" style="padding-bottom:0">
+      <div class="p7-mountain" style="height:480px"><svg viewBox="0 0 1080 480"><rect width="1080" height="480" fill="var(--alpine-blue)"/></svg></div>
+      <div class="cd-main p7-main" style="min-height:1100px"><h1 class="p7-title">压山越界尾页</h1></div>
+      <div class="cd-footer p7-foot" style="position:absolute;bottom:20px;left:64px;right:64px"><b>压进山里的 CTA</b></div>
+    </div>
+  `
+
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><style>
+    *{box-sizing:border-box} body{margin:0} .sec{width:1080px;height:1440px;position:relative}
+    ${XHS_ARTBOARD_CSS}
+  </style></head><body>
+    <section class="sec" id="s-mo"><style class="bal"></style><div class="xhs-artboard" style="${vars}">${monocleHtml}</div></section>
+    <section class="sec" id="s-vn"><style class="bal"></style><div class="xhs-artboard" style="${vars}">${vinylHtml}</div></section>
+    <section class="sec" id="s-nb"><style class="bal"></style><div class="xhs-artboard" style="${vars}">${nestedNotebookHtml}</div></section>
+    <section class="sec" id="s-ap"><style class="bal"></style><div class="xhs-artboard" style="${vars}">${brokenAlpineEnd}</div></section>
+    <pre id="out"></pre>
+    <script>
+      ${BALANCE_SRC}
+      window.addEventListener('load', () => {
+        const run = id => {
+          const sec = document.getElementById(id)
+          const ab = sec.querySelector('.xhs-artboard')
+          const bal = sec.querySelector('.bal')
+          const report = balanceXhsArtboard(ab, bal)
+          return { sec, ab, bal, report }
+        }
+        const mo = run('s-mo')
+        const vn = run('s-vn')
+        const nb = run('s-nb')
+        const ap = run('s-ap')
+        const moMain = mo.ab.querySelector('.cd-main')
+        document.getElementById('out').textContent = JSON.stringify({
+          wmMoColor: getComputedStyle(document.getElementById('wm-mo')).color,
+          wmCustomColor: getComputedStyle(document.getElementById('wm-custom')).color,
+          gradWhiteColor: getComputedStyle(document.getElementById('grad-white')).color,
+          moMainAlignItems: getComputedStyle(moMain).alignItems,
+          vnReport: vn.report,
+          nbReport: nb.report,
+          nbMainZoom: getComputedStyle(nb.ab.querySelector('.cd-main')).zoom,
+          apReport: ap.report,
+        })
+      })
+    </script>
+  </body></html>`
+
+  const tmpFile = path.join(os.tmpdir(), `xhs-style-isolation-${Date.now()}.html`)
+  try {
+    fs.writeFileSync(tmpFile, doc)
+    const dom = execFileSync(CHROME_BIN, [
+      '--headless=new', '--disable-gpu', '--no-sandbox', '--window-size=1080,1440',
+      '--virtual-time-budget=1500', '--dump-dom', `file://${tmpFile}`,
+    ], { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
+    const match = dom.match(/<pre id="out">([\s\S]*?)<\/pre>/)
+    assert.ok(match, 'Headless Chrome 应输出诊断 JSON')
+    const res = JSON.parse(match[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'))
+
+    // 1. 浅色大号水印严禁被刷成 #141824 (rgb(20, 24, 36))
+    assert.notEqual(res.wmMoColor, 'rgb(20, 24, 36)', '.mo-giant-num 大页码水印不应被对比度守卫刷成深黑')
+    assert.notEqual(res.wmCustomColor, 'rgb(20, 24, 36)', '自定义大字号水印不应被对比度守卫刷成深黑')
+    // 2. 深色渐变背景上的白字必须保持纯白，不能因 backgroundColor 透明被误刷成深黑
+    assert.equal(res.gradWhiteColor, 'rgb(255, 255, 255)', '深色渐变块内的白字不应被刷成深黑')
+    // 3. 纵向主区不应被强塞 align-items: center 破坏左对齐阅读流
+    assert.notEqual(res.moMainAlignItems, 'center', '.cd-main 不应被强加 align-items: center')
+    // 4. 非山岳风格（如含出血水印/13px 微标的黑胶页、手账页）绝不触发 shouldFallback 静默抹除
+    assert.equal(res.vnReport.shouldFallback, false, '非山岳风格出现出血水印或微字号时不应触发整卡兜底替换')
+    assert.equal(res.nbReport.shouldFallback, false, '手账风格不应触发整卡兜底替换')
+    assert.ok( parseFloat(res.nbMainZoom) < 1, `包裹在 .nb-paper 内的嵌套 .cd-main 溢出时应自动缩放，实际 zoom=${res.nbMainZoom}`)
+    // 5. 山岳风格坏尾页仍保持 shouldFallback === true 以回退受控山岳模板
+    assert.equal(res.apReport.ok, false)
+    assert.equal(res.apReport.shouldFallback, true, '山岳风格越界尾页仍应触发受控模板回退')
+  } finally {
+    fs.rmSync(tmpFile, { force: true })
+  }
+})
+
+test('Part 1 预览与导出：非山岳风格自定义 HTML 不会被 preview/export 脚本静默替换成通用兜底模板', { skip: !CHROME_BIN }, () => {
+  const previewHtml = buildXhsDeckPreviewHtml({
+    title: '非山岳防误伤测试',
+    deckStyle: 'editorial',
+    designPrompt: '像《Monocle》或《知日》编辑部专题：大面积暖纸留白',
+    cards: [
+      {
+        kind: 'cover',
+        heading: '写不好提示词也能剪视频',
+        lines: ['跑通三个 Skill'],
+        html: '<div class="vn-wm">01</div><div class="cd-main"><h1 class="cd-title">Monocle 专属自绘封面</h1><p style="font-size:13px">ISSUE 01 · ARCHIVE EDITION</p></div>',
+      },
+    ],
+  })
+  const srcdocMatch = previewHtml.match(/srcdoc="([^"]+)"/)
+  assert.ok(srcdocMatch, 'preview.html 应包含单卡 srcdoc')
+  const cardDoc = srcdocMatch[1]
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+
+  const tmpFile = path.join(os.tmpdir(), `xhs-preview-keep-${Date.now()}.html`)
+  try {
+    fs.writeFileSync(tmpFile, cardDoc)
+    const dom = execFileSync(CHROME_BIN, [
+      '--headless=new', '--disable-gpu', '--no-sandbox', '--window-size=1080,1440',
+      '--virtual-time-budget=1000', '--dump-dom', `file://${tmpFile}`,
+    ], { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
+    const renderedArtboard = dom.split('<script>')[0]
+    assert.match(renderedArtboard, /Monocle 专属自绘封面/, '真实浏览器运行后应保留 AI 精绘封面，不被替换为兜底模板')
+    assert.doesNotMatch(renderedArtboard, /左滑看实测/, '非山岳风格不应回退到 synthesizeCoverHtml 兜底文案')
+  } finally {
+    fs.rmSync(tmpFile, { force: true })
+  }
+})
+
+test('Part 2 风格辨识度：9 套预设风格全部具备独立 Style Kit、不串味匹配，且拥有差异化默认纸张与主色', () => {
+  const nonAutoStyles = XHS_DESIGN_STYLE_OPTIONS.filter(item => item.id !== 'auto')
+  assert.equal(nonAutoStyles.length, 9)
+  assert.equal(XHS_STYLE_KITS.length, 9)
+
+  // 1. 每套预设风格精准命中自己的 Style Kit，即使 artDirection 出现“专栏/特稿”也绝不串味到 newyorker
+  for (const style of nonAutoStyles) {
+    const kit = resolveXhsStyleKit(style.designPrompt, {
+      genre: '编辑部深度特稿专栏',
+      visualLanguage: '专栏特稿叙事排版',
+    })
+    assert.equal(kit?.id, style.id, `风格 ${style.id} 不应被 artDirection 串味匹配为 ${kit?.id}`)
+  }
+
+  // auto 模式下普通“编辑部专栏特稿”也不应误触发纽约客报纸刊头
+  assert.equal(resolveXhsStyleKit('', { genre: '编辑部深度特稿专栏' }), null)
+
+  // 2. 9 套风格的默认配色（纸张底色 --xhs-bg + 强调色 --xhs-accent）不再挤在同一个 #2563EB 科技蓝
+  const colorPairs = new Set()
+  for (const style of nonAutoStyles) {
+    const tweaks = styleKits.resolveStyleDefaultTweaks?.(style.designPrompt)
+    assert.ok(tweaks, `风格 ${style.id} 应提供专属默认 tweaks`)
+    const vars = resolveXhsThemeVars({ deckStyle: 'tech', tweaks })
+    colorPairs.add(`${vars['--xhs-bg']}|${vars['--xhs-accent']}`)
+  }
+  assert.ok(colorPairs.size >= 8, `9 套风格默认应具备至少 8 组互不相同的纸面+主色组合，实际仅 ${colorPairs.size} 组`)
+
+  // 3. 新增工程实测 (.tc-*) 与编辑部画报 (.ed-*) 原语就绪，手账 (.nb-paper) 保留暖纸底色，截图默认不强制 cover 裁边
+  for (const cls of ['.tc-term', '.tc-kpi-grid', '.tc-meter', '.ed-serif-hero', '.ed-asym', '.ed-dropquote', '.ind-frame']) {
+    assert.ok(XHS_ARTBOARD_CSS.includes(cls), `XHS_ARTBOARD_CSS 应内置 ${cls}`)
+  }
+  const nbPaperMatches = XHS_ARTBOARD_CSS.match(/\.nb-paper\s*\{/g) || []
+  assert.equal(nbPaperMatches.length, 1, '.nb-paper 不应存在后段同名覆盖定义')
+  assert.match(XHS_ARTBOARD_CSS, /\.cd-shot-img\s*\{[^}]*object-fit:\s*contain/s, '.cd-shot-img 默认应使用 contain 防止横版封面左右截断文字')
+})
+
+test('Part 2 提示词与生成落盘：Stage 2 按风格定制排版纪律，不再向手账/工业/工程报告强塞杂志细线与竖排侧栏', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-xhs-style-diff-'))
+  try {
+    const store = new Store(tmpDir)
+    const article = createArticle({
+      markdown: [
+        '# 剪辑提示词写不好，我把活交给了视频 Agent',
+        '第一段实测复盘正文，记录了用 AI 广告、口播剪辑、复刻爆款三个 Skill 完成视频剪辑的真实耗时与积分。',
+        '第二段补充说明：不会写提示词也能把八成体力活交给工具，自己保留最后两成审美拍板。',
+      ].join('\n\n'),
+    })
+    await store.update(s => {
+      s.articles.push(article)
+      s.currentId = article.id
+    })
+    const blockId = article.blocks[0].id
+
+    const capturedSystems = new Map()
+    for (const styleId of ['notebook', 'manual', 'tech', 'newyorker']) {
+      const option = XHS_DESIGN_STYLE_OPTIONS.find(item => item.id === styleId)
+      const stage1 = `<xhs-meta>${JSON.stringify({
+        deckStyle: 'tech',
+        tweaks: { preset: 'tech' },
+        artDirection: { genre: '工具实测专栏特稿', visualLanguage: '清晰层级', rhythm: '起承转合', endMood: 'light' },
+        title: '剪辑提示词交给视频Agent',
+        body: '这是一段符合字数要求的小红书笔记正文，详细拆解三个视频剪辑工作流的使用体验与真实实测结果，方便不会写提示词的朋友直接参考复用。'.repeat(2),
+        tags: ['AI剪辑', '视频Agent', '实测'],
+        cards: [
+          { kind: 'cover', layoutArchetype: 'hero', heading: '剪辑交给Agent', lines: ['三个Skill实测'], source: [blockId] },
+          { kind: 'steps', layoutArchetype: 'flow', heading: '三步出片', lines: ['上传素材', '自动成片', '微调字幕'], source: [blockId] },
+          { kind: 'metrics', layoutArchetype: 'kpi', heading: '耗时对比', lines: ['5分钟出片', '零重写提示词'], source: [blockId] },
+          { kind: 'list', layoutArchetype: 'points', heading: '新能力盘点', lines: ['记住资产', '导出剪映'], source: [blockId] },
+          { kind: 'end', layoutArchetype: 'end', heading: '今晚试试', lines: ['收藏备用'], source: [] },
+        ],
+      })}</xhs-meta>`
+
+      const llm = {
+        prepareCall() {
+          return {
+            config: {},
+            async *stream({ system, messages }) {
+              const task = messages[0].source?.task
+              if (task === 'derive-xhs') {
+                yield { type: 'text-delta', text: stage1 }
+              } else {
+                capturedSystems.set(styleId, system)
+                const user = JSON.parse(messages[0].content[0].text)
+                const page = user.targetCards?.[0]?.page || user.page || 1
+                yield { type: 'text-delta', text: `<xhs-card page="${page}"><div class="p-${styleId}-${page}"><h2>第${page}页</h2></div></xhs-card>` }
+              }
+              yield { type: 'finish', reason: { kind: 'stop' } }
+            },
+          }
+        },
+      }
+      const services = {
+        llm,
+        agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) },
+      }
+      const ctx = { get: name => services[name] ?? null }
+      const rec = await generateDerivative(ctx, store, {
+        id: article.id,
+        platform: 'xhs',
+        designPrompt: option.designPrompt,
+        confirmOverwrite: true,
+      })
+
+      // 即使 Stage 1 惯性输出了 tweaks.preset = "tech"，生成结果仍应带上该风格的标志性默认纸面与主色
+      if (styleId === 'newyorker') {
+        assert.notEqual(rec.payload.tweaks?.accent, '#2563EB')
+        assert.ok(rec.payload.tweaks?.surface, '纽约客风格应带上暖报刊纸底色')
+      }
+      if (styleId === 'notebook') {
+        assert.equal(rec.payload.tweaks?.accent, '#C83E31', '红笔手账风格默认主色应为红笔色')
+      }
+    }
+
+    // 手账、工业说明书、工程实测报告的 Stage 2 提示词不应再被强塞“开放式杂志排版”与“writing-mode: vertical-rl”
+    for (const styleId of ['notebook', 'manual', 'tech']) {
+      const sys = capturedSystems.get(styleId) || ''
+      assert.doesNotMatch(sys, /优先采用开放式杂志排版/, `${styleId} 不应被强制要求采用开放式杂志排版`)
+      assert.doesNotMatch(sys, /writing-mode:\s*vertical-rl/, `${styleId} 不应被诱导添加杂志竖排侧栏`)
+    }
+    assert.match(capturedSystems.get('tech') || '', /\.tc-term/, '工程实测报告应注入 .tc-term 终端原语指导')
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})

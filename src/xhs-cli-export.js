@@ -168,7 +168,7 @@ ${BALANCE_SCRIPT_SRC}
   var run = function () {
     try {
       var report = balanceXhsArtboard(root, sheet)
-      if (report && !report.ok && fallbackHtml && !fallbackUsed) {
+      if (report && report.shouldFallback && fallbackHtml && !fallbackUsed) {
         fallbackUsed = true
         if (mainStyle) mainStyle.textContent = fallbackCss
         root.innerHTML = fallbackHtml

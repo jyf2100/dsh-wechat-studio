@@ -158,7 +158,7 @@ async function prepareHtmlArtboard(card, opts, animations) {
     const balanceSheet = document.createElement('style')
     host.appendChild(balanceSheet)
     let finalReport = balanceXhsArtboard(artboard, balanceSheet)
-    if (finalReport && !finalReport.ok && card?.html) {
+    if (finalReport?.shouldFallback && card?.html) {
       const fallbackHtml = synthesizeCardHtml(card, opts)
       if (fallbackHtml && fallbackHtml !== html) {
         styleEl.textContent = buildCardStyleText({ customCss: opts.customCss || '', pageCss: '' })

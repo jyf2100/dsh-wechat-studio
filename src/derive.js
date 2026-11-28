@@ -26,7 +26,7 @@ import { feishuImageUrls, markdownImageDestinations } from './markdown-images.js
 import { readSettings } from './settings.js'
 import { readStyleState } from './writing-style.js'
 import { alpineReferenceFor } from './xhs-alpine-layouts.js'
-import { resolveXhsStyleKit } from './xhs-style-kits.js'
+import { resolveStyleDefaultTweaks, resolveXhsStyleKit } from './xhs-style-kits.js'
 
 const MAX_DERIVE_INPUT_CHARS = 30_000
 const XHS_BLUEPRINT_MAX_TOKENS = 6144
@@ -318,11 +318,19 @@ function parseTagAttrsSimple(rawAttrs) {
   return attrs
 }
 
-const XHS_LAYOUT_RULE = [
-  '- 反“方方正正”与反“框套框”铁律：不要把每段文字都塞进带边框的圆角白盒子里！优先采用开放式杂志排版（直接排在画布底色上，用 1px solid var(--xhs-line) 细分割线、大幅呼吸留白、巨型浅色序号、非对称栏宽如 0.32fr 0.68fr、左侧竖排装饰栏 writing-mode: vertical-rl、或内联 SVG 轻图表/进度条/手绘下划线来划分层级），避免机械的“卡片框里再套小方框”；严禁臆造 ACTIVE / 100% 就绪 / SUMMARY / 效率拉满 等原文没有的假仪表盘水词。',
-  '- 空间填充与尾页色调适配：画布外层 .xhs-artboard 为 1080×1440 竖向 flex 容器（.cd-header + .cd-main + .cd-footer），.cd-main 使用 flex: 1 自然舒展，底部页脚稳固不溢出；尾页（end）严格按 artDirection.endMood 匹配整套气质（light 浅底留白 / tint 浅底便签 / split 区块分割 / 仅硬核极客题材选 dark 并显式设 background: var(--xhs-dark)），严禁默认千篇一律暗黑尾页。',
-  '- 1080×1440 强制字号、行高与精炼 CSS 规范：严禁使用 12px–16px 网页小字！主标题 52px–70px（line-height: 1.18），区块小标题 26px–36px（line-height: 1.3），正文说明 22px–26px（line-height: 1.48），角标/注脚 18px–21px（无单位 line-height）；装饰线、分割线与水印严禁遮挡或贯穿正文文字；深色底区块（background: var(--xhs-dark)）内部所有文字必须显式设为浅色（#FFFFFF 或 rgba(255,255,255,0.86)）；单页 <xhs-page-style> 请精炼控制在 800–2200 字符内（严禁超过 3800 字符），避免超预算触发兜底模板。',
-].join('\n')
+const MEDIUM_DRIVEN_STYLE_IDS = new Set(['alpine', 'notebook', 'manual', 'tech', 'vinyl', 'newyorker', 'swiss'])
+
+function buildXhsLayoutRule(styleKit = null) {
+  const kitId = styleKit?.id || ''
+  const skeletonLine = MEDIUM_DRIVEN_STYLE_IDS.has(kitId)
+    ? `- 媒介骨相优先铁律（最高排版优先级）：严格执行上方「${styleKit.name}」原语包的物理容器与边框语言（如手账必须用 .nb-paper 横线稿纸与微倾便利贴、工业说明书必须用 .ind-frame 硬框与规格格、工程报告必须用 .tc-term 终端窗与指标条、报纸必须用双线报头与竖线分栏），切勿退化成千篇一律的“开放式 1px 细线 + 01/02/03 列表 + 竖排侧栏”；严禁臆造 ACTIVE / 100% 就绪 / SUMMARY / 效率拉满 等原文没有的假水词。`
+    : '- 反“框套框”与编辑部呼吸感铁律：不要把每段文字都机械塞进圆角白盒子里！优先采用开放式杂志排版（直接排在画布底色上，用细分割线、大幅呼吸留白、非对称栏宽如 0.34fr 0.66fr 或内联 SVG 轻图表来划分层级；若使用大号装饰水印数字，必须加 opacity: 0.12 且避开主标题字区），严禁臆造 ACTIVE / 100% 就绪 / SUMMARY / 效率拉满 等原文没有的假仪表盘水词。'
+  return [
+    skeletonLine,
+    '- 空间填充与尾页色调适配：画布外层 .xhs-artboard 为 1080×1440 竖向 flex 容器（.cd-header + .cd-main + .cd-footer 或风格专属全高容器），主内容区使用 flex: 1 自然舒展，底部页脚稳固不溢出；尾页（end）严格按 artDirection.endMood 匹配整套气质（light 浅底留白 / tint 浅底便签 / split 区块分割 / 仅硬核极客或黑胶海报选 dark 并显式设 background: var(--xhs-dark)），严禁默认千篇一律暗黑尾页。',
+    '- 1080×1440 强制字号、行高与精炼 CSS 规范：严禁使用 12px–16px 网页小字！主标题 52px–70px（line-height: 1.18），区块小标题 26px–36px（line-height: 1.3），正文说明 22px–26px（line-height: 1.48），角标/注脚 18px–21px（无单位 line-height）；配图避免把横版截图硬塞进高窄 cover 框裁掉两侧文字（优先 object-fit: contain 或自然宽高比框）；深色底区块内部所有文字必须显式设为浅色（#FFFFFF 或 rgba(255,255,255,0.86)）；单页 <xhs-page-style> 请精炼控制在 800–2200 字符内（严禁超过 3800 字符），避免超预算触发兜底模板。',
+  ].join('\n')
+}
 
 function sanitizeModelPageCss(rawCss) {
   const clean = sanitizeXhsCss(rawCss, { maxChars: DERIVE_LIMITS.xhs.pageCss })
@@ -494,7 +502,7 @@ function buildXhsBatchCardsPrompt({ article, prepared, deck, batchIndices, userI
       hasRefs
         ? '- 视觉参考图（高优先级）：只使用本页 referenceImageIds 指定的参考图，优先还原其构图比例、排版层级、装饰线条、边框圆角与信息区块组织方式，再处理页面差异化，不得为了差异化牺牲参考图的关键视觉结构。若参考图为单列纵向布局，禁止改成左右分栏；主要区域的上下顺序和层级关系必须保持一致，不得新增或删除主要区域。具体装饰图标必须使用内联 SVG/CSS 还原同类造型，不得用 emoji 或普通文本字符随意替代；禁止把其他页面的专属构图复制过来，不要照抄参考图中的文字或品牌名。'
         : '',
-      XHS_LAYOUT_RULE,
+      buildXhsLayoutRule(styleKit),
       '- 色彩正交铁律：品牌主色必须使用 var(--xhs-accent)、var(--xhs-tint)、var(--xhs-accent-line) 等主题变量。优先保持参考图的明暗关系与中性色（黑/白/灰），参考图中本身为黑/白/灰的框体不要改写成 var(--xhs-dark) 或其他主题色；小面积多彩装饰图标可用独立的 --ref-* CSS 变量还原参考色，不要强行映射成品牌主色。',
       `- 单页 <xhs-card page="N"> 内部 HTML ≤ ${DERIVE_LIMITS.xhs.cardHtml} 字符，可选 <xhs-page-style page="N"> ≤ ${DERIVE_LIMITS.xhs.pageCss} 字符。`,
       '- 禁止 <script>、<style>、<iframe>、on* 事件属性、@import、外部 url(...) 与 position: fixed。',
@@ -563,7 +571,7 @@ function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardInde
         ? `禁止与整套卡片中任意其他页的 DOM 排版拓扑重复（已有页面拓扑摘要：${forbiddenTopologies.join(' ; ')}），必须换一种截然不同的视觉版式结构。`
         : '',
       '- 色彩正交铁律：品牌主色必须使用 var(--xhs-*) CSS 变量。优先保持参考图的明暗关系与中性色（黑/白/灰），参考图中本身为黑/白/灰的框体不要改写成 var(--xhs-dark) 或其他主题色；小面积多彩装饰图标可用独立的 --ref-* CSS 变量还原参考色。',
-      XHS_LAYOUT_RULE,
+      buildXhsLayoutRule(styleKit),
       '只使用母稿 blocks 与当前页已有的真实信息，不编造新数字或外部 URL。',
       `- 输出格式：可选 <xhs-page-style page="${cardIndex + 1}">（≤ ${DERIVE_LIMITS.xhs.pageCss} 字符）+ 必填 <xhs-card page="${cardIndex + 1}" kind="${targetCard.kind}">（≤ ${DERIVE_LIMITS.xhs.cardHtml} 字符）。不要包裹外层 .xhs-artboard，不要输出 <script>/<iframe>/on*。`,
     ].filter(Boolean).join('\n'),
@@ -1127,11 +1135,18 @@ export async function generateDerivative(ctx, store, {
   let stage1Persisted = false
   if (platform === 'xhs') {
     const activeStyleKit = resolveXhsStyleKit(prepared.designPrompt, normalized.artDirection)
+    const styleDefaultTweaks = prepared.designPrompt
+      ? resolveStyleDefaultTweaks(prepared.designPrompt, normalized.artDirection)
+      : null
+    const mergedStyleTweaks = styleDefaultTweaks
+      ? { ...(normalized.tweaks || {}), ...styleDefaultTweaks }
+      : normalized.tweaks
     const normalizedCards = activeStyleKit?.id === 'alpine'
       ? normalized.cards.map(c => (c?.kind === 'cover' ? { ...c, imageUrl: '' } : c))
       : normalized.cards
     const withPrompt = {
       ...normalized,
+      ...(mergedStyleTweaks ? { tweaks: mergedStyleTweaks } : {}),
       cards: normalizedCards,
       ...(prepared.designPrompt ? { designPrompt: prepared.designPrompt } : {}),
     }
