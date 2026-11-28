@@ -6,6 +6,7 @@ import * as B from './banner.js'
 import { DEFAULT_GALLERY_LABEL, galleryColors, isGalleryOpening, parseGalleryBlock } from '../../src/gallery.js'
 import { parseVideoCardLines, renderVideoCardHtml } from '../../src/video-card.js'
 import { normalizeEndMark, renderEndMarkHtml } from '../../src/end-mark.js'
+import { normalizeImageFrame, renderTabImageHtml } from '../../src/image-frame.js'
 
 const theme = (name, main, soft, tint, line, mark) => ({ name, main, soft, tint, line, mark })
 // 15 套配色：main 主色 / soft 浅底 / tint 色块 / line 线条 / mark 荧光笔
@@ -296,7 +297,10 @@ function callout(kind, textHtml, T) {
 
 const isPlainAlt = alt => ['image', 'img', '图片'].includes(alt.toLowerCase())
 
-function image(src, alt, T) {
+function image(src, alt, T, imageFrame = 'default') {
+  if (imageFrame === 'tab') {
+    return renderTabImageHtml({ src, alt, theme: T, captionHtml: note => caption(esc(note), T, 10, 0) })
+  }
   const fr = { mag: 'border-radius:0;', min: 'border-radius:0;', geek: `border-radius:6px;border:1px solid ${BORDER};box-sizing:border-box;`, bold: 'border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,0.10);' }[T.st] ?? 'border-radius:8px;'
   if (T.st === 'neo') {
     const cap = alt && !isPlainAlt(alt) ? caption(esc(alt), T, 14, 0) : ''
@@ -1260,6 +1264,7 @@ function render(md, T, meta, stat = null) {
   stat = stat ?? {}
   const pill = get(meta, 'h2', 'part') === 'pill' && T.st === 'std'
   const autocap = !['off', 'false', 'no'].includes(get(meta, 'caption', 'auto').toLowerCase())
+  const imageFrame = normalizeImageFrame(get(meta, 'image_frame', 'default'), 'default')
   const para = [], st8 = { media: false }
   const emit = (h, media = false) => { out.push(h); st8.media = media }
   const flush = () => {
@@ -1356,7 +1361,32 @@ function render(md, T, meta, stat = null) {
       if ((g(mi, 3) || '').toLowerCase() === 'long') {
         bump(stat, '滑动卡')
         emit(dashedBox(mi[1] && mi[1].toLowerCase() !== 'image' ? imageAlt(mi[1]) : '滑动查看长图', 'image', `<img src="${mi[2]}" style="display:block;width:100%;"/>`, T, 420), true)
-      } else emit(image(mi[2], imageAlt(mi[1]), T), true)
+      } else {
+        let altText = imageAlt(mi[1])
+        let absorbedCaption = false
+        if (imageFrame === 'tab' && (!altText || isPlainAlt(altText))) {
+          let j = i + 1
+          while (j < lines.length && !strip(lines[j])) j++
+          if (j < lines.length) {
+            const nextLine = strip(lines[j])
+            const afterNext = j + 1 < lines.length ? strip(lines[j + 1]) : ''
+            if (nextLine.startsWith('^') && !afterNext) {
+              altText = strip(nextLine.slice(1))
+              bump(stat, '图注')
+              i = j
+              absorbedCaption = true
+            } else if (autocap && !afterNext && len(nextLine) <= 46 && !CAP_END.includes(ix(nextLine, -1))
+              && !/^(?:#|>|[-*+]\s|\d+[.)、]\s|```|~~~|!\[|<|\|)/.test(nextLine)
+              && !re(String.raw`\*\*|==|\+\+|^[「“\"]`).search(nextLine)) {
+              altText = nextLine
+              bump(stat, '图注')
+              i = j
+              absorbedCaption = true
+            }
+          }
+        }
+        emit(image(mi[2], altText, T, imageFrame), !absorbedCaption)
+      }
       i++; continue
     }
     const ml = LI_RE.match(ln)
@@ -1671,7 +1701,7 @@ const jsonCopy = v => JSON.parse(JSON.stringify(v))
  * @param {{banner?: object, style?: string, theme?: string, studioOptions?: object, outro?: 'true'|'false', brandAuthor?: string, brandSlogan?: string, name?: string}} [options]
  * @returns {{html: string, report: string, filename: string}} 页面、自查报告（原脚本打印的内容）、原脚本会写出的文件名。
  */
-export function renderPage(source, { banner: bannerSpec, style: argStyle, theme: argTheme, studioOptions, outro, endMark, brandAuthor, brandSlogan, name = 'article.md' } = {}) {
+export function renderPage(source, { banner: bannerSpec, style: argStyle, theme: argTheme, studioOptions, outro, endMark, imageFrame, brandAuthor, brandSlogan, name = 'article.md' } = {}) {
   WARN = []
   if (!Object.hasOwn(STYLES, argStyle)) argStyle = undefined
   if (!Object.hasOwn(THEMES, argTheme)) argTheme = undefined
@@ -1682,6 +1712,7 @@ export function renderPage(source, { banner: bannerSpec, style: argStyle, theme:
   Object.assign(meta, brand)
   if (outro !== undefined && outro !== null) meta.outro = outro
   if (endMark !== undefined && endMark !== null) meta.end_mark = normalizeEndMark(endMark, 'none')
+  if (imageFrame !== undefined && imageFrame !== null) meta.image_frame = normalizeImageFrame(imageFrame, 'default')
   const m = re(String.raw`^#\s+(.+)$`, 'm').search(md)
   const base = name.split(/[\\/]/).pop()
   const dot = base.lastIndexOf('.')
@@ -1766,7 +1797,7 @@ export function renderSvgCard(kind, title, lines, { style = 'std', theme = 'oran
 /**
  * 渲染可直接推送到微信公众号草稿箱的 HTML 片段（与预览页「复制全文 / 推送草稿箱」一致）。
  */
-export function renderFragment(source, { banner: bannerSpec, style: argStyle, theme: argTheme, outro, endMark, brandAuthor, brandSlogan, avatarUrl = '', name = 'article.md' } = {}) {
+export function renderFragment(source, { banner: bannerSpec, style: argStyle, theme: argTheme, outro, endMark, imageFrame, brandAuthor, brandSlogan, avatarUrl = '', name = 'article.md' } = {}) {
   WARN = []
   if (!Object.hasOwn(STYLES, argStyle)) argStyle = undefined
   if (!Object.hasOwn(THEMES, argTheme)) argTheme = undefined
@@ -1777,6 +1808,7 @@ export function renderFragment(source, { banner: bannerSpec, style: argStyle, th
   Object.assign(meta, brand)
   if (outro !== undefined && outro !== null) meta.outro = outro
   if (endMark !== undefined && endMark !== null) meta.end_mark = normalizeEndMark(endMark, 'none')
+  if (imageFrame !== undefined && imageFrame !== null) meta.image_frame = normalizeImageFrame(imageFrame, 'default')
   const m = re(String.raw`^#\s+(.+)$`, 'm').search(md)
   const base = String(name || '').split(/[\\/]/).pop()
   const dot = base.lastIndexOf('.')

@@ -1299,6 +1299,7 @@ export async function promoteBag({
     }
     if (state.lastLayoutPreferences) article.layoutPreferences = { ...state.lastLayoutPreferences }
     if (state.lastEndMark) article.endMark = state.lastEndMark
+    if (state.lastImageFrame) article.imageFrame = state.lastImageFrame
 
     const feishuUrls = feishuImageUrls(article.blocks)
     if (feishuUrls.length) {

@@ -32,7 +32,7 @@ import {
   resolveCoverStyle,
   saveCustomCoverStyle,
 } from './custom-cover-styles.js'
-import { END_MARK_STYLE_IDS, normalizeEndMark, STYLES, THEMES, detectionText, renderLayout, resolveLayoutPreferences } from './layout.js'
+import { END_MARK_STYLE_IDS, IMAGE_FRAME_STYLE_IDS, normalizeEndMark, normalizeImageFrame, STYLES, THEMES, detectionText, renderLayout, resolveLayoutPreferences } from './layout.js'
 import { applyRule, buildInsights, EXPERIMENT_RESULTS, importData, INSIGHTS_EMPTY, previewRule } from './insights.js'
 import { Pipeline } from './pipeline.js'
 import { runPreflight } from './preflight.js'
@@ -653,6 +653,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
     banner: bannerView(article),
     followCard: article.followCard === true,
     endMark: normalizeEndMark(article.endMark, 'horizon'),
+    imageFrame: normalizeImageFrame(article.imageFrame, 'tab'),
     layoutPreferences: article.layoutPreferences ?? null,
     effectiveLayoutPreferences,
     derivatives: derivativesView(article),
@@ -945,10 +946,11 @@ export async function route(deps, req, res) {
       const studioOptions = {
         banner: bannerView(article), followCard: article.followCard === true,
         endMark: normalizeEndMark(article.endMark, 'horizon'),
+        imageFrame: normalizeImageFrame(article.imageFrame, 'tab'),
         layoutPreferences: article.layoutPreferences ?? null,
       }
       const { html, report } = await renderLayout(toMarkdown(article), {
-        ...resolveLayoutPreferences(settings, article), banner, followCard: studioOptions.followCard, endMark: studioOptions.endMark, brand: settings.brand, studioOptions,
+        ...resolveLayoutPreferences(settings, article), banner, followCard: studioOptions.followCard, endMark: studioOptions.endMark, imageFrame: studioOptions.imageFrame, brand: settings.brand, studioOptions,
       })
       return json(res, 200, { html, report })
     }
@@ -1224,6 +1226,7 @@ export async function route(deps, req, res) {
       await store.update(state => {
         if (state.lastLayoutPreferences) article.layoutPreferences = { ...state.lastLayoutPreferences }
         if (state.lastEndMark) article.endMark = normalizeEndMark(state.lastEndMark, 'horizon')
+        if (state.lastImageFrame) article.imageFrame = normalizeImageFrame(state.lastImageFrame, 'tab')
         state.articles.push(article)
         state.currentId = article.id
       })
@@ -1674,6 +1677,15 @@ export async function route(deps, req, res) {
         const article = mustFind(state, body.id)
         article.endMark = body.style
         state.lastEndMark = body.style
+      })
+      return ok()
+    }
+    case 'layout/image-frame': {
+      if (!IMAGE_FRAME_STYLE_IDS.includes(body.style)) return json(res, 400, { error: '请选择有效的配图外框样式。' })
+      await store.update(state => {
+        const article = mustFind(state, body.id)
+        article.imageFrame = body.style
+        state.lastImageFrame = body.style
       })
       return ok()
     }
