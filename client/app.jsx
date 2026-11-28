@@ -2183,7 +2183,7 @@ export function NewDialog() {
     event.preventDefault()
     if (busy || readingRef.current) return
     setBusy(true)
-    const ok = await act('articles/new', tab === 'paste' ? { markdown } : { topic, material })
+    const ok = await act('articles/new', { id: undefined, ...(tab === 'paste' ? { markdown } : { topic, material }) })
     setBusy(false)
     if (ok) setState({ dialog: null, newDialogDraft: null, module: 'paper', paperHome: false, view: 'paper', editing: null })
   }

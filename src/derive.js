@@ -25,6 +25,7 @@ import {
 import { feishuImageUrls, markdownImageDestinations } from './markdown-images.js'
 import { readSettings } from './settings.js'
 import { readStyleState } from './writing-style.js'
+import { alpineReferenceFor } from './xhs-alpine-layouts.js'
 import { resolveXhsStyleKit } from './xhs-style-kits.js'
 
 const MAX_DERIVE_INPUT_CHARS = 30_000
@@ -134,7 +135,7 @@ function personalVoiceSection(profile) {
   return lines.join('\n')
 }
 
-function platformContractSection(platform, variant) {
+function platformContractSection(platform, variant, designPrompt) {
   if (platform === 'thread') {
     const { minPosts, maxPosts, x, jike } = DERIVE_LIMITS.thread
     const limitRule = variant === 'x'
@@ -159,12 +160,14 @@ function platformContractSection(platform, variant) {
     `正文（body）：${xhs.body[0]}–${xhs.body[1]} 字（建议控制在 300–700 字之间，切勿超过 850 字）。`,
     `标签（tags）：${xhs.tags[0]}–${xhs.tags[1]} 个字符串，不带 # 号，每个不超过 ${xhs.tagChars} 字。`,
     `卡片（cards）：${xhs.cards[0]}–${xhs.cards[1]} 页；可用卡型：${XHS_CARD_KINDS.join('、')}。`,
-    '- 相邻两页不要使用相同的 kind，且每一页必须规划互不相同的 layoutArchetype（按文章气质自由命名，例如 editorial-magazine-hero、open-hairline-steps、asymmetric-split-compare、minimal-svg-metrics、vertical-rail-pullquote、annotated-checklist、light-letter-finale、tinted-note-finale）。',
+    resolveXhsStyleKit(designPrompt)?.id === 'alpine' ? '按内容选择山岳页型，同类内容可以连续使用相同布局。' : '- 相邻两页不要使用相同的 kind，且每一页必须规划互不相同的 layoutArchetype（按文章气质自由命名，例如 editorial-magazine-hero、open-hairline-steps、asymmetric-split-compare、minimal-svg-metrics、vertical-rail-pullquote、annotated-checklist、light-letter-finale、tinted-note-finale）。',
     `- 所有 heading 不超过 ${xhs.heading} 字（建议 12 字以内），badge ≤ ${xhs.badge} 字，accent ≤ ${xhs.accent} 字，callout ≤ ${xhs.callout} 字，tags 0–4 个。`,
     `- 第 1 页必须是 cover：heading 必填，lines ${xhs.cover.lines[0]}–${xhs.cover.lines[1]} 行，每行 ≤ ${xhs.cover.lineChars} 字。`,
     `- 中间页可选 compare / steps / metrics / grid / list / quote：compare（${xhs.compare.lines[0]}–${xhs.compare.lines[1]} 行，≤ ${xhs.compare.lineChars} 字）、steps（${xhs.steps.lines[0]}–${xhs.steps.lines[1]} 行，≤ ${xhs.steps.lineChars} 字）、metrics（${xhs.metrics.lines[0]}–${xhs.metrics.lines[1]} 行，≤ ${xhs.metrics.lineChars} 字）、grid（${xhs.grid.lines[0]}–${xhs.grid.lines[1]} 行，≤ ${xhs.grid.lineChars} 字）、list（${xhs.list.lines[0]}–${xhs.list.lines[1]} 行，≤ ${xhs.list.lineChars} 字）均需填写 heading；quote（${xhs.quote.lines[0]}–${xhs.quote.lines[1]} 行，≤ ${xhs.quote.lineChars} 字，优先原句）的 heading 可选。`,
     `- 最后 1 页可使用 end（不能放中间，不能空白）：lines ${xhs.end.lines[0]}–${xhs.end.lines[1]} 行，每行 ≤ ${xhs.end.lineChars} 字。`,
-    '- 若输入携带 images，可挑选最匹配的 url 填入对应卡片的 imageUrl（不要编造 URL）。',
+    resolveXhsStyleKit(designPrompt)?.id === 'alpine'
+      ? '- 瑞士山岳海报的封面（第 1 页 cover）是纯山岳缆车海报构图，严禁给第 1 页 cover 填入 imageUrl；文章配图（images）只分配给内页（list / steps / compare），不要编造 URL。'
+      : '- 若输入携带 images，可挑选最匹配的 url 填入对应卡片的 imageUrl（不要编造 URL）。',
     '- 若 user payload 携带 referenceImageIds，必须同时输出 referencePlan：images 记录每张有效图片的 id、role（cover | content | style）与简短 reason；sharedImageIds 最多 1 个且只能是 style；pages 只列出有专属参考图的页面，每页去重后最多 2 个 ID。',
     '- cover 图只能分配给第 1 页，content 图不能分配给封面；参考图可跨页复用，未分配页面自由设计，不要求每张图都使用。不得编造 referenceImageIds 之外的图片 ID。',
     '- referencePlan 只写 ID、角色、理由和页码，不得写入 Base64、Data URL 或其他图片数据。',
@@ -213,7 +216,7 @@ export function buildDerivePrompt({ article, platform, variant = 'jike', blocks 
         ? '- 只返回严格合法的 JSON，不要包裹在多余的解释文字中。'
         : '- 严格按 <xhs-meta> 与可选 <xhs-style> 原生标签格式返回，不要输出多余说明文字。',
     ].join('\n'),
-    platformContractSection(platform, variant),
+    platformContractSection(platform, variant, cleanDesignPrompt),
   ].filter(Boolean)
 
   const images = platform === 'xhs' ? extractArticleImages(article) : []
@@ -422,10 +425,14 @@ function selectBlocksForCards(allBlocks, targetCards) {
   return truncateBlocks(allBlocks, XHS_STAGE2_FALLBACK_BLOCKS_MAX_CHARS)
 }
 
-function selectArticleImagesForCards(allImages, targetCards) {
+function selectArticleImagesForCards(allImages, targetCards, { styleKitId = '' } = {}) {
   if (!Array.isArray(allImages) || !allImages.length) return []
+  const eligibleCards = styleKitId === 'alpine'
+    ? targetCards.filter(card => card?.kind !== 'cover')
+    : targetCards
+  if (!eligibleCards.length) return []
   const wantedUrls = new Set(
-    targetCards
+    eligibleCards
       .map(card => (typeof card?.imageUrl === 'string' ? card.imageUrl.trim() : ''))
       .filter(Boolean),
   )
@@ -433,7 +440,7 @@ function selectArticleImagesForCards(allImages, targetCards) {
     const matched = allImages.filter(img => wantedUrls.has(img?.url))
     if (matched.length) return matched
   }
-  if (targetCards.some(card => card?.kind === 'cover')) {
+  if (eligibleCards.some(card => card?.kind === 'cover')) {
     return allImages.slice(0, 3)
   }
   return []
@@ -483,7 +490,7 @@ function buildXhsBatchCardsPrompt({ article, prepared, deck, batchIndices, userI
     [
       '# 阶段 2：分批自由 HTML/CSS 精绘任务',
       '请只为本次 targetCards 指定的目标页小红书卡片（1080×1440 .xhs-artboard 内部 HTML）设计高设计感、互不重样的自由 HTML 与可选单页 CSS。',
-      '- 每一页的 DOM 排版结构必须贴合该页的 layoutArchetype 与内容语义，绝不套用千篇一律的列表模板，也不要和相邻页使用相同的版式拓扑。',
+      styleKit?.id === 'alpine' ? '相同页型允许复用对应参考结构。' : '- 每一页的 DOM 排版结构必须贴合该页的 layoutArchetype 与内容语义，绝不套用千篇一律的列表模板，也不要和相邻页使用相同的版式拓扑。',
       hasRefs
         ? '- 视觉参考图（高优先级）：只使用本页 referenceImageIds 指定的参考图，优先还原其构图比例、排版层级、装饰线条、边框圆角与信息区块组织方式，再处理页面差异化，不得为了差异化牺牲参考图的关键视觉结构。若参考图为单列纵向布局，禁止改成左右分栏；主要区域的上下顺序和层级关系必须保持一致，不得新增或删除主要区域。具体装饰图标必须使用内联 SVG/CSS 还原同类造型，不得用 emoji 或普通文本字符随意替代；禁止把其他页面的专属构图复制过来，不要照抄参考图中的文字或品牌名。'
         : '',
@@ -498,7 +505,10 @@ function buildXhsBatchCardsPrompt({ article, prepared, deck, batchIndices, userI
   ].filter(Boolean).join('\n\n')
 
   const scopedBlocks = selectBlocksForCards(prepared.blocks, targetCards)
-  const scopedImages = selectArticleImagesForCards(prepared.images, targetCards)
+  const effectiveTargetCards = styleKit?.id === 'alpine'
+    ? targetCards.map(card => (card?.kind === 'cover' ? { ...card, imageUrl: '' } : card))
+    : targetCards
+  const scopedImages = selectArticleImagesForCards(prepared.images, effectiveTargetCards, { styleKitId: styleKit?.id })
   const user = JSON.stringify({
     title: String(article?.title ?? ''),
     ...(deck.artDirection ? { artDirection: deck.artDirection } : {}),
@@ -513,19 +523,23 @@ function buildXhsBatchCardsPrompt({ article, prepared, deck, batchIndices, userI
       heading: c.heading,
       topology: c.html ? computeDomTopologySignature(c.html) : '',
     })),
-    targetCards,
+    ...(styleKit?.id === 'alpine' ? { alpineReference: alpineReferenceFor(effectiveTargetCards.map(card => card.kind), scopedImages.length > 0 || effectiveTargetCards.some(card => card.imageUrl)) } : {}),
+    targetCards: effectiveTargetCards,
     ...(scopedImages.length ? { images: scopedImages } : {}),
     blocks: scopedBlocks,
   })
   return { system, user, images }
 }
 
+
 function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardIndex, cardPrompt = '', referenceImages = [], reason = '', skill = '' }) {
   const targetCard = deck.cards[cardIndex]
+  const styleKit = resolveXhsStyleKit(deck.designPrompt || cardPrompt, deck.artDirection)
   const cleanRefImages = Array.isArray(referenceImages) ? referenceImages : []
   const seenForbidden = new Set()
   const forbiddenTopologies = []
   deck.cards.forEach((c, idx) => {
+    if (styleKit?.id === 'alpine' && c.kind === targetCard.kind) return
     if (idx === cardIndex || !c?.html) return
     const sig = computeDomTopologySignature(c.html)
     if (sig && !seenForbidden.has(sig)) {
@@ -534,7 +548,6 @@ function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardInde
     }
   })
 
-  const styleKit = resolveXhsStyleKit(deck.designPrompt || cardPrompt, deck.artDirection)
   const system = [
     String(skill ?? '').trim(),
     styleKit?.guidance || '',
@@ -557,7 +570,10 @@ function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardInde
   ].filter(Boolean).join('\n\n')
 
   const scopedBlocks = selectBlocksForCards(blocks, [targetCard])
-  const scopedImages = selectArticleImagesForCards(images, [targetCard])
+  const effectiveTargetCard = styleKit?.id === 'alpine' && targetCard?.kind === 'cover' && !/图|截屏|配图|photo|image/i.test(cardPrompt)
+    ? { ...targetCard, imageUrl: '' }
+    : targetCard
+  const scopedImages = selectArticleImagesForCards(images, [effectiveTargetCard], { styleKitId: styleKit?.id })
   const user = JSON.stringify({
     title: String(article?.title ?? ''),
     ...(deck.artDirection ? { artDirection: deck.artDirection } : {}),
@@ -572,7 +588,8 @@ function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardInde
       heading: c.heading,
       topology: c.html ? computeDomTopologySignature(c.html) : '',
     })),
-    targetCard,
+    ...(styleKit?.id === 'alpine' ? { alpineReference: alpineReferenceFor([effectiveTargetCard.kind], scopedImages.length > 0 || Boolean(effectiveTargetCard.imageUrl)) } : {}),
+    targetCard: effectiveTargetCard,
     ...(cardPrompt ? { cardPrompt } : {}),
     ...(cleanRefImages.length ? { referenceImageCount: cleanRefImages.length } : {}),
     ...(scopedImages.length ? { images: scopedImages } : {}),
@@ -767,7 +784,7 @@ async function synthesizeStagedXhsHtml(ctx, {
         visionSupport,
         attachmentCache,
         task: 'derive-xhs-cards',
-        maxTokens: 6144,
+        maxTokens: 8192,
         signal: AbortSignal.timeout(XHS_STAGE2_CARD_TIMEOUT_MS),
       })
       const parsedMap = parseXhsBatchCardsMarkup(raw, [idx])
@@ -788,9 +805,10 @@ async function synthesizeStagedXhsHtml(ctx, {
       return
     }
 
-    // 限流或请求异常时退避后再进入单页定向重试，避免并发风暴导致退回兜底模板
-    if (rateLimited || failure.code === 'call_error') {
-      await new Promise(resolve => setTimeout(resolve, (rateLimited ? 1000 : 400) + Math.floor(Math.random() * 500)))
+    // 限流、空响应或请求异常时退避后再进入单页定向重试，避免并发风暴导致退回兜底模板
+    if (rateLimited || failure.code === 'empty' || failure.code === 'call_error') {
+      const baseDelay = rateLimited ? 1000 : failure.code === 'empty' ? 800 : 400
+      await new Promise(resolve => setTimeout(resolve, baseDelay + Math.floor(Math.random() * 500)))
     }
 
     const targetedReason = failure.code === 'css_overflow'
@@ -812,13 +830,23 @@ async function synthesizeStagedXhsHtml(ctx, {
         reason: targetedReason,
         skill: prepared.skill,
       })
-      const retried = await runSingleCardModelCall(ctx, singlePrompt, {
-        maxTokens: 6144,
+      let retried = await runSingleCardModelCall(ctx, singlePrompt, {
+        maxTokens: 8192,
         images: cardReferenceImages,
         onImageFallback,
         visionSupport,
         attachmentCache,
       })
+      if (!retried?.html && (rateLimited || failure.code === 'empty')) {
+        await new Promise(resolve => setTimeout(resolve, 1200 + Math.floor(Math.random() * 600)))
+        retried = await runSingleCardModelCall(ctx, singlePrompt, {
+          maxTokens: 8192,
+          images: cardReferenceImages,
+          onImageFallback,
+          visionSupport,
+          attachmentCache,
+        })
+      }
       if (retried?.html) {
         commitCard(idx, retried)
       } else {
@@ -846,6 +874,7 @@ async function synthesizeStagedXhsHtml(ctx, {
       if (card.kind === 'end' || !card.html) continue
       const sig = computeDomTopologySignature(card.html)
       if (!sig) continue
+      if (seen.has(sig) && resolveXhsStyleKit(prepared.designPrompt)?.id === 'alpine' && cardsList[seen.get(sig) - 1].kind === card.kind) continue
       if (seen.has(sig)) {
         duplicates.push({ index: i, conflictPage: seen.get(sig), sig })
       } else {
@@ -1066,7 +1095,7 @@ export async function generateDerivative(ctx, store, {
       }
       if (attempt === 0) firstParsed = parsed
       let candidate = parsed
-      if (platform === 'xhs' && attempt === 1) {
+      if (platform === 'xhs') {
         const clamped = clampOverlongXhsTitle(parsed)
         candidate = clamped.parsed
         stage1TitleClampWarning = clamped.warning
@@ -1097,8 +1126,13 @@ export async function generateDerivative(ctx, store, {
 
   let stage1Persisted = false
   if (platform === 'xhs') {
+    const activeStyleKit = resolveXhsStyleKit(prepared.designPrompt, normalized.artDirection)
+    const normalizedCards = activeStyleKit?.id === 'alpine'
+      ? normalized.cards.map(c => (c?.kind === 'cover' ? { ...c, imageUrl: '' } : c))
+      : normalized.cards
     const withPrompt = {
       ...normalized,
+      cards: normalizedCards,
       ...(prepared.designPrompt ? { designPrompt: prepared.designPrompt } : {}),
     }
     const alreadyHasCustomHtml = withPrompt.cards.some(c => Boolean(c.html))

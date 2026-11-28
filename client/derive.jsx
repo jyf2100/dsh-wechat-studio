@@ -1,3 +1,4 @@
+import { XHS_DESIGN_STYLE_OPTIONS } from '../src/xhs-style-kits.js'
 import { balanceXhsArtboard } from './xhs-card-balance.js'
 import React from 'react'
 import { compressReferenceImageFile, extractClipboardImageFiles, loadBrowserImage } from './image-input.js'
@@ -480,62 +481,10 @@ function renderLayerTreeNodes(node, selectedElId, onSelect, collapsedIds, onTogg
   )
 }
 
-const DESIGN_PROMPT_CHIPS = [
-  {
-    id: 'auto',
-    label: '自由发挥',
-    tagline: 'AI 按文章题材定制',
-    value: '',
-  },
-  {
-    id: 'swiss',
-    label: '瑞士大字报 + 荧光笔',
-    tagline: '巨型锚点 · 荧光笔圈注',
-    value: '瑞士海报网格 × 编辑部荧光笔批注：每页只保留 1 个超大视觉锚点（巨型数字、超大关键词或对比结论），其余信息用开放式无边框条列自然展开；用内联 SVG 手绘荧光笔下划线、圆圈标注和极简箭头引导视线，绝不堆砌圆角白卡片和假仪表盘标签；尾页用浅色便签纸风格收尾。',
-  },
-  {
-    id: 'newyorker',
-    label: '复古科技报纸 / 纽约客',
-    tagline: '双线刊头 · 首字下沉 · 分栏',
-    value: '像《纽约客》特稿混搭早期苹果印刷广告：报纸分栏细线、顶部刊头日期与栏号、大幅呼吸留白、重点句用大号拉出引言（Pull Quote）加粗下划线强调；数据用极简横向条形图而非仪表盘方块；整体克制冷静、图文疏朗，尾页用「专栏结语 + 行动建议」浅底双栏收束。',
-  },
-  {
-    id: 'monocle',
-    label: 'Monocle 日系杂志',
-    tagline: '暖纸留白 · 竖排眉批 · 大页码',
-    value: '像《Monocle》或《知日》编辑部专题：大面积暖纸留白、粗细反差强烈的衬线标题与无衬线正文、用极细 1px 分割线和超大淡色页码取代圆角方框；穿插左侧竖排小字眉批、非对称 1:2 栏宽和极简内联 SVG 比例条；尾页用浅暖纸「编者按 / 书信」式收尾，绝不用黑底。',
-  },
-  {
-    id: 'manual',
-    label: '工业工具说明书',
-    tagline: 'UNIT 标签 · 巨型编号 · I/O',
-    value: '工业工具说明书风：巨型步骤编号、醒目标签、输入输出公式与规格参数栏',
-  },
-  {
-    id: 'notebook',
-    label: '红笔手账备课本',
-    tagline: '横线稿纸 · 微倾便签 · 勾选单',
-    value: '手账备课本风：笔记线条质感、圈画重点批注、微倾提醒便签与步骤清单',
-  },
-  {
-    id: 'tech',
-    label: '工程实测报告',
-    tagline: '终端日志 · 比例条 · 实测账本',
-    value: '工程实测报告风：对照表、指标仪表盘、代码终端窗与紧凑 Bento 矩阵',
-  },
-  {
-    id: 'editorial',
-    label: '编辑部杂志画报',
-    tagline: '衬线大标题 · 留白金句',
-    value: '杂志画报风：克制留白、衬线大标题、不对称双栏与大号金句页',
-  },
-  {
-    id: 'vinyl',
-    label: '黑胶唱片 × 潮流 Zine',
-    tagline: '黑胶装置 · 响度能量条 · 拍立得',
-    value: '独立黑胶唱片封套 × 东京潮流 Zine 拼贴风格：封面全深黑底，左侧超大跨行粗体标题（≥84px）与右上角半露大黑胶唱片 SVG 形成对角张力、配微倾贴纸（SIDE A · TRACK 01）与声波线，不留大片空黑；数据实测页用 LOUDNESS DATA 贴纸 + 5 柱均衡器 + 红/黑/浅粉三色横向响度能量条 + 斜切结论红带 + 底部深黑三栏 TRACK 规格条；其余内页配 200px 淡编号水印、微倾拍立得实测图框与斜切撞色带；尾页上下黑白拼接（半露黑胶压交界线）配细线 Tracklist 曲目单，绝不用普通圆角白卡片。',
-  },
-]
+const DESIGN_PROMPT_CHIPS = XHS_DESIGN_STYLE_OPTIONS.map(({ designPrompt, ...option }) => ({
+  ...option,
+  value: designPrompt,
+}))
 
 function StyleTemplateThumbnail({ id }) {
   switch (id) {
@@ -697,6 +646,18 @@ function StyleTemplateThumbnail({ id }) {
           <rect x="14" y="93" width="24" height="2" fill="#8C8376" />
           <rect x="48" y="87" width="28" height="2.6" fill="#18181B" />
           <rect x="48" y="93" width="24" height="2" fill="#8C8376" />
+        </svg>
+      )
+    case 'alpine':
+      return (
+        <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
+          <rect width="90" height="120" fill="#F5EFDE" />
+          <path d="M8 15h31v4H8z M8 23h53v6H8z" fill="#18283E" />
+          <path d="M0 95l25-27 14 12 37-45 14 18v67H0z" fill="#204E96" />
+          <path d="M66 47l10-12 9 12-8-5-3 4-2-4z" fill="#FCFAF2" />
+          <path d="M0 81l90-28 M49 66v5" stroke="#3267F7" fill="none" />
+          <rect x="44" y="70" width="11" height="8" rx="1" fill="#3267F7" />
+          <path d="M46 72h3v3h-3z M50 72h3v3h-3z" fill="#F5EFDE" />
         </svg>
       )
     case 'vinyl':
@@ -958,7 +919,7 @@ function resolveShadowTarget(event, rootEl) {
   return event?.target || rootEl
 }
 
-function XhsArtboardShadow({ html, decorSvg = '', className, themeVars, styleText, onArtboardReady }) {
+function XhsArtboardShadow({ html, fallbackHtml = '', decorSvg = '', className, themeVars, styleText, fallbackStyleText = '', onArtboardReady }) {
   const hostRef = React.useRef(null)
   const onReadyRef = React.useRef(onArtboardReady)
   onReadyRef.current = onArtboardReady
@@ -993,6 +954,7 @@ function XhsArtboardShadow({ html, decorSvg = '', className, themeVars, styleTex
     if (rootEl.dataset.renderedHtml !== combinedHtml) {
       rootEl.innerHTML = combinedHtml
       rootEl.dataset.renderedHtml = combinedHtml
+      rootEl.dataset.fallbackApplied = '0'
     }
     let balanceSheet = shadow.querySelector('style[data-balance]')
     if (!balanceSheet) {
@@ -1000,12 +962,28 @@ function XhsArtboardShadow({ html, decorSvg = '', className, themeVars, styleTex
       balanceSheet.dataset.balance = '1'
       shadow.appendChild(balanceSheet)
     }
-    const balance = () => balanceXhsArtboard(rootEl, balanceSheet)
+    const balance = () => {
+      let finalReport = balanceXhsArtboard(rootEl, balanceSheet)
+      if (finalReport && !finalReport.ok && fallbackHtml && fallbackHtml !== html && rootEl.dataset.fallbackApplied !== '1') {
+        rootEl.dataset.fallbackApplied = '1'
+        if (fallbackStyleText) styleEl.textContent = fallbackStyleText
+        const combinedFallback = decorSvg ? `${decorSvg}${fallbackHtml}` : fallbackHtml
+        rootEl.innerHTML = combinedFallback
+        finalReport = balanceXhsArtboard(rootEl, balanceSheet)
+      }
+      if (finalReport) {
+        rootEl.dataset.balanceOk = finalReport.ok ? '1' : '0'
+        rootEl.dataset.balanceViolations = finalReport.violations.join(',')
+        if (!finalReport.ok) {
+          console.warn('[wechat-studio] 小红书卡片仍存在版式告警:', finalReport.violations, finalReport.metrics)
+        }
+      }
+    }
     balance()
     rootEl.addEventListener('load', balance, true)
     onReadyRef.current?.(rootEl)
     return () => rootEl.removeEventListener('load', balance, true)
-  }, [html, decorSvg, className, themeVars, styleText])
+  }, [html, fallbackHtml, decorSvg, className, themeVars, styleText, fallbackStyleText])
 
   React.useLayoutEffect(() => () => {
     onReadyRef.current?.(null)
@@ -1202,8 +1180,9 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       palette,
       deckStyle,
       tweaks,
+      designPrompt: draft?.designPrompt || '',
     })
-  }, [selectedCard, safeSelected, cards.length, author, palette, deckStyle, draft?.tweaks])
+  }, [selectedCard, safeSelected, cards.length, author, palette, deckStyle, draft?.tweaks, draft?.designPrompt])
 
   // 当选中卡片、选中元素、HTML 或缩放变化时，标注 DOM 并读取计算样式与坐标框
   React.useLayoutEffect(() => {
@@ -1349,6 +1328,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       palette,
       deckStyle,
       tweaks,
+      designPrompt: draft?.designPrompt || '',
     })
     updateCard(idx, { ...(overrideCard || {}), html: freshHtml })
     setSelectedElId('root')
@@ -1367,6 +1347,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           palette,
           deckStyle,
           tweaks,
+          designPrompt: prev?.designPrompt || '',
         }),
       })),
     }))
@@ -2324,6 +2305,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                         palette,
                         deckStyle,
                         tweaks,
+                        designPrompt: draft?.designPrompt || '',
                       })
                     const cardStyleText = isCardPending
                       ? ''
@@ -2447,6 +2429,15 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                             >
                               <XhsArtboardShadow
                                 html={cardHtml}
+                                fallbackHtml={card?.html ? synthesizeCardHtml(card, {
+                                  index,
+                                  total: cards.length,
+                                  author,
+                                  palette,
+                                  deckStyle,
+                                  tweaks,
+                                  designPrompt: draft?.designPrompt || '',
+                                }) : ''}
                                 decorSvg={renderCardAmbientDecor({
                                   preset: tweaks.decor || 'auto',
                                   scope: tweaks.decorScope || 'smart',
@@ -2458,6 +2449,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                 className={resolveArtboardClassName(card)}
                                 themeVars={themeVars}
                                 styleText={cardStyleText}
+                                fallbackStyleText={buildCardStyleText({ customCss: draft?.customCss || '', pageCss: '' })}
                                 onArtboardReady={el => { artboardRefs.current[index] = el }}
                               />
                               {isSelected && inspector?.rect ? (
@@ -3849,7 +3841,17 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                         palette,
                         deckStyle,
                         tweaks,
+                        designPrompt: draft?.designPrompt || '',
                       })}
+                      fallbackHtml={lightboxCard?.html ? synthesizeCardHtml(lightboxCard, {
+                        index: activeLightbox,
+                        total: cards.length,
+                        author,
+                        palette,
+                        deckStyle,
+                        tweaks,
+                        designPrompt: draft?.designPrompt || '',
+                      }) : ''}
                       decorSvg={renderCardAmbientDecor({
                         preset: tweaks.decor || 'auto',
                         scope: tweaks.decorScope || 'smart',
@@ -3863,6 +3865,10 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                       styleText={buildCardStyleText({
                         customCss: draft?.customCss || '',
                         pageCss: lightboxCard.pageCss || '',
+                      })}
+                      fallbackStyleText={buildCardStyleText({
+                        customCss: draft?.customCss || '',
+                        pageCss: '',
                       })}
                     />
                   </div>

@@ -231,15 +231,56 @@ test('synthesizeCardHtml 为全部 8 种版式生成纵向自适应、高密度�
   const gridHtml = synthesizeCardHtml(samples.grid, { index: 2, total: 7 })
   assert.doesNotMatch(gridHtml, /高内聚模块设计|100% 就绪|ACTIVE/)
 
-  // 6 套内置视觉 Design Kit 原语全部就绪且可准确匹配
-  assert.equal(XHS_STYLE_KITS.length, 6)
+  // 7 套内置视觉 Design Kit 原语全部就绪且可准确匹配
+  assert.equal(XHS_STYLE_KITS.length, 7)
   assert.equal(resolveXhsStyleKit('像《纽约客》特稿混搭早期苹果印刷广告')?.id, 'newyorker')
   assert.equal(resolveXhsStyleKit('瑞士海报网格 × 编辑部荧光笔批注')?.id, 'swiss')
   assert.equal(resolveXhsStyleKit('像《Monocle》或《知日》编辑部专题')?.id, 'monocle')
   assert.equal(resolveXhsStyleKit('工业工具说明书风')?.id, 'manual')
   assert.equal(resolveXhsStyleKit('手账备课本风')?.id, 'notebook')
   assert.equal(resolveXhsStyleKit('独立黑胶唱片封套 × 东京潮流 Zine 拼贴风格')?.id, 'vinyl')
-  for (const cls of ['.ny-masthead', '.ny-dropcap', '.hl-mark', '.sw-anchor', '.mo-giant-num', '.ind-io-bar', '.nb-paper', '.vn-wm', '.vn-sticker', '.vn-ribbon', '.vn-polaroid']) {
+  assert.equal(resolveXhsStyleKit('瑞士山岳海报')?.id, 'alpine')
+  for (const cls of ['.alpine-landscape', '.ny-masthead', '.ny-dropcap', '.hl-mark', '.sw-anchor', '.mo-giant-num', '.ind-io-bar', '.nb-paper', '.vn-wm', '.vn-sticker', '.vn-ribbon', '.vn-polaroid']) {
     assert.ok(XHS_ARTBOARD_CSS.includes(cls), `XHS_ARTBOARD_CSS 应内置原语类 ${cls}`)
   }
+})
+
+test('alpine 专用兜底合成器保留全部 8 种卡型（p1-* 至 p8-*）且完全随主题变量联动', () => {
+  const expectedPrefix = {
+    cover: 'p1-scene',
+    list: 'p2-head',
+    steps: 'p3-head',
+    metrics: 'p4-wrap',
+    quote: 'p5-wrap',
+    grid: 'p6-wrap',
+    end: 'p7-wrap',
+    compare: 'p8-cmp',
+  }
+  const designPrompt = '瑞士山岳海报，复古山岳铁路风格'
+  for (const [kind, cls] of Object.entries(expectedPrefix)) {
+    const html = synthesizeCardHtml({
+      kind,
+      badge: `第 1 站`,
+      heading: `${kind} 标题`,
+      accent: '20 → 14 秒',
+      lines: ['第一项：说明内容一', '第二项：说明内容二', '第三项：说明内容三'],
+      callout: '结论收束',
+      tags: ['实测', '复盘'],
+    }, { index: 0, total: 8, designPrompt })
+    assert.ok(html.includes('ap-layout'), `${kind} 兜底应保留 ap-layout`)
+    assert.ok(html.includes(cls), `${kind} 兜底应保留专属类名 ${cls}`)
+    assert.doesNotMatch(html, /rgba\(13,\s*38,\s*80|rgba\(244,\s*238,\s*223/, `${kind} 兜底不应残留硬编码色值`)
+  }
+
+  // compare 页头应横向左右排布，alpine 变量应绑定 --xhs-* 且不同主题计算色不同
+  assert.match(XHS_ARTBOARD_CSS, /\.p8-head\s*\{[^}]*flex-direction:\s*row/)
+  assert.match(XHS_ARTBOARD_CSS, /--alpine-sky:\s*var\(--xhs-bg\)/)
+  assert.match(XHS_ARTBOARD_CSS, /--alpine-blue:\s*var\(--xhs-dark\)/)
+  assert.match(XHS_ARTBOARD_CSS, /--alpine-rail:\s*var\(--xhs-accent\)/)
+
+  const techVars = resolveXhsThemeVars({ deckStyle: 'tech', tweaks: { preset: 'tech' } })
+  const editorialVars = resolveXhsThemeVars({ deckStyle: 'editorial', tweaks: { preset: 'editorial' } })
+  const boldVars = resolveXhsThemeVars({ deckStyle: 'bold', tweaks: { preset: 'bold' } })
+  assert.notEqual(techVars['--xhs-accent'], boldVars['--xhs-accent'])
+  assert.notEqual(editorialVars['--xhs-bg'], techVars['--xhs-bg'])
 })

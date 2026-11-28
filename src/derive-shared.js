@@ -1267,15 +1267,20 @@ export function normalizeXhs(raw, { blockIds = [], sourceText = '', status = 502
   // 中间页 DOM 拓扑重复检查（有自定义 HTML 时按 DOM 骨架查重，否则按卡型查重）
   const middleCards = cards.map((c, idx) => ({ card: c, page: idx + 1 })).filter(x => x.card.kind !== 'cover' && x.card.kind !== 'end')
   const middleWithHtml = middleCards.filter(x => Boolean(x.card.html))
+  const allSameAlpineKind = middleWithHtml.length > 0 && middleWithHtml.every(({ card }) =>
+    card.kind === middleWithHtml[0].card.kind && /\bap-layout\b/.test(card.html))
   if (middleWithHtml.length >= 2) {
     let hasAdjDup = false
     for (let i = 1; i < middleWithHtml.length; i++) {
+      const previous = middleWithHtml[i - 1].card
+      const current = middleWithHtml[i].card
+      if (previous.kind === current.kind && [previous, current].every(card => /\bap-layout\b/.test(card.html))) continue
       if (computeDomTopologySignature(middleWithHtml[i - 1].card.html) === computeDomTopologySignature(middleWithHtml[i].card.html)) {
         hasAdjDup = true
         warnings.push(`第 ${middleWithHtml[i - 1].page} 页与第 ${middleWithHtml[i].page} 页排版结构雷同，可点「重设计此页」换一种版式`)
       }
     }
-    if (!hasAdjDup && middleWithHtml.length >= 3) {
+    if (!hasAdjDup && !allSameAlpineKind && middleWithHtml.length >= 3) {
       const uniqueSigs = new Set(middleWithHtml.map(x => computeDomTopologySignature(x.card.html)))
       if (uniqueSigs.size < 2) {
         warnings.push('中间页排版拓扑较为单一，可对单页点击「重设计此页」增加层次')

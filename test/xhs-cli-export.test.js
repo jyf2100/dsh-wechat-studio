@@ -28,8 +28,9 @@ test('CLI derive xhs --options returns full style, theme, and ambient decor cata
   assert.equal(code, 0)
   const data = JSON.parse(io.read().out)
   assert.equal(data.ok, true)
-  assert.equal(data.styles.length, 9)
+  assert.equal(data.styles.length, 10)
   assert.ok(data.styles.some(s => s.id === 'vinyl'))
+  assert.ok(data.styles.some(s => s.id === 'alpine' && s.label === '瑞士山岳海报'))
   assert.equal(data.themes.length, 6)
   assert.equal(data.decors.length, 8)
   assert.equal(data.decorScopes.length, 4)
@@ -55,7 +56,7 @@ test('CLI derive xhs without style/design-prompt/ref-image triggers NEEDS_STYLE_
     assert.match(data.requiredQuestions[0].question, /swiss\(/)
     assert.match(data.requiredQuestions[0].question, /newyorker\(/)
     assert.match(data.requiredQuestions[0].question, /vinyl\(/)
-    assert.equal(data.options.styles.length, 9)
+    assert.equal(data.options.styles.length, 10)
 
     // Partial selection (only --style, missing --theme and --decor) is still gated for remaining 2 steps
     const ioPartial = makeIo()
@@ -105,6 +106,20 @@ test('CLI derive xhs without API key automatically returns agent_generate bundle
     assert.equal(bundle.articleImages.length, 1)
     assert.equal(bundle.articleImages[0].url, 'https://example.com/shot-1.png')
     assert.match(bundle.applyCommand, /derive xhs apply/)
+
+    const alpineIo = makeIo({ env: {} })
+    assert.equal(await runCli([
+      'derive', 'xhs', mdPath, '--data-dir', dir, '--style', 'alpine',
+      '--theme', 'tech', '--decor', 'auto', '--json',
+    ], alpineIo), 0)
+    const alpine = JSON.parse(alpineIo.read().out)
+    assert.equal(alpine.mode, 'agent_generate')
+    assert.match(alpine.alpineReference.layouts.compare.html, /ap-pair/)
+    assert.match(alpine.alpineReference.layouts.steps.html, /<img/)
+    assert.doesNotMatch(alpine.alpineReference.noImage.steps.html, /<img/)
+    assert.match(alpine.alpineReference.noImage.steps.html, /p3-head/)
+    assert.match(alpine.alpineReference.noImage.steps.html, /p3-stations/)
+    assert.doesNotMatch(alpine.alpineReference.noImage.list.html, /<img/)
 
     // Step 2: External agent writes deck.json using its own model and calls derive xhs apply
     const deckPath = join(dir, 'deck.json')

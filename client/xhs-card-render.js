@@ -9,6 +9,7 @@ import { CARD_SIZE, FONT_STACK, layoutCard } from './xhs-card-layout.js'
 import {
   buildCardStyleText,
   ensureCardHtml,
+  synthesizeCardHtml,
   resolveArtboardClassName,
   resolveXhsThemeVars,
   themeVarsToCssText,
@@ -110,37 +111,42 @@ async function prepareHtmlArtboard(card, opts, animations) {
   artboard.innerHTML = decorSvg ? `${decorSvg}${html}` : html
   host.appendChild(artboard)
 
-  // 将所有 <img> 的外部 URL 内联为 DataURL，防止 foreignObject 污染或无法加载外部资源
-  const imgs = Array.from(artboard.querySelectorAll('img'))
-  const imageResults = await Promise.allSettled(
-    imgs.map(async imgEl => {
-      const src = imgEl.getAttribute('src') || ''
-      if (animations) {
-        const animation = await openCardAnimation(src)
-        if (animation) {
-          animation.element = imgEl
-          animation.source = src
-          animations.push(animation)
-          await setCardAnimationFrame(animation, 0)
-          return
+  // 将所有 <img> 的外部 URL 内联为 DataURL，并重新绑定 GIF 动图帧节点
+  const hydrateArtboardImages = async () => {
+    if (animations) animations.length = 0
+    const imgs = Array.from(artboard.querySelectorAll('img'))
+    const imageResults = await Promise.allSettled(
+      imgs.map(async imgEl => {
+        const src = imgEl.getAttribute('src') || ''
+        if (animations) {
+          const animation = await openCardAnimation(src)
+          if (animation) {
+            animation.element = imgEl
+            animation.source = src
+            animations.push(animation)
+            await setCardAnimationFrame(animation, 0)
+            return
+          }
         }
-      }
-      const inlined = await inlineImageUrl(src)
-      if (inlined) {
-        imgEl.setAttribute('src', inlined)
-      } else {
-        const placeholder = document.createElement('div')
-        placeholder.className = 'cd-slot'
-        const titleEl = document.createElement('div')
-        titleEl.className = 'cd-slot-title'
-        titleEl.textContent = imgEl.getAttribute('alt') || '配图预览'
-        placeholder.appendChild(titleEl)
-        imgEl.replaceWith(placeholder)
-      }
-    }),
-  )
-  const failedImage = imageResults.find(result => result.status === 'rejected')
-  if (failedImage) throw failedImage.reason
+        const inlined = await inlineImageUrl(src)
+        if (inlined) {
+          imgEl.setAttribute('src', inlined)
+        } else {
+          const placeholder = document.createElement('div')
+          placeholder.className = 'cd-slot'
+          const titleEl = document.createElement('div')
+          titleEl.className = 'cd-slot-title'
+          titleEl.textContent = imgEl.getAttribute('alt') || '配图预览'
+          placeholder.appendChild(titleEl)
+          imgEl.replaceWith(placeholder)
+        }
+      }),
+    )
+    const failedImage = imageResults.find(result => result.status === 'rejected')
+    if (failedImage) throw failedImage.reason
+  }
+
+  await hydrateArtboardImages()
 
   const measurementHost = document.createElement('div')
   measurementHost.style.cssText = 'position:fixed;left:-20000px;top:0;visibility:hidden'
@@ -151,7 +157,22 @@ async function prepareHtmlArtboard(card, opts, animations) {
     await Promise.all([...artboard.querySelectorAll('img')].map(img => img.decode().catch(() => {})))
     const balanceSheet = document.createElement('style')
     host.appendChild(balanceSheet)
-    balanceXhsArtboard(artboard, balanceSheet)
+    let finalReport = balanceXhsArtboard(artboard, balanceSheet)
+    if (finalReport && !finalReport.ok && card?.html) {
+      const fallbackHtml = synthesizeCardHtml(card, opts)
+      if (fallbackHtml && fallbackHtml !== html) {
+        styleEl.textContent = buildCardStyleText({ customCss: opts.customCss || '', pageCss: '' })
+        artboard.innerHTML = decorSvg ? `${decorSvg}${fallbackHtml}` : fallbackHtml
+        await hydrateArtboardImages()
+        await Promise.all([...artboard.querySelectorAll('img')].map(img => img.decode().catch(() => {})))
+        finalReport = balanceXhsArtboard(artboard, balanceSheet)
+      }
+    }
+    if (finalReport && !finalReport.ok) {
+      artboard.dataset.balanceViolations = finalReport.violations.join(',')
+      opts.onValidationReport?.(finalReport)
+      console.warn('[wechat-studio] 小红书卡片回退后仍存在版式告警:', finalReport.violations, finalReport.metrics)
+    }
   } finally {
     measurementHost.remove()
   }

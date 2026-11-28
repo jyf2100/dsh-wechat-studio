@@ -1,3 +1,4 @@
+import { alpineCss } from './xhs-alpine-css.js'
 // 小红书 1080×1440 HTML/CSS 视觉画布基础样式与兜底合成引擎。
 // 纯函数模块：不依赖 node:*，也不访问浏览器全局 DOM 对象，可同时在 Node 测试与浏览器运行。
 // 配色主题（XHS_STYLE_PRESETS）与页面自由 HTML/CSS 结构彻底正交：
@@ -1322,6 +1323,21 @@ export const XHS_ARTBOARD_CSS = `
   border-bottom: 1px dashed var(--xhs-line);
 }
 
+.alpine-landscape {
+  position: relative;
+  min-height: 180px;
+  overflow: hidden;
+  background: #f5efde;
+}
+.alpine-landscape::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #204e96;
+  clip-path: polygon(0 82%, 24% 48%, 39% 64%, 79% 13%, 100% 40%, 100% 100%, 0 100%);
+}
+.alpine-landscape svg { position: relative; width: 100%; display: block; }
+
 /* ── 6. 黑胶唱片 × 潮流 Zine 原语 (.vn-*) ── */
 .vn-wm {
   position: absolute;
@@ -1464,6 +1480,7 @@ export const XHS_ARTBOARD_CSS = `
   border-top: 1px solid var(--xhs-line);
   font-size: 22px;
 }
+${alpineCss}
 `
 
 function highlightHeadingHtml(text, hlClass = 'cd-hl') {
@@ -2136,12 +2153,165 @@ export function buildCardStyleText({ customCss = '', pageCss = '' } = {}) {
   return parts.join('\n\n')
 }
 
+const ALPINE_KIT_RE = /瑞士山岳|山岳铁路|alpine railway/i
+
+function synthesizeAlpineCardHtml(card, { index = 0, total = 1 } = {}) {
+  const esc = escapeHtml
+  const kind = card?.kind || 'list'
+  const pageNo = `${String(index + 1).padStart(2, '0')} / ${String(Math.max(1, total)).padStart(2, '0')}`
+  const heading = esc(card?.heading || '瑞士山岳实测')
+  const badge = esc(card?.badge || (kind === 'cover' ? 'ALPINE FIELD TEST' : `第 ${index + 1} 站`))
+  const accent = esc(card?.accent || '')
+  const callout = esc(card?.callout || '')
+  const lines = Array.isArray(card?.lines) ? card.lines.map(l => String(l || '').trim()).filter(Boolean) : []
+  const tags = Array.isArray(card?.tags) ? card.tags.map(t => String(t || '').trim()).filter(Boolean).slice(0, 3) : []
+  const imgUrl = typeof card?.imageUrl === 'string' ? card.imageUrl.trim() : ''
+  const splitLine = (line, fallbackTitle) => {
+    const parts = line.split(/[：:|｜]/).map(s => s.trim()).filter(Boolean)
+    return parts.length > 1
+      ? { title: parts[0], desc: parts.slice(1).join(' · ') }
+      : { title: fallbackTitle, desc: line }
+  }
+  const panoSvg = `<svg class="p2-pano" viewBox="0 0 1080 500"><rect width="1080" height="500" fill="var(--alpine-sky)" /><path d="M0 500 L0 330 L260 150 L470 300 L730 60 L1080 250 L1080 500 Z" fill="var(--alpine-blue)" /><path d="M470 300 L730 60 L860 160 L1080 250 L1080 500 L640 500 Z" fill="var(--xhs-dark)" opacity="0.28" /><path d="M690 108 L730 60 L800 128 L768 152 L742 118 L716 152 Z" fill="var(--alpine-sky)" /><path d="M226 180 L260 150 L298 182 L276 196 L258 172 L238 198 Z" fill="var(--alpine-sky)" /><path d="M40 440 L1040 90" stroke="var(--alpine-rail)" stroke-width="5" fill="none" /><circle cx="40" cy="440" r="11" fill="var(--alpine-sky)" stroke="var(--alpine-rail)" stroke-width="5" /><circle cx="520" cy="272" r="9" fill="var(--alpine-sky)" stroke="var(--alpine-rail)" stroke-width="4" /><circle cx="860" cy="153" r="9" fill="var(--alpine-sky)" stroke="var(--alpine-rail)" stroke-width="4" /></svg>`
+
+  if (kind === 'cover') {
+    const rawHeading = String(card?.heading || '瑞士山岳海报').trim()
+    const hLen = rawHeading.length
+    const splitAt = hLen > 7 ? Math.ceil(hLen * 0.45) : hLen
+    const t1 = esc(rawHeading.slice(0, splitAt))
+    const t2 = esc(rawHeading.slice(splitAt))
+    const t1Size = hLen <= 10 ? 54 : hLen <= 16 ? 46 : 40
+    const t2Size = hLen <= 10 ? 92 : hLen <= 16 ? 74 : 60
+    const bulletHtml = (lines.length ? lines.slice(0, 3) : [accent || '从山脚到山顶，一站一站看实测']).map(
+      line => `<div class="p1-line"><i></i>${esc(line)}</div>`,
+    ).join('')
+    const tagsHtml = (tags.length ? tags : ['实测', '复盘']).map(t => `<span>${esc(t)}</span>`).join('')
+    return `<div class="ap-layout p1-scene">
+<svg viewBox="0 0 1080 1440">
+<rect width="1080" height="1440" fill="var(--alpine-sky)" />
+<path d="M0,1440 L0,1180 L240,1000 L460,1100 L720,840 L960,700 L1080,560 L1080,1440 Z" fill="var(--alpine-far)" opacity="0.45" />
+<path d="M0,1440 L0,1080 L260,840 L480,920 L700,640 L900,560 L1080,320 L1080,1440 Z" fill="var(--alpine-blue)" />
+<path d="M210,880 L260,840 L312,884 L286,878 L296,908 L264,884 L238,908 Z" fill="var(--alpine-sky)" />
+<path d="M648,682 L700,640 L754,684 L726,678 L738,710 L702,684 L674,712 Z" fill="var(--alpine-sky)" />
+<path d="M1024,366 L1080,320 L1080,420 L1052,392 L1036,420 Z" fill="var(--alpine-sky)" />
+<circle cx="940" cy="1030" r="160" fill="none" stroke="var(--alpine-sky)" stroke-opacity="0.16" stroke-width="2" />
+<circle cx="940" cy="1030" r="230" fill="none" stroke="var(--alpine-sky)" stroke-opacity="0.11" stroke-width="2" />
+<line x1="-20" y1="820" x2="1100" y2="460" stroke="var(--alpine-rail)" stroke-width="6" />
+<line x1="-20" y1="832" x2="1100" y2="472" stroke="var(--alpine-rail)" stroke-width="2" opacity="0.55" />
+<circle cx="60" cy="794" r="14" fill="var(--alpine-sky)" stroke="var(--alpine-rail)" stroke-width="6" />
+<g><line x1="620" y1="614" x2="620" y2="656" stroke="var(--alpine-rail)" stroke-width="5" /><rect x="592" y="656" width="56" height="42" rx="8" fill="var(--alpine-rail)" /><rect x="602" y="666" width="16" height="14" rx="2" fill="var(--alpine-sky)" /><rect x="622" y="666" width="16" height="14" rx="2" fill="var(--alpine-sky)" /></g>
+</svg>
+<div class="p1-head"><span class="p1-badge">${badge}</span><span class="p1-no">NO.${pageNo}</span></div>
+<div class="p1-hero"><span class="p1-kicker">ALPINE FIELD REPORT</span><h1 class="p1-title"><span class="t1" style="font-size:${t1Size}px">${t1}</span>${t2 ? `<span class="t2" style="font-size:${t2Size}px">${t2}</span>` : ''}</h1>${accent ? `<div class="p1-accent"><u>${accent}</u></div>` : ''}</div>
+<div class="p1-foot"><div class="p1-lines">${bulletHtml}</div><div class="p1-bottom"><span class="p1-callout">${callout || '沿缆车线，一站一站看'}</span><span class="p1-tags">${tagsHtml}</span></div></div>
+</div>`
+  }
+
+  if (kind === 'steps') {
+    const stations = (lines.length ? lines.slice(0, 3) : ['起点准备', '过程执行', '结果验收']).map((line, i) => {
+      const { title, desc } = splitLine(line, `步骤 ${i + 1}`)
+      return `<div class="p3-st"><span class="p3-no">ST.${String(i + 1).padStart(2, '0')}</span><h3>${esc(title)}</h3><p>${esc(desc)}</p></div>`
+    }).join('')
+    const mediaHtml = imgUrl
+      ? `<div class="p3-shot cd-shot-window" data-xhs-slot="image"><img class="cd-shot-img" src="${esc(imgUrl)}" alt="${heading}" /></div>`
+      : panoSvg
+    return `<div class="ap-layout cd-header p3-head"><span class="p3-badge">${badge}</span><span class="p3-pageno">${pageNo}</span></div>
+<div class="cd-main p3-main"><h1 class="ap-heavy p3-title">${heading}</h1>${mediaHtml}${accent ? `<p class="p3-cap">${accent}</p>` : ''}<div class="p3-route"><div class="p3-rail"><svg viewBox="0 0 1000 56"><line x1="8" y1="50" x2="992" y2="8" stroke="var(--alpine-rail)" stroke-width="3" /><polygon points="992,6 966,2 973,17" fill="var(--alpine-rail)" /></svg><i class="p3-dot p3-d1"></i><i class="p3-dot p3-d2"></i><i class="p3-dot p3-d3"></i></div><div class="p3-stations">${stations}</div></div></div>
+<div class="cd-footer p3-foot"><hr class="ap-hairline" /><div class="p3-footrow"><b>${callout || heading}</b><span>${pageNo}</span></div></div>`
+  }
+
+  if (kind === 'metrics') {
+    const numMatch = String(card?.accent || card?.heading || '').match(/([\d.,]+)\s*(?:→|->|到)\s*([\d.,]+)\s*([^\s，。]*)/)
+    const bigHtml = numMatch
+      ? `<span class="n from">${esc(numMatch[1])}</span><span class="p4-arrow">→</span><span class="n">${esc(numMatch[2])}</span>${numMatch[3] ? `<span class="unit">${esc(numMatch[3])}</span>` : ''}`
+      : `<span class="n">${esc((String(card?.accent || '').match(/[\d.,]+[%万千秒分小时倍个条次]?/) || [pageNo.split('/')[0].trim()])[0])}</span>`
+    const rowsHtml = (lines.length ? lines.slice(0, 3) : ['核心实测数据']).map((line, i) => {
+      const { title, desc } = splitLine(line, `指标 ${i + 1}`)
+      return `<div class="p4-row"><span class="k">${esc(title)}</span><span class="v">${esc(desc)}</span></div>`
+    }).join('')
+    return `<div class="ap-layout p4-wrap">
+<div class="p4-top"><div class="p4-route"><span class="ap-station">${badge}</span><span class="p4-km">${pageNo}</span></div><hr class="ap-hairline p4-hair" /></div>
+<div class="p4-main"><div class="p4-left"><p class="p4-lead">${heading}${accent ? ` · <strong>${accent}</strong>` : ''}</p><div class="p4-big">${bigHtml}</div><svg class="p4-under" viewBox="0 0 300 14"><path d="M2 9 Q 75 2 150 8 T 298 6" fill="none" stroke="var(--alpine-rail)" stroke-width="5" stroke-linecap="round" /></svg><div class="p4-rows">${rowsHtml}</div></div><div class="p4-right"><svg viewBox="0 0 380 560" width="100%" style="display:block"><polygon points="0,560 380,120 380,560" fill="var(--alpine-blue)" /><polygon points="380,120 380,238 296,258 258,198 322,196" fill="var(--alpine-sky)" /><path d="M60 560 Q 150 430 250 380" fill="none" stroke="var(--alpine-sky)" stroke-opacity="0.3" stroke-width="2" /><line x1="10" y1="500" x2="372" y2="150" stroke="var(--alpine-rail)" stroke-width="5" /><circle cx="210" cy="310" r="13" fill="var(--alpine-sky)" stroke="var(--alpine-rail)" stroke-width="5" /></svg></div></div>
+<div class="p4-footer"><span class="ap-station">${badge}</span><span class="p4-foot-txt">${callout || heading}</span></div>
+</div>`
+  }
+
+  if (kind === 'quote') {
+    const factsHtml = (lines.length ? lines.slice(0, 3) : ['核心判断', '长期价值']).map((line, i) => {
+      const { title, desc } = splitLine(line, `0${i + 1}`)
+      return `<div class="p5-fact"><div class="p5-num">${esc(title)}</div><div class="p5-lab">${esc(desc)}</div></div>`
+    }).join('')
+    return `<div class="ap-layout p5-wrap">
+<div class="cd-header p5-head"><span class="ap-station">${badge}</span><span class="p5-no">${String(index + 1).padStart(2, '0')}</span></div>
+<div class="cd-main p5-main"><div class="p5-qmark">“</div><div class="p5-quote">${heading}</div>${accent ? `<div class="p5-flip">${accent}</div>` : ''}${callout ? `<div class="p5-sub">${callout}</div>` : ''}</div>
+<div class="p5-facts">${factsHtml}</div>
+<div class="p5-foot"><i></i><span>${callout || badge}</span></div>
+<div class="p5-slope"><svg width="1080" height="390" viewBox="0 0 1080 390" style="display:block"><polygon points="200,390 920,0 1080,0 1080,390" fill="var(--alpine-blue)" /><polygon points="920,0 1080,0 1080,58 866,120" fill="var(--alpine-sky)" /><path d="M660,390 Q716,264 856,162" fill="none" stroke="var(--alpine-sky)" stroke-opacity="0.3" stroke-width="2" /><line x1="0" y1="300" x2="1080" y2="66" stroke="var(--alpine-rail)" stroke-width="5" /><circle cx="606" cy="177" r="7" fill="var(--alpine-rail)" /></svg></div>
+</div>`
+  }
+
+  if (kind === 'grid') {
+    const cellsHtml = (lines.length ? lines.slice(0, 4) : ['模块一', '模块二', '模块三', '模块四']).map((line, i) => {
+      const { title, desc } = splitLine(line, `维度 ${i + 1}`)
+      return `<div class="p6-item"><div class="p6-num">${String(i + 1).padStart(2, '0')}</div><div class="p6-t">${esc(title)}</div><p class="p6-d">${esc(desc)}</p></div>`
+    }).join('')
+    return `<div class="ap-layout p6-wrap">
+<div class="p6-mtn"></div><div class="p6-snow"></div><div class="ap-contour p6-c1"></div><div class="ap-contour p6-c2"></div>
+<div class="cd-header p6-head"><span class="ap-station">${badge}</span><h1 class="p6-h">${heading}</h1></div>
+<div class="cd-main p6-main"><svg class="p6-cable" viewBox="0 0 936 148" fill="none"><line x1="0" y1="118" x2="936" y2="26" stroke="var(--alpine-rail)" stroke-width="6" /></svg><div class="p6-grid">${cellsHtml}</div></div>
+<div class="cd-footer p6-foot"><span>${callout || badge}</span><span class="p6-next">${pageNo}</span></div>
+</div>`
+  }
+
+  if (kind === 'compare') {
+    const leftRaw = lines[0] || '传统方案与痛点'
+    const rightRaw = lines[1] || '升级后的实测表现'
+    const left = splitLine(leftRaw, '以前')
+    const right = splitLine(rightRaw, '现在')
+    const mediaHtml = imgUrl
+      ? `<div class="p8-shot cd-shot-window" data-xhs-slot="image"><img class="cd-shot-img" src="${esc(imgUrl)}" alt="${heading}" /></div>`
+      : panoSvg
+    return `<div class="ap-layout p8-cmp">
+<div class="cd-header p8-head"><span class="ap-station">${badge}</span><span class="p3-pageno">${pageNo}</span></div>
+<div class="cd-main p8-main"><h1 class="ap-heavy p8-title">${heading}</h1>${accent ? `<p class="p8-sub">${accent}</p>` : ''}${mediaHtml}<div class="ap-pair"><section class="ap-cmp-col"><span class="ap-cmp-tag">BEFORE</span><h3>${esc(left.title)}</h3><p>${esc(left.desc)}</p></section><section class="ap-cmp-col is-after"><span class="ap-cmp-tag">AFTER</span><h3>${esc(right.title)}</h3><p>${esc(right.desc)}</p></section></div></div>
+<div class="cd-footer p8-foot"><hr class="ap-hairline" /><div class="p3-footrow"><b>${callout || heading}</b><span>${pageNo}</span></div></div>
+</div>`
+  }
+
+  if (kind === 'end') {
+    const itemsHtml = (lines.length ? lines.slice(0, 4) : ['把经验沉淀下来，下一次直接复用']).map(
+      (line, i) => `<div class="p7-item"><div class="p7-no">${String(i + 1).padStart(2, '0')}</div><div class="p7-txt">${esc(line)}</div></div>`,
+    ).join('')
+    return `<div class="ap-layout p7-wrap">
+<div class="p7-mountain"><svg viewBox="0 0 1080 470"><path d="M0 470 L0 318 L150 220 L330 292 L540 92 L760 258 L930 158 L1080 268 L1080 470 Z" fill="var(--alpine-blue)" opacity="0.95" /><path d="M540 92 L608 158 L566 142 L760 258 L690 232 Z" fill="var(--alpine-sky)" opacity="0.97" /><path d="M-20 118 C 230 38, 430 28, 560 66" fill="none" stroke="var(--alpine-rail)" stroke-width="7" stroke-linecap="round" /><circle cx="560" cy="66" r="12" fill="var(--alpine-sky)" stroke="var(--alpine-rail)" stroke-width="7" /><rect x="598" y="48" width="54" height="38" rx="8" fill="var(--alpine-rail)" /><rect x="610" y="57" width="30" height="17" rx="4" fill="var(--alpine-sky)" opacity="0.94" /></svg></div>
+<div class="cd-header p7-head"><div class="p7-badge">${badge}</div><div class="p7-page">${pageNo}</div></div>
+<div class="cd-main p7-main"><div class="p7-kicker">SUMMIT · 结论</div><h1 class="p7-title">${heading}</h1>${accent ? `<p class="p7-sub">${accent}</p>` : ''}<div class="p7-list">${itemsHtml}</div></div>
+<div class="cd-footer p7-foot"><div class="p7-call">${callout || '觉得有收获，欢迎点赞收藏'}</div><div class="p7-end"><i></i>登顶完结</div></div>
+</div>`
+  }
+
+  const rowsHtml = (lines.length ? lines.slice(0, 4) : [accent || '实测核心要点']).map((line, i) => {
+    const { title, desc } = splitLine(line, `要点 ${i + 1}`)
+    return `<div class="p2-row"><span class="p2-num">${String(i + 1).padStart(2, '0')}</span><span class="p2-name">${esc(title)}</span><span class="p2-desc">${esc(desc)}</span></div>`
+  }).join('')
+  const shotHtml = imgUrl
+    ? `<div class="p2-shot"><div class="cd-shot-window" data-xhs-slot="image"><img class="cd-shot-img" src="${esc(imgUrl)}" alt="${heading}" /></div></div>`
+    : ''
+  return `<div class="ap-layout cd-header p2-head"><div class="ap-tag p2-badge"><span class="ap-station">${badge} · ${pageNo}</span></div><h1 class="ap-heavy p2-title">${heading}</h1>${accent ? `<p class="p2-sub">${accent}</p>` : ''}</div>
+${panoSvg}
+<div class="cd-main p2-main"><div class="p2-route"><div class="p2-rows">${rowsHtml}</div>${shotHtml}</div></div>
+<div class="cd-footer p2-foot"><hr class="ap-hairline" /><div class="p2-call"><span class="ap-station">${badge}</span><span>${callout || pageNo}</span></div></div>`
+}
+
 export function synthesizeCardHtml(card, opts = {}) {
   const kind = card?.kind || 'list'
   const index = opts.index ?? 0
   const total = opts.total ?? 1
   const author = opts.author ?? ''
   const ctx = { index, total, author }
+  if (ALPINE_KIT_RE.test(String(opts.designPrompt || ''))) {
+    return synthesizeAlpineCardHtml(card, ctx).trim()
+  }
 
   switch (kind) {
     case 'cover':

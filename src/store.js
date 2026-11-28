@@ -247,8 +247,11 @@ export class Store {
    * @param {{ stopBeforeRemove?: boolean }} [options] - `stopBeforeRemove` 仅为测试崩溃点存在。
    */
   async persist(state, { stopBeforeRemove = false } = {}) {
+    const seen = new Set()
     for (const article of state.articles) {
       if (!ID_PATTERN.test(article?.id ?? '')) throw new Error(`非法稿件 ID：${article?.id}`)
+      if (seen.has(article.id)) throw new Error(`重复稿件 ID：${article.id}`)
+      seen.add(article.id)
     }
     await mkdir(this.dir, { recursive: true })
     const alive = new Set()

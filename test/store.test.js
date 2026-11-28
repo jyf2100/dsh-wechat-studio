@@ -188,3 +188,16 @@ test('删除稿件中途崩溃（索引已写墓碑、目录未删），重启�
   const cleanedIndex = JSON.parse(readFileSync(join(root, 'index.json'), 'utf8'))
   assert.equal(cleanedIndex.deleting, undefined)
 })
+
+test('重复 ID 拒绝写入，避免覆盖已有稿件', async () => {
+  const root = tmp('ws-shard-dupid-')
+  const store = new Store(root)
+  await store.update(state => { state.articles.push(article('a_1', { title: '旧文章' })) })
+  await assert.rejects(
+    store.update(state => { state.articles.push(article('a_1', { title: '冲突新文章' })) }),
+    /重复稿件 ID/,
+  )
+  const reopened = await new Store(root).read()
+  assert.equal(reopened.articles.length, 1)
+  assert.equal(reopened.articles[0].title, '旧文章')
+})

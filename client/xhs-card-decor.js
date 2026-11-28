@@ -24,6 +24,7 @@ export const XHS_DECOR_SCOPES = Object.freeze([
 
 export function resolveAutoDecorPreset({ deckStyle = 'tech', designPrompt = '', artDirection = null } = {}) {
   const text = `${designPrompt || ''} ${artDirection?.genre || ''} ${artDirection?.visualLanguage || ''}`
+  if (/瑞士山岳|山岳铁路|alpine railway/i.test(text)) return 'none'
   if (/手账|备课本|笔记线条/i.test(text)) return 'none'
   if (/黑胶|唱片|vinyl|潮流.*zine/i.test(text)) return 'orbital-arc'
   if (/工业.*说明书|工具说明书|工程实测|终端/i.test(text)) return 'blueprint-tech'

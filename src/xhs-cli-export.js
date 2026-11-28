@@ -13,6 +13,7 @@ import {
   DEFAULT_XHS_TWEAKS,
   buildCardStyleText,
   ensureCardHtml,
+  synthesizeCardHtml,
   resolveArtboardClassName,
   resolveXhsThemeVars,
   themeVarsToCssText,
@@ -110,7 +111,20 @@ function buildCardDocumentHtml(card, {
     palette,
     deckStyle,
     tweaks: mergedTweaks,
+    designPrompt,
   })
+  const fallbackCardHtml = card?.html
+    ? synthesizeCardHtml(card, {
+      index,
+      total,
+      author,
+      palette,
+      deckStyle,
+      tweaks: mergedTweaks,
+      designPrompt,
+    })
+    : ''
+  const fallbackStyleText = buildCardStyleText({ customCss, pageCss: '' })
   const decorSvg = renderCardAmbientDecor({
     preset: mergedTweaks.decor || 'auto',
     scope: mergedTweaks.decorScope || 'smart',
@@ -126,7 +140,7 @@ function buildCardDocumentHtml(card, {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=1080, initial-scale=1" />
-<style>
+<style data-main-style="1">
 html, body {
   margin: 0;
   padding: 0;
@@ -146,9 +160,26 @@ ${BALANCE_SCRIPT_SRC}
 ;(function () {
   var root = document.querySelector('.xhs-artboard')
   var sheet = document.querySelector('style[data-balance="1"]')
+  var mainStyle = document.querySelector('style[data-main-style="1"]')
+  var fallbackHtml = ${JSON.stringify(fallbackCardHtml ? `${decorSvg}${fallbackCardHtml}` : '')}
+  var fallbackCss = ${JSON.stringify(`html, body { margin: 0; padding: 0; width: 1080px; height: 1440px; overflow: hidden; background: transparent; }\n${fallbackStyleText}`)}
+  var fallbackUsed = false
   if (!root || !sheet) return
   var run = function () {
-    try { balanceXhsArtboard(root, sheet) } catch (_) {}
+    try {
+      var report = balanceXhsArtboard(root, sheet)
+      if (report && !report.ok && fallbackHtml && !fallbackUsed) {
+        fallbackUsed = true
+        if (mainStyle) mainStyle.textContent = fallbackCss
+        root.innerHTML = fallbackHtml
+        report = balanceXhsArtboard(root, sheet)
+      }
+      if (report) {
+        root.dataset.balanceOk = report.ok ? '1' : '0'
+        root.dataset.balanceViolations = (report.violations || []).join(',')
+        window.__xhsBalanceReport = report
+      }
+    } catch (_) {}
     try {
       var board = root.getBoundingClientRect()
       var scale = board.height ? (1440 / board.height) : 1

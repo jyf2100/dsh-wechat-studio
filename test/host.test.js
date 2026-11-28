@@ -818,3 +818,37 @@ test('wechat/verify 延迟返回时若已切换账号，文件锁内条件校验
   assert.equal(saved.mp.appId, 'wx-b')
   assert.equal(saved.mp.headImg, '')
 })
+
+test('articles/new 忽略请求体携带的旧稿件 id，始终生成新 ID 且不覆盖已有稿件', async () => {
+  const { route } = await import('../src/host.js')
+  const store = new Store(mkdtempSync(join(tmpdir(), 'ws-new-id-')))
+  const existing = createArticle({ markdown: '# 旧文章\n\n旧正文。' })
+  await store.update(state => {
+    state.articles.push(existing)
+    state.currentId = existing.id
+  })
+  const deps = { ctx: { get: () => null }, store, pipeline: { job: () => null, draft() {}, titles() {} } }
+  const call = async (path, payload) => {
+    const req = {
+      url: '/wechat-studio/' + path,
+      method: payload ? 'POST' : 'GET',
+      async *[Symbol.asyncIterator]() { if (payload) yield Buffer.from(JSON.stringify(payload)) },
+    }
+    let out
+    await route(deps, req, { setHeader() {}, end(value) { out = JSON.parse(value) } })
+    return out
+  }
+
+  // 模拟前端 act() 自动附带当前选中稿件的 id
+  const created = await call('articles/new', { id: existing.id, markdown: '# 新导入文章\n\n新正文。', titles: false })
+  assert.notEqual(created.current.id, existing.id)
+  assert.equal(created.current.title, '新导入文章')
+  assert.equal(created.articles.length, 2)
+  assert.equal(new Set(created.articles.map(a => a.id)).size, 2)
+
+  // 重新从磁盘加载，旧文章和新文章都完好保留
+  const reloaded = await new Store(store.root).read()
+  assert.equal(reloaded.articles.length, 2)
+  assert.equal(reloaded.articles.find(a => a.id === existing.id)?.title, '旧文章')
+  assert.equal(reloaded.articles.find(a => a.id === created.current.id)?.title, '新导入文章')
+})

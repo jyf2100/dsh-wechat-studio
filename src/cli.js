@@ -1,5 +1,6 @@
 // 微信公众号成稿台独立 CLI：复用 src/*.js 核心能力，供外部 Agent 与脚本调用。
 // 不修改 DSH 插件逻辑；默认共享 <DSH_HOME>/wechat-studio 数据目录，也可通过 --data-dir 隔离。
+import { alpineReferenceFor } from './xhs-alpine-layouts.js'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -1555,6 +1556,7 @@ function buildXhsAgentGenerateBundle({
   ].join('\n')
   return {
     styleKit: styleKit ? { id: styleKit.id, name: styleKit.name, guidance: styleKit.guidance } : null,
+    ...(styleKit?.id === 'alpine' ? { alpineReference: alpineReferenceFor(undefined, articleImages.length > 0) } : {}),
     articleImages,
     htmlDesignContract,
     applyCommand,
@@ -1794,7 +1796,7 @@ async function handleDeriveXhs(rest, io, secrets) {
       user: prepared.user,
       ...agentBundle,
     }
-    const human = `${message}\n\n${agentBundle.htmlDesignContract}${agentBundle.styleKit ? `\n\n${agentBundle.styleKit.guidance}` : ''}\n\n下一步命令：\n  ${agentBundle.applyCommand}`
+    const human = `${message}\n\n${agentBundle.htmlDesignContract}${agentBundle.styleKit ? `\n\n${agentBundle.styleKit.guidance}` : ''}\n\n${agentBundle.alpineReference ? JSON.stringify(agentBundle.alpineReference) : ''}\n下一步命令：\n  ${agentBundle.applyCommand}`
     return emitSuccess(io, values.json, payload, human)
   }
 

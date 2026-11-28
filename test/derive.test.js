@@ -273,6 +273,13 @@ test('小红书派生：定向修复重试携带 previousOutput 与全部错误�
     ],
   })
 
+  const titleOnly = { ...makeXhs('短行'), title: '字'.repeat(19) + '🌿叶' }
+  const firstPass = makeFakeCtx([titleOnly])
+  const clamped = await generateDerivative(firstPass.ctx, store, { id: article.id, platform: 'xhs', stagedHtml: false })
+  assert.equal(firstPass.calls.length, 1)
+  assert.equal(clamped.payload.title, '字'.repeat(19) + '🌿')
+  assert.ok(clamped.warnings.some(w => w.includes('原为 21 字')))
+
   // 1. 第 1 轮两处偏长，第 2 轮仍有一个 37 字 -> 携带 previousOutput 重试后，放行落盘并带提醒；同时 prompt 携带 images
   const over37 = '字'.repeat(37)
   const round1 = makeXhs(over37, '十八字卡片标题用来测试同时多点报错')
