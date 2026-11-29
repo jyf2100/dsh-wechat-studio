@@ -18,13 +18,30 @@ export function crc32(bytes) {
   return (crc ^ 0xffffffff) >>> 0
 }
 
-// 固定 DOS 时间（1980-01-01 00:00:00），保证同输入生成字节完全可复现
-const DOS_TIME = 0x0000
-const DOS_DATE = 0x0021
+const DEFAULT_DOS_TIME = 0x0000
+const DEFAULT_DOS_DATE = 0x0021
 const UTF8_FLAG = 0x0800
 
-export function createZip(files) {
+function toDosDateTime(input) {
+  const d = input instanceof Date ? input : new Date(input)
+  if (Number.isNaN(d.getTime())) {
+    return { dosTime: DEFAULT_DOS_TIME, dosDate: DEFAULT_DOS_DATE }
+  }
+  const year = d.getFullYear()
+  if (year < 1980) {
+    return { dosTime: DEFAULT_DOS_TIME, dosDate: DEFAULT_DOS_DATE }
+  }
+  if (year > 2107) {
+    return { dosTime: (23 << 11) | (59 << 5) | 29, dosDate: (127 << 9) | (12 << 5) | 31 }
+  }
+  const dosTime = ((d.getHours() & 0x1f) << 11) | ((d.getMinutes() & 0x3f) << 5) | ((d.getSeconds() >> 1) & 0x1f)
+  const dosDate = (((year - 1980) & 0x7f) << 9) | (((d.getMonth() + 1) & 0x0f) << 5) | (d.getDate() & 0x1f)
+  return { dosTime, dosDate }
+}
+
+export function createZip(files, options = {}) {
   const encoder = new TextEncoder()
+  const defaultMtime = options?.mtime !== undefined ? options.mtime : new Date()
   const localChunks = []
   const centralChunks = []
   let offset = 0
@@ -34,6 +51,7 @@ export function createZip(files) {
     const data = file.data instanceof Uint8Array ? file.data : new Uint8Array(file.data)
     const crc = crc32(data)
     const size = data.byteLength
+    const { dosTime, dosDate } = toDosDateTime(file.mtime !== undefined ? file.mtime : defaultMtime)
 
     const local = new Uint8Array(30 + nameBytes.length)
     const lv = new DataView(local.buffer)
@@ -41,8 +59,8 @@ export function createZip(files) {
     lv.setUint16(4, 20, true)
     lv.setUint16(6, UTF8_FLAG, true)
     lv.setUint16(8, 0, true) // STORE
-    lv.setUint16(10, DOS_TIME, true)
-    lv.setUint16(12, DOS_DATE, true)
+    lv.setUint16(10, dosTime, true)
+    lv.setUint16(12, dosDate, true)
     lv.setUint32(14, crc, true)
     lv.setUint32(18, size, true)
     lv.setUint32(22, size, true)
@@ -59,8 +77,8 @@ export function createZip(files) {
     cv.setUint16(6, 20, true)
     cv.setUint16(8, UTF8_FLAG, true)
     cv.setUint16(10, 0, true)
-    cv.setUint16(12, DOS_TIME, true)
-    cv.setUint16(14, DOS_DATE, true)
+    cv.setUint16(12, dosTime, true)
+    cv.setUint16(14, dosDate, true)
     cv.setUint32(16, crc, true)
     cv.setUint32(20, size, true)
     cv.setUint32(24, size, true)
