@@ -328,7 +328,7 @@ function buildXhsLayoutRule(styleKit = null) {
   return [
     skeletonLine,
     '- 空间填充与尾页色调适配：画布外层 .xhs-artboard 为 1080×1440 竖向 flex 容器（.cd-header + .cd-main + .cd-footer 或风格专属全高容器），主内容区使用 flex: 1 自然舒展，底部页脚稳固不溢出；尾页（end）严格按 artDirection.endMood 匹配整套气质（light 浅底留白 / tint 浅底便签 / split 区块分割 / 仅硬核极客或黑胶海报选 dark 并显式设 background: var(--xhs-dark)），严禁默认千篇一律暗黑尾页。',
-    '- 1080×1440 强制字号、行高与精炼 CSS 规范：严禁使用 12px–16px 网页小字！主标题 52px–70px（line-height: 1.18），区块小标题 26px–36px（line-height: 1.3），正文说明 22px–26px（line-height: 1.48），角标/注脚 18px–21px（无单位 line-height）；配图避免把横版截图硬塞进高窄 cover 框裁掉两侧文字（优先 object-fit: contain 或自然宽高比框）；深色底区块内部所有文字必须显式设为浅色（#FFFFFF 或 rgba(255,255,255,0.86)）；单页 <xhs-page-style> 请精炼控制在 800–2200 字符内（严禁超过 3800 字符），避免超预算触发兜底模板。',
+    '- 1080×1440 强制字号、行高与精炼 CSS 规范：严禁使用 12px–16px 网页小字！主标题 52px–70px（line-height: 1.18），区块小标题 26px–36px（line-height: 1.3），正文说明 22px–26px（line-height: 1.48），角标/注脚 18px–21px（无单位 line-height）；有配图的内页优先采用上下堆叠宽幅承载（图框宽度占内容区 ≥ 78%，严禁塞进 < 420px 窄侧栏缩成邮票小图，横版截图优先 object-fit: contain 完整呈现文字）；深色底区块内部所有文字必须显式设为浅色（#FFFFFF 或 rgba(255,255,255,0.86)）；单页 <xhs-page-style> 请精炼控制在 800–2200 字符内（严禁超过 3800 字符），避免超预算触发兜底模板。',
   ].join('\n')
 }
 

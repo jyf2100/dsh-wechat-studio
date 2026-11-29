@@ -183,12 +183,14 @@ export const XHS_STYLE_KITS = [
       font: 'noto',
     },
     guidance: [
-      '# 内置风格原语包（黑胶唱片 × 潮流 Zine，优先复用以减少 CSS 体积）',
-      '- 可直接使用的内置类：.vn-wm（右上角 200px 巨型极淡背景页码水印）、.vn-sticker（微倾 -2.4° 高饱和撞色贴纸，如 SIDE A · TRACK 01 / INSERT · TAPE / LOUDNESS DATA / LAST TRACK）、.vn-ribbon（微倾 -1.8° 全宽撞色斜切色带）、.vn-tape（微倾半透明虚线胶带）、.vn-polaroid（微倾 -1.5° 拍立得厚白相框，底部宽白边放图注）、.vn-eq（5 柱音频均衡器，内放 5 个 <i>）、.vn-bar-row / .vn-bar-track / .vn-bar-fill（红/黑/浅粉三色「LOUDNESS DATA 响度能量条」，.is-dark 黑条、.is-soft 浅色条）、.vn-spec-strip（底部深黑三栏 TRACK A / B / C 规格栏）、.vn-dark-top（深黑半幅封面/尾页顶栏）、.vn-track（黑胶曲目单细线清单行）。',
+      '# 内置风格原语包（黑胶唱片 × 潮流 Zine，全套深黑暗房封套底 + 尾页黑白拼接，优先复用以减少 CSS 体积）',
+      '- 可直接使用的内置类：.vn-wm（右上角 200px 巨型极淡背景页码水印）、.vn-sticker（微倾 -2.4° 高饱和撞色贴纸，如 SIDE A · TRACK 01 / INSERT · TAPE / LOUDNESS DATA / LAST TRACK）、.vn-ribbon（微倾 -1.8° 全宽撞色斜切色带）、.vn-tape（微倾半透明虚线胶带）、.vn-sleeve-shot（宽幅唱片内页实测图框，横向撑满内容区展示架构图/软件截图，白底深字图注）、.vn-polaroid（通栏宽白边相框）、.vn-eq（5 柱音频均衡器，内放 5 个 <i>）、.vn-bar-row / .vn-bar-track / .vn-bar-fill（红/黑/浅粉三色「LOUDNESS DATA 响度能量条」，.is-dark 黑条、.is-soft 浅色条）、.vn-spec-strip（底部深黑三栏 TRACK A / B / C 规格栏）、.vn-dark-top（深黑半幅封面/尾页顶栏）、.vn-track（黑胶曲目单细线清单行）。',
+      '- 全套底色铁律：封面与全部中间内页（第 1 页至倒数第 2 页）统一使用全深黑暗房封套底（在 <xhs-style> 或页面容器设 background: var(--xhs-dark); color: #FFFFFF），仅最后一页尾页采用「上半深黑 + 下半浅白纸面」黑白拼接收尾。',
       '- 封面铁律：全深黑底，左侧放超大跨行粗体标题（≥ 84px）配微倾 .vn-sticker，右上角放半露在画布边缘的大号内联 SVG 黑胶唱片（同心沟槽 + var(--xhs-accent) 中心圆标）与标题形成对角张力，绝不留大片空黑；底部配音频声波折线 SVG。',
+      '- 配图宽幅主视觉铁律（消灭邮票小图）：凡携带 imageUrl 的内页，一律采用「上下堆叠宽幅构图」——使用 .vn-sleeve-shot 让实测截图/流程图横向撑满内容区（宽度占内容区 85%–100% / ≥ 780px，height: auto，max-height: 520px，object-fit: contain），把曲目行或精炼步骤排在图框下方；严禁排成「左文字 + 右侧 300px 窄栏挂小拍立得」的左右双栏邮票图！',
       '- 数据/实测页铁律（LOUDNESS DATA）：用 .vn-sticker("LOUDNESS DATA") + .vn-eq 开篇，主体用 3 组 .vn-bar-row（交替使用红色 .vn-bar-fill、纯黑 .is-dark、浅粉 .is-soft 响度能量条，条内直接标核心数字）+ .vn-ribbon 斜切结论红带 + .vn-spec-strip 底部深黑三栏（TRACK A / B / C），绝不画普通四宫格白卡片。',
-      '- 尾页铁律：上半 .vn-dark-top 深黑（半露黑胶 SVG 压在黑白交界线上）+ 下半 .vn-track 细线 Tracklist 行动曲目单 + 撞色行动按钮。',
-      '- 防溢出红线：单页 CSS 保持精简（优先直接用 .vn-* 内置类），斜切与微倾元素预留左右边距，底部预留 ≥ 64px 安全区。',
+      '- 尾页铁律：上半 .vn-dark-top 深黑（半露黑胶 SVG 压在黑白交界线上）+ 下半浅白纸面 .vn-track 细线 Tracklist 行动曲目单 + 撞色行动按钮。',
+      '- 页码水印与防撞红线：右上角巨型水印（.vn-wm）必须严格填写当前真实页码 pageNumber（如第 4 页必写 04，严禁误写成章节号 TRACK 03 的 03）；底部斜切色带（.vn-ribbon）必须独占一行放在页脚上方，严禁塞进页脚栏与 SIDE A / 02 页码同行挤压重叠；底部预留 ≥ 64px 安全区。',
     ].join('\n'),
   },
 ]
@@ -245,8 +247,8 @@ export const XHS_DESIGN_STYLE_OPTIONS = Object.freeze([
   {
     id: 'vinyl',
     label: '黑胶唱片 × 潮流 Zine',
-    tagline: '黑胶装置 · 响度能量条 · 拍立得',
-    designPrompt: '独立黑胶唱片封套 × 东京潮流 Zine 拼贴风格：封面全深黑底，左侧超大跨行粗体标题（≥84px）与右上角半露大黑胶唱片 SVG 形成对角张力、配微倾贴纸（SIDE A · TRACK 01）与声波线，不留大片空黑；数据实测页用 LOUDNESS DATA 贴纸 + 5 柱均衡器 + 红/黑/浅粉三色横向响度能量条 + 斜切结论红带 + 底部深黑三栏 TRACK 规格条；其余内页配 200px 淡编号水印、微倾拍立得实测图框与斜切撞色带；尾页上下黑白拼接（半露黑胶压交界线）配细线 Tracklist 曲目单，绝不用普通圆角白卡片。',
+    tagline: '黑胶装置 · 响度能量条 · 宽幅画幅',
+    designPrompt: '独立黑胶唱片封套 × 东京潮流 Zine 拼贴风格：封面与全部中间内页统一采用全深黑暗房唱片封套底（仅尾页上下黑白拼接），封面左侧超大跨行粗体标题（≥84px）与右上角半露大黑胶唱片 SVG 形成对角张力、配微倾贴纸（SIDE A · TRACK 01）与声波线，不留大片空黑；数据实测页用 LOUDNESS DATA 贴纸 + 5 柱均衡器 + 红/黑/浅粉三色横向响度能量条 + 斜切结论红带 + 底部深黑三栏 TRACK 规格条；其余内页配 200px 淡页码水印与斜切撞色带，凡带配图的内页一律用宽幅唱片内页图框上下堆叠通栏展示（严禁缩成窄侧栏小拍立得）；尾页上下黑白拼接（半露黑胶压交界线）配细线 Tracklist 曲目单，绝不用普通圆角白卡片。',
   },
   {
     id: 'alpine',
