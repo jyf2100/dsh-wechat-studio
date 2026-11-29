@@ -292,3 +292,30 @@ export function resolveStyleDefaultTweaks(designPrompt = '', artDirection = null
   const kit = resolveXhsStyleKit(designPrompt, artDirection)
   return kit?.defaultTweaks ? { ...kit.defaultTweaks } : null
 }
+
+function truncateStyleLabel(text, maxChars = 14) {
+  const chars = [...String(text || '').replace(/\s+/g, ' ').trim()]
+  if (!chars.length) return ''
+  return chars.length > maxChars ? `${chars.slice(0, maxChars).join('')}…` : chars.join('')
+}
+
+export function resolveXhsRunStyleMeta({ designPrompt = '', artDirection = null } = {}) {
+  const cleanPrompt = String(designPrompt || '').trim()
+  if (cleanPrompt) {
+    const exactOption = XHS_DESIGN_STYLE_OPTIONS.find(item => item.id !== 'auto' && item.designPrompt === cleanPrompt)
+    if (exactOption) {
+      return { styleId: exactOption.id, styleLabel: exactOption.label }
+    }
+    const directKit = XHS_STYLE_KITS.find(kit => kit.pattern.test(cleanPrompt))
+    if (directKit) {
+      const opt = XHS_DESIGN_STYLE_OPTIONS.find(item => item.id === directKit.id)
+      return { styleId: directKit.id, styleLabel: opt?.label || directKit.name }
+    }
+    return { styleId: 'custom', styleLabel: `自定义 · ${truncateStyleLabel(cleanPrompt, 12)}` }
+  }
+  const genre = truncateStyleLabel(artDirection?.genre || '', 12)
+  if (genre) {
+    return { styleId: 'auto', styleLabel: `AI 定制 · ${genre}` }
+  }
+  return { styleId: 'auto', styleLabel: '自由发挥' }
+}

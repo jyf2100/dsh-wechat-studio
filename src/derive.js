@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { callModel, configuredModelMaxTokens, extractJson, loadSkill, modelVisionSupport } from './ai.js'
-import { touch } from './article.js'
+import { newId, touch } from './article.js'
 import { portableBlocks } from './derive-markdown.js'
 import {
   DERIVE_LIMITS,
@@ -26,7 +26,7 @@ import { feishuImageUrls, markdownImageDestinations } from './markdown-images.js
 import { readSettings } from './settings.js'
 import { readStyleState } from './writing-style.js'
 import { alpineReferenceFor } from './xhs-alpine-layouts.js'
-import { resolveStyleDefaultTweaks, resolveXhsStyleKit } from './xhs-style-kits.js'
+import { resolveStyleDefaultTweaks, resolveXhsRunStyleMeta, resolveXhsStyleKit } from './xhs-style-kits.js'
 
 const MAX_DERIVE_INPUT_CHARS = 30_000
 const XHS_BLUEPRINT_MAX_TOKENS = 6144
@@ -975,6 +975,120 @@ function clampOverlongXhsTitle(parsed) {
   }
 }
 
+function buildXhsRunRecord({
+  id,
+  sourceHash,
+  createdAt,
+  editedAt = null,
+  payload,
+  warnings = [],
+  referenceImageCount = 0,
+  styleId = '',
+  styleLabel = '',
+}) {
+  const inferred = resolveXhsRunStyleMeta({
+    designPrompt: payload?.designPrompt || '',
+    artDirection: payload?.artDirection || null,
+  })
+  return {
+    id,
+    platform: 'xhs',
+    variant: null,
+    sourceHash: String(sourceHash ?? ''),
+    createdAt: createdAt || new Date().toISOString(),
+    editedAt: editedAt ?? null,
+    styleId: styleId || inferred.styleId,
+    styleLabel: styleLabel || inferred.styleLabel,
+    referenceImageCount: Number.isInteger(referenceImageCount) && referenceImageCount > 0 ? referenceImageCount : 0,
+    payload,
+    warnings: Array.isArray(warnings) ? warnings : [],
+  }
+}
+
+export function xhsRunsOf(article) {
+  if (!article) return []
+  const rawRuns = Array.isArray(article.xhsRuns) ? article.xhsRuns.filter(r => r && r.payload) : []
+  if (rawRuns.length > 0) {
+    return rawRuns.map((run, idx) => buildXhsRunRecord({
+      ...run,
+      id: run.id || `legacy_${article.id || 'a'}_${idx + 1}`,
+    }))
+  }
+  const active = article.derivatives?.xhs
+  if (active?.payload) {
+    return [buildXhsRunRecord({
+      ...active,
+      id: active.id || `legacy_${article.id || 'a'}`,
+    })]
+  }
+  return []
+}
+
+function ensureXhsRuns(article) {
+  const normalized = xhsRunsOf(article).map(run => structuredClone(run))
+  if (normalized.length > 0) {
+    article.xhsRuns = normalized
+    const active = article.derivatives?.xhs
+    if (active?.payload) {
+      const matched = normalized.find(r => r.id === active.id) ?? normalized.at(-1)
+      if (matched) {
+        active.id = matched.id
+        active.styleId = matched.styleId
+        active.styleLabel = matched.styleLabel
+        if (!Number.isInteger(active.referenceImageCount)) active.referenceImageCount = matched.referenceImageCount
+      }
+    }
+  } else {
+    article.xhsRuns = []
+  }
+  return article.xhsRuns
+}
+
+function pruneXhsRuns(runs, activeRunId, maxRuns = DERIVE_LIMITS.xhs.maxRuns) {
+  while (runs.length > maxRuns) {
+    let victimIdx = runs.findIndex(r => r.id !== activeRunId && !r.editedAt)
+    if (victimIdx === -1) victimIdx = runs.findIndex(r => r.id !== activeRunId)
+    if (victimIdx === -1) break
+    runs.splice(victimIdx, 1)
+  }
+  return runs
+}
+
+function upsertXhsRun(article, runRecord, { setActive = true } = {}) {
+  const runs = ensureXhsRuns(article)
+  const clean = buildXhsRunRecord(runRecord)
+  const existingIdx = runs.findIndex(r => r.id === clean.id)
+  if (existingIdx >= 0) runs[existingIdx] = clean
+  else runs.push(clean)
+  const activeId = setActive ? clean.id : (article.derivatives?.xhs?.id ?? clean.id)
+  pruneXhsRuns(runs, activeId)
+  if (setActive) {
+    ;(article.derivatives ??= {}).xhs = structuredClone(clean)
+  }
+  return clean
+}
+
+export function syncActiveXhsRun(article) {
+  const active = article?.derivatives?.xhs
+  if (!active?.payload) return null
+  const runs = ensureXhsRuns(article)
+  const targetId = active.id || runs.at(-1)?.id || newId('xr')
+  const prev = runs.find(r => r.id === targetId)
+  const synced = buildXhsRunRecord({
+    ...prev,
+    ...active,
+    id: targetId,
+    styleId: active.styleId || prev?.styleId || '',
+    styleLabel: active.styleLabel || prev?.styleLabel || '',
+    referenceImageCount: active.referenceImageCount ?? prev?.referenceImageCount ?? 0,
+  })
+  const idx = runs.findIndex(r => r.id === targetId)
+  if (idx >= 0) runs[idx] = synced
+  else runs.push(synced)
+  article.derivatives.xhs = structuredClone(synced)
+  return article.derivatives.xhs
+}
+
 export async function generateDerivative(ctx, store, {
   id,
   platform,
@@ -996,7 +1110,7 @@ export async function generateDerivative(ctx, store, {
     throw fail(`不支持的派生平台：${platform}（可选：${DERIVE_PLATFORMS.join('、')}）。`, 400)
   }
   const existing = article.derivatives?.[platform]
-  if (existing?.editedAt && !confirmOverwrite) {
+  if (platform !== 'xhs' && existing?.editedAt && !confirmOverwrite) {
     throw fail('这份派生稿你手动改过，重新生成会覆盖。', 409, { code: 'edited' })
   }
 
@@ -1138,6 +1252,8 @@ export async function generateDerivative(ctx, store, {
   }
 
   let stage1Persisted = false
+  const xhsRunId = platform === 'xhs' ? newId('xr') : null
+  const xhsRunCreatedAt = platform === 'xhs' ? new Date().toISOString() : null
   if (platform === 'xhs') {
     const activeStyleKit = resolveXhsStyleKit(prepared.designPrompt, normalized.artDirection)
     const styleDefaultTweaks = prepared.designPrompt
@@ -1175,19 +1291,21 @@ export async function generateDerivative(ctx, store, {
       const mergedWarnings = withVisionWarning(snapWarnings)
       await store.update(state => {
         const current = findArticle(state, article.id)
-        if (!stage1Persisted && current.derivatives?.[platform]?.editedAt && !confirmOverwrite) {
-          throw fail('这份派生稿你手动改过，重新生成会覆盖。', 409, { code: 'edited' })
-        }
-        const prevCreatedAt = stage1Persisted ? current.derivatives?.[platform]?.createdAt : null
-        ;(current.derivatives ??= {})[platform] = {
-          platform,
-          variant: prepared.variant,
+        const styleMeta = resolveXhsRunStyleMeta({
+          designPrompt: snapPayload.designPrompt || prepared.designPrompt,
+          artDirection: snapPayload.artDirection || null,
+        })
+        upsertXhsRun(current, {
+          id: xhsRunId,
           sourceHash: prepared.sourceHash,
-          createdAt: prevCreatedAt || new Date().toISOString(),
+          createdAt: xhsRunCreatedAt,
           editedAt: null,
+          styleId: styleMeta.styleId,
+          styleLabel: styleMeta.styleLabel,
+          referenceImageCount: stage1ReferenceImages.length,
           payload: snapPayload,
           warnings: mergedWarnings,
-        }
+        }, { setActive: true })
         touch(current)
       })
       stage1Persisted = true
@@ -1336,8 +1454,27 @@ export async function generateDerivative(ctx, store, {
   const finalWarnings = withVisionWarning(mergedWarnings)
   return store.update(state => {
     const current = findArticle(state, article.id)
-    if (!stage1Persisted && current.derivatives?.[platform]?.editedAt && !confirmOverwrite) {
+    if (platform !== 'xhs' && !stage1Persisted && current.derivatives?.[platform]?.editedAt && !confirmOverwrite) {
       throw fail('这份派生稿你手动改过，重新生成会覆盖。', 409, { code: 'edited' })
+    }
+    if (platform === 'xhs') {
+      const styleMeta = resolveXhsRunStyleMeta({
+        designPrompt: payload.designPrompt || prepared.designPrompt,
+        artDirection: payload.artDirection || null,
+      })
+      const record = upsertXhsRun(current, {
+        id: xhsRunId,
+        sourceHash: prepared.sourceHash,
+        createdAt: xhsRunCreatedAt || new Date().toISOString(),
+        editedAt: null,
+        styleId: styleMeta.styleId,
+        styleLabel: styleMeta.styleLabel,
+        referenceImageCount: stage1ReferenceImages.length,
+        payload,
+        warnings: finalWarnings,
+      }, { setActive: true })
+      touch(current)
+      return record
     }
     const record = {
       platform,
@@ -1455,8 +1592,9 @@ export async function redesignXhsCard(ctx, store, { id, cardIndex, cardPrompt = 
       ? [visionFallbackNote, ...warnings]
       : warnings
     latest.editedAt = new Date().toISOString()
+    const synced = syncActiveXhsRun(current)
     touch(current)
-    return latest
+    return synced
   })
 }
 
@@ -1499,19 +1637,67 @@ export async function applyXhsDerivative(store, {
       article.derivatives = {}
     }
     const now = new Date().toISOString()
-    const record = {
-      platform: 'xhs',
-      variant: null,
+    const styleMeta = resolveXhsRunStyleMeta({
+      designPrompt: cleanPayload.designPrompt || designPrompt,
+      artDirection: cleanPayload.artDirection || null,
+    })
+    const record = upsertXhsRun(article, {
+      id: newId('xr'),
       createdAt: now,
-      generatedAt: now,
       editedAt: null,
       sourceHash: articleSourceHash(article),
+      styleId: styleMeta.styleId,
+      styleLabel: styleMeta.styleLabel,
+      referenceImageCount: 0,
       payload: cleanPayload,
       warnings,
-    }
-    article.derivatives.xhs = record
+    }, { setActive: true })
+    article.derivatives.xhs.generatedAt = now
     touch(article)
-    return record
+    return article.derivatives.xhs ?? record
+  })
+}
+
+export async function selectXhsRun(store, { id, runId } = {}) {
+  const cleanRunId = typeof runId === 'string' ? runId.trim() : ''
+  if (!cleanRunId) throw fail('请指定要切换的小红书版本 ID。', 400)
+  return store.update(state => {
+    const article = findArticle(state, id)
+    const runs = ensureXhsRuns(article)
+    const target = runs.find(run => run.id === cleanRunId)
+    if (!target) throw fail('找不到对应的小红书版本记录。', 404)
+    ;(article.derivatives ??= {}).xhs = structuredClone(target)
+    touch(article)
+    return article.derivatives.xhs
+  })
+}
+
+export async function deleteXhsRun(store, { id, runId } = {}) {
+  const cleanRunId = typeof runId === 'string' ? runId.trim() : ''
+  if (!cleanRunId) throw fail('请指定要删除的小红书版本 ID。', 400)
+  return store.update(state => {
+    const article = findArticle(state, id)
+    const runs = ensureXhsRuns(article)
+    const idx = runs.findIndex(run => run.id === cleanRunId)
+    if (idx === -1) throw fail('找不到对应的小红书版本记录。', 404)
+    runs.splice(idx, 1)
+    if (runs.length === 0) {
+      delete article.xhsRuns
+      if (article.derivatives && Object.hasOwn(article.derivatives, 'xhs')) {
+        delete article.derivatives.xhs
+      }
+    } else {
+      const currentActiveId = article.derivatives?.xhs?.id
+      if (currentActiveId === cleanRunId || !runs.some(run => run.id === currentActiveId)) {
+        ;(article.derivatives ??= {}).xhs = structuredClone(runs.at(-1))
+      }
+    }
+    touch(article)
+    return {
+      deletedRunId: cleanRunId,
+      remainingCount: runs.length,
+      activeRunId: article.derivatives?.xhs?.id ?? null,
+    }
   })
 }
 
@@ -1539,6 +1725,11 @@ export async function updateDerivative(store, { id, platform, payload, root } = 
     existing.payload = cleanPayload
     existing.warnings = warnings
     existing.editedAt = new Date().toISOString()
+    if (platform === 'xhs') {
+      const synced = syncActiveXhsRun(article)
+      touch(article)
+      return synced
+    }
     touch(article)
     return existing
   })
@@ -1550,21 +1741,64 @@ export async function deleteDerivative(store, { id, platform } = {}) {
   }
   return store.update(state => {
     const article = findArticle(state, id)
+    let changed = false
     if (article.derivatives && Object.hasOwn(article.derivatives, platform)) {
       delete article.derivatives[platform]
-      touch(article)
+      changed = true
     }
+    if (platform === 'xhs' && Object.hasOwn(article, 'xhsRuns')) {
+      delete article.xhsRuns
+      changed = true
+    }
+    if (changed) touch(article)
   })
+}
+
+export function xhsRunsView(article) {
+  const runs = xhsRunsOf(article)
+  if (!runs.length) return []
+  const currentHash = articleSourceHash(article)
+  const rawActiveId = article?.derivatives?.xhs?.id ?? null
+  const activeId = rawActiveId && runs.some(run => run.id === rawActiveId)
+    ? rawActiveId
+    : runs.at(-1).id
+  return runs.map(run => ({
+    ...run,
+    active: run.id === activeId,
+    stale: run.sourceHash !== currentHash,
+    cardCount: run.payload?.cards?.length ?? 0,
+  }))
 }
 
 export function derivativesView(article) {
   const map = article?.derivatives ?? {}
   const currentHash = articleSourceHash(article)
+  const runs = map.xhs ? xhsRunsOf(article) : []
   return DERIVE_PLATFORMS
     .filter(platform => Boolean(map[platform]))
-    .map(platform => ({
-      platform,
-      ...map[platform],
-      stale: map[platform].sourceHash !== currentHash,
-    }))
+    .map(platform => {
+      const item = map[platform]
+      if (platform === 'xhs') {
+        const matched = (item.id && runs.find(r => r.id === item.id)) || runs.at(-1)
+        return {
+          platform,
+          ...(matched ? {
+            id: matched.id,
+            styleId: matched.styleId,
+            styleLabel: matched.styleLabel,
+            referenceImageCount: matched.referenceImageCount,
+          } : {}),
+          ...item,
+          ...(matched && !item.id ? { id: matched.id } : {}),
+          ...(matched && !item.styleId ? { styleId: matched.styleId } : {}),
+          ...(matched && !item.styleLabel ? { styleLabel: matched.styleLabel } : {}),
+          stale: item.sourceHash !== currentHash,
+        }
+      }
+      return {
+        platform,
+        ...item,
+        stale: item.sourceHash !== currentHash,
+      }
+    })
 }

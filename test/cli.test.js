@@ -1183,6 +1183,54 @@ test('derive 子命令：导出通用 Markdown、--prompt-only 与串推生成',
     const badActionIo = makeIo()
     assert.equal(await runCli(['derive', 'weibo', id, '--data-dir', dir, '--json'], badActionIo), 2)
     assert.equal(JSON.parse(badActionIo.read().out).code, 'USAGE')
+
+    // 9. derive xhs apply 多次入库 + history + use + render --run
+    const makeDeckJson = title => JSON.stringify({
+      title,
+      body: '这是一段符合一百字要求的测试小红书正文内容，重点记录我们在做公众号拆解和最小可用版本验证时的真实心得体会。'.repeat(2),
+      tags: ['实操复盘', '最小版本', '个人经验'],
+      cards: [
+        { kind: 'cover', heading: title, lines: ['核心亮点'], html: `<div class="c1"><h1>${title}</h1></div>` },
+        { kind: 'list', heading: '要点清单', lines: ['第一条', '第二条'], html: '<div class="c2"><ul><li>要点</li></ul></div>' },
+        { kind: 'compare', heading: '前后对比', lines: ['旧 | 慢', '新 | 快'], html: '<div class="c3"><table><tr><td>对比</td></tr></table></div>' },
+        { kind: 'quote', heading: '金句', lines: ['保留历史方便比对'], html: '<div class="c4"><blockquote>金句</blockquote></div>' },
+        { kind: 'end', heading: '收藏', lines: ['评论区交流'], html: '<div class="c5"><p>收尾</p></div>' },
+      ],
+    })
+    const deck1Path = join(dir, 'deck1.json')
+    const deck2Path = join(dir, 'deck2.json')
+    await writeFile(deck1Path, makeDeckJson('山岳风格首版'), 'utf8')
+    await writeFile(deck2Path, makeDeckJson('手账风格二版'), 'utf8')
+
+    const apply1Io = makeIo()
+    assert.equal(await runCli(['derive', 'xhs', 'apply', id, deck1Path, '--style', 'alpine', '--data-dir', dir, '--json'], apply1Io), 0)
+    const apply1Res = JSON.parse(apply1Io.read().out)
+    assert.equal(apply1Res.id, id)
+    assert.ok(typeof apply1Res.runId === 'string' && apply1Res.runId.length > 0)
+
+    const apply2Io = makeIo()
+    assert.equal(await runCli(['derive', 'xhs', 'apply', id, deck2Path, '--style', 'notebook', '--data-dir', dir, '--json'], apply2Io), 0)
+
+    const histIo = makeIo()
+    assert.equal(await runCli(['derive', 'xhs', 'history', id, '--data-dir', dir, '--json'], histIo), 0)
+    const histRes = JSON.parse(histIo.read().out)
+    assert.equal(histRes.count, 2)
+    assert.equal(histRes.runs[0].styleId, 'alpine')
+    assert.equal(histRes.runs[1].styleId, 'notebook')
+    assert.equal(histRes.runs[1].active, true)
+
+    const useIo = makeIo()
+    assert.equal(await runCli(['derive', 'xhs', 'use', id, histRes.runs[0].id, '--data-dir', dir, '--json'], useIo), 0)
+    const useRes = JSON.parse(useIo.read().out)
+    assert.equal(useRes.runId, histRes.runs[0].id)
+    assert.equal(useRes.styleId, 'alpine')
+
+    const renderDir = join(dir, 'xhs-render-run2')
+    const renderRunIo = makeIo()
+    assert.equal(await runCli(['derive', 'xhs', 'render', id, '--run', histRes.runs[1].id, '--out-dir', renderDir, '--no-png', '--data-dir', dir, '--json'], renderRunIo), 0)
+    const renderRunRes = JSON.parse(renderRunIo.read().out)
+    assert.equal(renderRunRes.runId, histRes.runs[1].id)
+    assert.match(await readFile(join(renderDir, 'post.txt'), 'utf8'), /手账风格二版/)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

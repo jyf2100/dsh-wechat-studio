@@ -12,7 +12,7 @@ import { buildCoverPromptRequest } from './cover-prompt.js'
 import { COVER_STYLES } from './cover-styles.js'
 import { listCoverStyles, resolveCoverReferenceImage, resolveCoverStyle } from './custom-cover-styles.js'
 import { coverPrompt, generateCoverImage, readCover, saveCover } from './cover.js'
-import { applyXhsDerivative, articleSourceHash, extractArticleImages, generateDerivative, prepareDerivePrompt } from './derive.js'
+import { applyXhsDerivative, articleSourceHash, extractArticleImages, generateDerivative, prepareDerivePrompt, selectXhsRun, syncActiveXhsRun, xhsRunsView } from './derive.js'
 import { toPortableMarkdown } from './derive-markdown.js'
 import { DERIVE_LIMITS, MARKDOWN_TARGETS, THREAD_VARIANTS, normalizeXhsTweaks, threadClipboardText, xhsClipboardText } from './derive-shared.js'
 import { XHS_DESIGN_STYLE_OPTIONS, resolveXhsDesignPromptOption, resolveXhsStyleKit } from './xhs-style-kits.js'
@@ -250,7 +250,9 @@ push 选项:
                                 [--theme <preset>] [--decor <preset>] [--decor-scope <scope>]
                                 [--out-dir <dir>] [--no-png] [--force] [--prompt-only]
   wechat-studio derive xhs apply <articleId|file.md|-> <deck.json|-> [--style <id>] [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--out-dir <dir>] [--no-png]
-  wechat-studio derive xhs render <articleId> --out-dir <dir> [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--no-png]
+  wechat-studio derive xhs render <articleId> --out-dir <dir> [--run <runId>] [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--no-png]
+  wechat-studio derive xhs history <articleId>
+  wechat-studio derive xhs use <articleId> <runId>
 说明:
   基于工作区稿件或本地 Markdown 文件，导出通用 Markdown 或提炼即刻/X 串推、小红书图文。
   小红书支持 ${XHS_DESIGN_STYLE_OPTIONS.length} 套视觉风格、自定义设计想法、参考图、${XHS_STYLE_PRESETS.length} 套配色主题、6 套矢量背景氛围装饰，以及 --out-dir 直接输出文案、preview.html 与 2× 高清 PNG/GIF。
@@ -1575,6 +1577,7 @@ async function handleDeriveXhs(rest, io, secrets) {
     decor: { type: 'string' },
     'decor-scope': { type: 'string' },
     'out-dir': { type: 'string' },
+    run: { type: 'string' },
     'no-png': { type: 'boolean', default: false },
     yes: { type: 'boolean', default: false },
     force: { type: 'boolean', default: false },
@@ -1631,27 +1634,86 @@ async function handleDeriveXhs(rest, io, secrets) {
       ? `\n\n已导出到：${exported.outDir}\n- 文案：${exported.postPath}\n- 预览：${exported.previewPath}\n- 图片：${mediaSummary}`
       : '\n\n提示：加 --out-dir <dir> 可直接导出 2× 高清 PNG 与离线预览，或在插件「一稿多发」页查看。'
     const human = `已应用并保存小红书图文（共 ${record.payload.cards.length} 页，稿件 ID：${article.id}）。${exportText}${warnText}`
+    const { id: runId, ...recordRest } = record
     return emitSuccess(io, values.json, {
       id: article.id,
+      runId,
       imported,
       applied: true,
       style: styleRes.style.id,
-      ...record,
+      ...recordRest,
       ...(exported ? { exported } : {}),
     }, human)
   }
 
-  // 子动作：零模型成本重新渲染已有小红书卡片（支持换配色/换背景氛围装饰）
+  // 子动作：查看小红书多版本历史记录
+  if (positionals[0] === 'history') {
+    const usage = '用法：wechat-studio derive xhs history <articleId>'
+    const id = positionals[1]
+    if (!id) throw new UsageError(usage)
+    const state = await store.read()
+    const article = state.articles.find(a => a.id === id)
+    if (!article) throw Object.assign(new Error(`找不到稿件：${id}`), { status: 404 })
+    const runs = xhsRunsView(article)
+    const summaryRuns = runs.map((run, idx) => ({
+      index: idx + 1,
+      id: run.id,
+      active: run.active,
+      styleId: run.styleId,
+      styleLabel: run.styleLabel,
+      title: run.payload?.title || '',
+      cardCount: run.cardCount,
+      createdAt: run.createdAt,
+      editedAt: run.editedAt,
+      stale: run.stale,
+    }))
+    const human = summaryRuns.length
+      ? summaryRuns
+        .slice()
+        .reverse()
+        .map(r => `${r.active ? '* ' : '  '}#${r.index} ${r.id} · ${r.styleLabel} · 《${r.title || '未命名'}》(${r.cardCount} 页) · ${r.createdAt}${r.editedAt ? ' · 已手改' : ''}`)
+        .join('\n')
+      : `稿件 ${id} 还没有小红书图文生成记录。`
+    return emitSuccess(io, values.json, { id, count: summaryRuns.length, runs: summaryRuns }, human)
+  }
+
+  // 子动作：切换当前激活的小红书历史版本
+  if (positionals[0] === 'use') {
+    const usage = '用法：wechat-studio derive xhs use <articleId> <runId>'
+    const id = positionals[1]
+    const runId = positionals[2]
+    if (!id || !runId) throw new UsageError(usage)
+    const selected = await selectXhsRun(store, { id, runId })
+    const human = `已将稿件 ${id} 的当前小红书版本切换为 ${selected.id}（${selected.styleLabel} · 《${selected.payload?.title || '未命名'}》）。`
+    return emitSuccess(io, values.json, {
+      id,
+      runId: selected.id,
+      styleId: selected.styleId,
+      styleLabel: selected.styleLabel,
+      title: selected.payload?.title || '',
+    }, human)
+  }
+
+  // 子动作：零模型成本重新渲染已有小红书卡片（支持 --run <runId> 与换配色/换背景氛围装饰）
   if (positionals[0] === 'render') {
-    const usage = '用法：wechat-studio derive xhs render <articleId> --out-dir <dir> [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--no-png]'
+    const usage = '用法：wechat-studio derive xhs render <articleId> --out-dir <dir> [--run <runId>] [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--no-png]'
     const id = positionals[1]
     if (!id || !values['out-dir']) throw new UsageError(usage)
     const state = await store.read()
     const article = state.articles.find(a => a.id === id)
     if (!article) throw Object.assign(new Error(`找不到稿件：${id}`), { status: 404 })
-    const existing = article.derivatives?.xhs
+    const requestedRunId = typeof values.run === 'string' ? values.run.trim() : ''
+    const runs = xhsRunsView(article)
+    const existing = requestedRunId
+      ? runs.find(run => run.id === requestedRunId)
+      : article.derivatives?.xhs
     if (!existing?.payload?.cards?.length) {
-      throw Object.assign(new Error(`稿件 ${id} 还没有已生成的小红书图文，请先运行 derive xhs 生成。`), { status: 404 })
+      throw Object.assign(
+        new Error(requestedRunId
+          ? `稿件 ${id} 中找不到小红书版本 ${requestedRunId}。`
+          : `稿件 ${id} 还没有已生成的小红书图文，请先运行 derive xhs 生成。`),
+        { status: 404 },
+      )
     }
     let nextPayload = existing.payload
     if (tweakOverrides) {
@@ -1659,8 +1721,16 @@ async function handleDeriveXhs(rest, io, secrets) {
       nextPayload = { ...existing.payload, tweaks: mergedTweaks }
       await store.update(s => {
         const target = s.articles.find(a => a.id === id)
-        if (target?.derivatives?.xhs?.payload) {
+        if (!target) return
+        if (requestedRunId && Array.isArray(target.xhsRuns)) {
+          const runItem = target.xhsRuns.find(r => r.id === requestedRunId)
+          if (runItem?.payload) runItem.payload.tweaks = mergedTweaks
+          if (target.derivatives?.xhs?.id === requestedRunId && target.derivatives.xhs.payload) {
+            target.derivatives.xhs.payload.tweaks = mergedTweaks
+          }
+        } else if (target.derivatives?.xhs?.payload) {
           target.derivatives.xhs.payload.tweaks = mergedTweaks
+          syncActiveXhsRun(target)
         }
       })
     }
@@ -1677,14 +1747,14 @@ async function handleDeriveXhs(rest, io, secrets) {
       ? [exported.pngFiles.length ? `PNG ${exported.pngFiles.length} 张（2× 高清）` : '', exported.gifFiles?.length ? `GIF ${exported.gifFiles.length} 张（动图）` : ''].filter(Boolean).join(' + ')
       : exported.pngSkippedReason
     const summary = [
-      `已重新渲染小红书卡片（共 ${nextPayload.cards.length} 页）到：${exported.outDir}`,
+      `已重新渲染小红书卡片（共 ${nextPayload.cards.length} 页${requestedRunId ? `，版本：${requestedRunId}` : ''}）到：${exported.outDir}`,
       `文案：${exported.postPath}`,
       `预览：${exported.previewPath}`,
       exported.mediaFiles?.length
         ? `图片：${renderMediaSummary}（${exported.mediaFiles[0]} 等）`
         : `图片未生成：${exported.pngSkippedReason}`,
     ].join('\n')
-    return emitSuccess(io, values.json, { id, exported, tweaks: nextPayload.tweaks || null }, summary)
+    return emitSuccess(io, values.json, { id, ...(requestedRunId ? { runId: requestedRunId } : {}), exported, tweaks: nextPayload.tweaks || null }, summary)
   }
 
   const usage = '用法：wechat-studio derive xhs <articleId|file.md|-> [--style <id>] [--design-prompt <text>] [--ref-image <path>] [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--out-dir <dir>] [--no-png] [--force] [--prompt-only]'
@@ -1820,6 +1890,7 @@ async function handleDeriveXhs(rest, io, secrets) {
       const target = s.articles.find(a => a.id === article.id)
       if (target?.derivatives?.xhs?.payload) {
         target.derivatives.xhs.payload.tweaks = mergedTweaks
+        syncActiveXhsRun(target)
       }
     })
   }
@@ -1846,11 +1917,13 @@ async function handleDeriveXhs(rest, io, secrets) {
     ? `\n\n已导出到：${exported.outDir}\n- 文案：${exported.postPath}\n- 预览：${exported.previewPath}\n- 图片：${genMediaSummary}`
     : '\n\n提示：加 --out-dir <dir> 可直接导出 PNG 与离线预览，或在插件「一稿多发」页微调导出。'
   const human = `${xhsClipboardText(finalPayload)}\n\n---\n卡片大纲：\n${outline}${exportText}${warnText}`
+  const { id: runId, ...recordRest } = record
   return emitSuccess(io, values.json, {
     id: article.id,
+    runId,
     imported,
     style: styleRes.style.id,
-    ...record,
+    ...recordRest,
     ...(exported ? { exported } : {}),
   }, human)
 }

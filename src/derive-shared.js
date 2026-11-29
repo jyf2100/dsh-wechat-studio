@@ -32,6 +32,8 @@ export const DERIVE_LIMITS = {
     referenceImages: 10,
     referenceImagesPerCard: 2,
     sharedReferenceImages: 1,
+    maxRuns: 12,
+    maxCompareRuns: 4,
     cover: { lines: [0, 2], lineChars: 28 },
     compare: { lines: [2, 6], lineChars: 34 },
     steps: { lines: [3, 4], lineChars: 30 },

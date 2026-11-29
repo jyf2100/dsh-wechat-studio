@@ -370,3 +370,74 @@ test('GET state 透出 modelSupportsImages，且 derive/generate 与 derive/rede
   assert.equal(rd.status, 200)
   assert.equal(seenContents.at(-1).filter(p => p.type === 'image' && p.mediaType === 'image/png').length, 2)
 })
+
+test('小红书历史版本路由：state 透出 xhsRuns、支持 select/delete-run 与异步生成期间 409 并发互斥', async () => {
+  const { article, request, setOutput, setBeforeStream } = await setup()
+  const [b1, b2] = article.blocks
+  const makeDeck = title => ({
+    title,
+    body: '这是一段符合一百字要求的测试小红书正文内容，重点记录我们在做公众号拆解和最小可用版本验证时的真实心得体会。'.repeat(2),
+    tags: ['实操复盘', '最小版本', '个人经验'],
+    cards: [
+      { kind: 'cover', heading: title.slice(0, 12), lines: ['核心步骤'], html: `<div class="c1"><h1>${title}</h1></div>`, source: [b1.id] },
+      { kind: 'compare', heading: '对比页', lines: ['以前 | 手动', '现在 | 自动'], html: '<div class="c2"><h2>对比</h2></div>', source: [b1.id] },
+      { kind: 'steps', heading: '步骤页', lines: ['第一步 | 跑通', '第二步 | 校验', '第三步 | 导出'], html: '<div class="c3"><ol><li>步骤</li></ol></div>', source: [b2.id] },
+      { kind: 'grid', heading: '矩阵页', lines: ['模块一 | 清晰', '模块二 | 稳定'], html: '<div class="c4"><table><tr><td>矩阵</td></tr></table></div>', source: [b2.id] },
+      { kind: 'end', heading: '收尾', lines: ['先收藏'], html: '<div class="c5"><h2>收尾</h2></div>', source: [] },
+    ],
+  })
+
+  setOutput(makeDeck('第一版山岳'))
+  const g1 = await request('derive/generate', { id: article.id, platform: 'xhs', designPrompt: '瑞士山岳海报，复古山岳铁路风格' })
+  assert.equal(g1.status, 200)
+  assert.equal(g1.body.current.xhsRuns.length, 1)
+  const run1Id = g1.body.current.xhsRuns[0].id
+
+  setOutput(makeDeck('第二版手账'))
+  const g2 = await request('derive/generate', { id: article.id, platform: 'xhs', designPrompt: '手账备课本风：笔记线条质感' })
+  assert.equal(g2.status, 200)
+  assert.equal(g2.body.current.xhsRuns.length, 2)
+  const run2Id = g2.body.current.xhsRuns[1].id
+  assert.equal(g2.body.current.derivatives.find(d => d.platform === 'xhs').id, run2Id)
+
+  // 切换回第 1 版
+  const sel = await request('derive/xhs/select', { id: article.id, runId: run1Id })
+  assert.equal(sel.status, 200)
+  assert.equal(sel.body.current.derivatives.find(d => d.platform === 'xhs').id, run1Id)
+  assert.equal(sel.body.current.xhsRuns.find(r => r.id === run1Id).active, true)
+  assert.equal(sel.body.current.xhsRuns.find(r => r.id === run2Id).active, false)
+
+  // 异步生成期间：select / delete-run / delete 均应被 409 拒绝
+  let releaseStream
+  const entered = new Promise(resolve => {
+    setBeforeStream(async () => {
+      resolve()
+      await new Promise(done => { releaseStream = done })
+    })
+  })
+  setOutput(makeDeck('第三版报纸'))
+  const asyncGen = await request('derive/generate', { id: article.id, platform: 'xhs', async: true, designPrompt: '像《纽约客》特稿' })
+  assert.equal(asyncGen.status, 200)
+  await entered
+
+  assert.equal((await request('derive/xhs/select', { id: article.id, runId: run2Id })).status, 409)
+  assert.equal((await request('derive/xhs/delete-run', { id: article.id, runId: run2Id })).status, 409)
+  assert.equal((await request('derive/delete', { id: article.id, platform: 'xhs' })).status, 409)
+
+  setBeforeStream(null)
+  releaseStream()
+  for (let i = 0; i < 40; i++) {
+    const st = await request('state')
+    if (!st.body.current.xhsJob) {
+      assert.equal(st.body.current.xhsRuns.length, 3)
+      break
+    }
+    await new Promise(r => setTimeout(r, 25))
+  }
+
+  // 删除非激活版本 run2
+  const delRun = await request('derive/xhs/delete-run', { id: article.id, runId: run2Id })
+  assert.equal(delRun.status, 200)
+  assert.equal(delRun.body.current.xhsRuns.length, 2)
+  assert.ok(!delRun.body.current.xhsRuns.some(r => r.id === run2Id))
+})

@@ -11,7 +11,7 @@ import { feishuImageUrls, replaceFeishuImages } from './markdown-images.js'
 import { applyMarkdownReimport, planMarkdownReimport } from './markdown-reimport.js'
 import { generateInlineImage, readInlineAsset, readInlineImage, removeInlineImages, removeOrphanInlineImages, saveInlineImage } from './inline-assets.js'
 import { THEMES as THEME_COLORS } from '../vendor/layout/layout.js'
-import { deleteDerivative, derivativesView, extractArticleImages, generateDerivative, redesignXhsCard, updateDerivative } from './derive.js'
+import { deleteDerivative, deleteXhsRun, derivativesView, extractArticleImages, generateDerivative, redesignXhsCard, selectXhsRun, updateDerivative, xhsRunsView } from './derive.js'
 import { toPortableMarkdown } from './derive-markdown.js'
 import { DERIVE_PLATFORMS } from './derive-shared.js'
 import { coverRuns, duplicateArticle } from './duplicate-article.js'
@@ -657,6 +657,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
     layoutPreferences: article.layoutPreferences ?? null,
     effectiveLayoutPreferences,
     derivatives: derivativesView(article),
+    xhsRuns: xhsRunsView(article),
     xhsJob: xhsJobMap(store).get(article.id) ?? null,
     xhsError: article.xhsError ?? null,
     articleImages: extractArticleImages(article),
@@ -1925,7 +1926,7 @@ export async function route(deps, req, res) {
       if (!DERIVE_PLATFORMS.includes(body.platform)) {
         return json(res, 400, { error: `不支持的派生平台：${body.platform}（可选：${DERIVE_PLATFORMS.join('、')}）。` })
       }
-      if (article.derivatives?.[body.platform]?.editedAt && body.confirmOverwrite !== true) {
+      if (body.platform !== 'xhs' && article.derivatives?.[body.platform]?.editedAt && body.confirmOverwrite !== true) {
         return json(res, 409, { error: '这份派生稿你手动改过，重新生成会覆盖。', code: 'edited' })
       }
       const jobs = deriveJobSet(store)
@@ -2033,7 +2034,28 @@ export async function route(deps, req, res) {
     case 'derive/delete': {
       const state = await store.read()
       const article = mustFind(state, body.id)
+      if (body.platform === 'xhs' && deriveJobSet(store).has(`${article.id}:xhs`)) {
+        return json(res, 409, { error: '小红书卡片正在生成或重设计，请稍候。' })
+      }
       await deleteDerivative(store, { id: article.id, platform: body.platform })
+      return ok()
+    }
+    case 'derive/xhs/select': {
+      const state = await store.read()
+      const article = mustFind(state, body.id)
+      if (deriveJobSet(store).has(`${article.id}:xhs`)) {
+        return json(res, 409, { error: '小红书卡片正在生成或重设计，请稍候。' })
+      }
+      await selectXhsRun(store, { id: article.id, runId: body.runId })
+      return ok()
+    }
+    case 'derive/xhs/delete-run': {
+      const state = await store.read()
+      const article = mustFind(state, body.id)
+      if (deriveJobSet(store).has(`${article.id}:xhs`)) {
+        return json(res, 409, { error: '小红书卡片正在生成或重设计，请稍候。' })
+      }
+      await deleteXhsRun(store, { id: article.id, runId: body.runId })
       return ok()
     }
     case 'prep/notes': {

@@ -105,7 +105,7 @@ export async function duplicateArticle(root, source, options = {}) {
     derivatives: {},
   })
   for (const block of article.blocks) delete block.prev
-  for (const key of ['archivedAt', 'scheduledFor', 'publishedAt', 'publishMarkedAt', 'imageImport', 'notice', 'inlineMessage', 'coverError', 'coverHistory', 'svgCardInsertions', 'sourceBagId', 'sourceBagPromotion']) delete article[key]
+  for (const key of ['archivedAt', 'scheduledFor', 'publishedAt', 'publishMarkedAt', 'imageImport', 'notice', 'inlineMessage', 'coverError', 'coverHistory', 'svgCardInsertions', 'sourceBagId', 'sourceBagPromotion', 'xhsRuns', 'xhsError']) delete article[key]
   if (options && options.sponsoredSnapshot !== undefined) {
     if (options.sponsoredSnapshot === null) delete article.sponsoredSnapshot
     else article.sponsoredSnapshot = structuredClone(options.sponsoredSnapshot)

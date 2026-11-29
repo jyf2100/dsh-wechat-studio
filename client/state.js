@@ -281,21 +281,34 @@ export function loadPortableMarkdown(id, target = 'blog', signal) {
   return request(`derive/markdown?${new URLSearchParams({ id, target })}`, signal ? { signal } : undefined)
 }
 
-export function setDeriveDraft(articleId, platform, entry) {
+export function setDeriveDraft(articleId, platform, entry, runId = '') {
   if (!articleId || !platform) return
-  const key = deriveDraftKey(articleId, platform)
+  const key = deriveDraftKey(articleId, platform, runId)
   setState(s => ({
     deriveDrafts: { ...s.deriveDrafts, [key]: entry },
   }))
 }
 
-export function clearDeriveDraft(articleId, platform) {
+export function clearDeriveDraft(articleId, platform, runId = '') {
   if (!articleId || !platform) return
-  const key = deriveDraftKey(articleId, platform)
+  const key = deriveDraftKey(articleId, platform, runId)
   setState(s => {
     if (!Object.hasOwn(s.deriveDrafts, key)) return s
     const next = { ...s.deriveDrafts }
     delete next[key]
+    return { deriveDrafts: next }
+  })
+}
+
+export function clearPlatformDeriveDrafts(articleId, platform) {
+  if (!articleId || !platform) return
+  const exact = `${articleId}:${platform}`
+  const prefix = `${exact}:`
+  setState(s => {
+    const keys = Object.keys(s.deriveDrafts).filter(k => k === exact || k.startsWith(prefix))
+    if (!keys.length) return s
+    const next = { ...s.deriveDrafts }
+    for (const k of keys) delete next[k]
     return { deriveDrafts: next }
   })
 }
@@ -319,8 +332,12 @@ export async function generateDerivative({
   designPrompt = '',
   referenceImages = [],
   confirmOverwrite = false,
+  runId = '',
 }) {
   const targetId = id ?? snap.data?.current?.id
+  const activeRunId = runId || (platform === 'xhs'
+    ? (snap.data?.current?.derivatives?.find(item => item.platform === 'xhs')?.id ?? '')
+    : '')
   if (platform === 'xhs') resetXhsErrorDismissal(targetId)
   setState({ pending: `derive/${platform}` })
   try {
@@ -340,7 +357,7 @@ export async function generateDerivative({
         : {}),
       confirmOverwrite,
     })
-    clearDeriveDraft(targetId, platform)
+    clearDeriveDraft(targetId, platform, activeRunId)
     accept(data)
     return { ok: true }
   } catch (err) {
@@ -361,9 +378,11 @@ export async function redesignXhsCard({
   referenceImages = [],
   baseCardHash = '',
   expectedDraftCardHash = '',
+  runId = '',
 }) {
   const targetId = id ?? snap.data?.current?.id
-  const key = deriveDraftKey(targetId, 'xhs')
+  const activeRunId = runId || (snap.data?.current?.derivatives?.find(item => item.platform === 'xhs')?.id ?? '')
+  const key = deriveDraftKey(targetId, 'xhs', activeRunId)
   const startDraftCard = snap.deriveDrafts?.[key]?.payload?.cards?.[cardIndex] ?? null
   const capturedDraftHash = expectedDraftCardHash || xhsCardDraftSignature(startDraftCard)
   const cleanRefs = Array.isArray(referenceImages) ? referenceImages.filter(Boolean).slice(0, 2) : []
@@ -386,7 +405,7 @@ export async function redesignXhsCard({
       expectedDraftCardHash: capturedDraftHash,
     })
     if (merged.status === 'merged' && merged.nextDraft) {
-      setDeriveDraft(targetId, 'xhs', merged.nextDraft)
+      setDeriveDraft(targetId, 'xhs', merged.nextDraft, serverRecord?.id ?? activeRunId)
     }
     return {
       ok: true,
@@ -405,17 +424,32 @@ export async function redesignXhsCard({
   }
 }
 
-export async function saveDerivative({ id, platform, payload }) {
+export async function saveDerivative({ id, platform, payload, runId = '' }) {
   const targetId = id ?? snap.data?.current?.id
+  const activeRunId = runId || (platform === 'xhs'
+    ? (snap.data?.current?.derivatives?.find(item => item.platform === 'xhs')?.id ?? '')
+    : '')
   const ok = await act('derive/update', { id: targetId, platform, payload })
-  if (ok) clearDeriveDraft(targetId, platform)
+  if (ok) clearDeriveDraft(targetId, platform, activeRunId)
   return ok
 }
 
 export async function deleteDerivative({ id, platform }) {
   const targetId = id ?? snap.data?.current?.id
   const ok = await act('derive/delete', { id: targetId, platform })
-  if (ok) clearDeriveDraft(targetId, platform)
+  if (ok) clearPlatformDeriveDrafts(targetId, platform)
+  return ok
+}
+
+export async function selectXhsRun({ id, runId }) {
+  const targetId = id ?? snap.data?.current?.id
+  return act('derive/xhs/select', { id: targetId, runId })
+}
+
+export async function deleteXhsRun({ id, runId }) {
+  const targetId = id ?? snap.data?.current?.id
+  const ok = await act('derive/xhs/delete-run', { id: targetId, runId })
+  if (ok) clearDeriveDraft(targetId, 'xhs', runId)
   return ok
 }
 

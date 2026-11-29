@@ -171,11 +171,14 @@ export class Store {
         this.problems.push({ file: this.legacyFile, message: `旧数据包含非法稿件 ID：${article?.id}，已跳过并保留 state.json` })
         continue
       }
-      const { history = [], ...body } = article
+      const { history = [], xhsRuns, ...body } = article
       const base = join(this.dir, article.id)
       await mkdir(base, { recursive: true })
       await writeJsonAtomic(join(base, 'article.json'), body)
       await writeJsonAtomic(join(base, 'history.json'), history)
+      if (Array.isArray(xhsRuns) && xhsRuns.length > 0) {
+        await writeJsonAtomic(join(base, 'xhs-runs.json'), xhsRuns)
+      }
       valid.push(article)
     }
     if (stopBeforeIndex) return
@@ -207,10 +210,17 @@ export class Store {
       const history = await readJsonSafe(join(base, 'history.json'))
       if (history.status === 'corrupt') this.problems.push({ id, message: `稿件 ${id} 的改稿历史已损坏，已改名保留` })
       else if (history.status === 'backup') this.problems.push({ id, message: `稿件 ${id} 的改稿历史主文件已损坏，已回退到上一版备份` })
-      const article = { ...body.value, history: Array.isArray(history.value) ? history.value : [] }
+      const xhsRuns = await readJsonSafe(join(base, 'xhs-runs.json'))
+      if (xhsRuns.status === 'corrupt') this.problems.push({ id, message: `稿件 ${id} 的小红书历史已损坏，已改名保留` })
+      else if (xhsRuns.status === 'backup') this.problems.push({ id, message: `稿件 ${id} 的小红书历史主文件已损坏，已回退到上一版备份` })
+      const article = {
+        ...body.value,
+        history: Array.isArray(history.value) ? history.value : [],
+        ...(Array.isArray(xhsRuns.value) && xhsRuns.value.length > 0 ? { xhsRuns: xhsRuns.value } : {}),
+      }
       articles.push(article)
-      const { articleHash, historyHash } = this.hashes(article)
-      this.written.set(id, { articleHash, historyHash })
+      const { articleHash, historyHash, xhsRunsHash } = this.hashes(article)
+      this.written.set(id, { articleHash, historyHash, xhsRunsHash })
     }
     const rank = new Map(order.map((id, i) => [id, i]))
     articles.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)
@@ -230,8 +240,16 @@ export class Store {
   }
 
   hashes(article) {
-    const { history = [], ...body } = article
-    return { articleHash: digest(JSON.stringify(body)), historyHash: digest(JSON.stringify(history)), body, history }
+    const { history = [], xhsRuns, ...body } = article
+    const cleanXhsRuns = Array.isArray(xhsRuns) && xhsRuns.length > 0 ? xhsRuns : null
+    return {
+      articleHash: digest(JSON.stringify(body)),
+      historyHash: digest(JSON.stringify(history)),
+      xhsRunsHash: cleanXhsRuns ? digest(JSON.stringify(cleanXhsRuns)) : null,
+      body,
+      history,
+      xhsRuns: cleanXhsRuns,
+    }
   }
 
   indexOf(state, deleting = []) {
@@ -260,7 +278,11 @@ export class Store {
       alive.add(article.id)
       const next = this.hashes(article)
       const prev = this.written.get(article.id)
-      if (prev?.articleHash === next.articleHash && prev?.historyHash === next.historyHash) continue
+      if (
+        prev?.articleHash === next.articleHash
+        && prev?.historyHash === next.historyHash
+        && (prev?.xhsRunsHash ?? null) === next.xhsRunsHash
+      ) continue
       const base = join(this.dir, article.id)
       await mkdir(base, { recursive: true })
       if (prev?.articleHash !== next.articleHash) {
@@ -271,7 +293,21 @@ export class Store {
         await writeJsonAtomic(join(base, 'history.json'), next.history)
         articlesChanged = true
       }
-      this.written.set(article.id, { articleHash: next.articleHash, historyHash: next.historyHash })
+      if ((prev?.xhsRunsHash ?? null) !== next.xhsRunsHash) {
+        const xhsFile = join(base, 'xhs-runs.json')
+        if (next.xhsRuns) {
+          await writeJsonAtomic(xhsFile, next.xhsRuns)
+        } else {
+          await rm(xhsFile, { force: true })
+          await rm(`${xhsFile}.bak`, { force: true })
+        }
+        articlesChanged = true
+      }
+      this.written.set(article.id, {
+        articleHash: next.articleHash,
+        historyHash: next.historyHash,
+        xhsRunsHash: next.xhsRunsHash,
+      })
     }
     // 只删本进程加载或写过、现在已不在列表里的稿件；被隔离的坏稿件从未进入 written，不会被删。
     const toDelete = [...this.written.keys()].filter(id => !alive.has(id))

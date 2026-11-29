@@ -6,14 +6,18 @@ import { test } from 'node:test'
 import { callModel, loadSkill, skillSources, extractJson } from '../src/ai.js'
 import { createArticle } from '../src/article.js'
 import {
+  applyXhsDerivative,
   articleSourceHash,
   buildDerivePrompt,
   deleteDerivative,
+  deleteXhsRun,
   derivativesView,
   generateDerivative,
   prepareDerivePrompt,
   redesignXhsCard,
+  selectXhsRun,
   updateDerivative,
+  xhsRunsView,
 } from '../src/derive.js'
 import { cardContentVersion, computeDomTopologySignature, sanitizeXhsCardHtml } from '../src/derive-shared.js'
 import { portableBlocks } from '../src/derive-markdown.js'
@@ -185,29 +189,32 @@ test('手改覆盖保护、生成期间母稿修改标 stale、归档 409 与空
   const fake = makeFakeCtx(validXhs)
   await generateDerivative(fake.ctx, store, { id: article.id, platform: 'xhs' })
 
-  // 手改后不带 confirmOverwrite 被拒绝 409 code='edited'
-  await updateDerivative(store, {
+  // 手改小红书后再次生成不阻断，而是无损保留已手改版本为历史记录，并激活新版本
+  const editedRun = await updateDerivative(store, {
     id: article.id,
     platform: 'xhs',
     payload: { ...validXhs, title: '手改过的标题' },
   })
-  await assert.rejects(
-    () => generateDerivative(fake.ctx, store, { id: article.id, platform: 'xhs' }),
-    err => err.status === 409 && err.code === 'edited',
-  )
+  assert.ok(editedRun.editedAt)
 
-  // 生成期间母稿被改 -> 落盘后立刻判定为 stale === true
+  // 生成期间母稿被改 -> 落盘后立刻判定为 stale === true，同时手改旧版仍留在 xhsRuns 中
   fake.setBeforeStream(async () => {
     await store.update(state => {
       const target = state.articles.find(a => a.id === article.id)
       target.blocks[0].text = '生成期间改写了第一段，增长 2,500 人。'
     })
   })
-  await generateDerivative(fake.ctx, store, { id: article.id, platform: 'xhs', confirmOverwrite: true })
+  await generateDerivative(fake.ctx, store, { id: article.id, platform: 'xhs' })
   const latest = (await store.read()).articles.find(a => a.id === article.id)
   const viewList = derivativesView(latest)
   assert.equal(viewList.length, 1)
   assert.equal(viewList[0].stale, true)
+  const runsAfterSecond = xhsRunsView(latest)
+  assert.equal(runsAfterSecond.length, 2)
+  assert.equal(runsAfterSecond[0].payload.title, '手改过的标题')
+  assert.ok(runsAfterSecond[0].editedAt)
+  assert.equal(runsAfterSecond[0].active, false)
+  assert.equal(runsAfterSecond[1].active, true)
 
   // updateDerivative 非法返回 400
   await assert.rejects(
@@ -1275,4 +1282,128 @@ test('小红书性能优化：阶段 2 并发池提速、按页切片 blocks、�
   // 6. 最终内页拓扑全部互不相同
   const innerSigs = record.payload.cards.slice(1, 5).map(c => computeDomTopologySignature(c.html))
   assert.equal(new Set(innerSigs).size, 4, '最终 4 个内页应全部拥有互不相同的 DOM 拓扑')
+})
+
+test('小红书多版本历史：存量单槽位兼容迁移、风格标签推断、失败不污染、切换/删除回退与 12 套容量上限', async () => {
+  const { store, article } = setupStore()
+  const [b1, b2] = article.blocks
+  const makeDeck = (title, extra = {}) => ({
+    title,
+    body: '这是一段符合一百字要求的测试小红书正文内容，重点记录我们在做公众号拆解和最小可用版本验证时的真实心得体会。'.repeat(2),
+    tags: ['实操复盘', '最小版本', '个人经验'],
+    cards: [
+      { kind: 'cover', heading: title.slice(0, 12), lines: ['先做最小版本'], html: `<div class="c1"><h1>${title}</h1></div>`, source: [b1.id] },
+      { kind: 'quote', heading: '核心方法', lines: ['第一段核心结论，增长 1,200 人。'], html: '<div class="c2"><blockquote>金句</blockquote></div>', source: [b1.id] },
+      { kind: 'list', heading: '执行步骤', lines: ['先做最小版本', '再收集真实反馈'], html: '<div class="c3"><ul><li>步骤</li></ul></div>', source: [b2.id] },
+      { kind: 'compare', heading: '前后对比', lines: ['旧方式 | 慢', '新方式 | 快'], html: '<div class="c4"><table><tr><td>对比</td></tr></table></div>', source: [b2.id] },
+      { kind: 'end', heading: '点个收藏', lines: ['欢迎评论区交流'], html: '<div class="c5"><p>收尾</p></div>', source: [] },
+    ],
+    ...extra,
+  })
+
+  // 1. 模拟升级前的存量单槽位稿件（仅有 derivatives.xhs，无 xhsRuns）
+  article.derivatives = {
+    xhs: {
+      platform: 'xhs',
+      variant: null,
+      sourceHash: articleSourceHash(article),
+      createdAt: '2026-11-20T10:00:00.000Z',
+      editedAt: '2026-11-20T10:05:00.000Z',
+      payload: makeDeck('存量手改山岳版', { designPrompt: '瑞士山岳海报，复古山岳铁路风格' }),
+      warnings: [],
+    },
+  }
+  await store.update(state => { state.articles.push(article); state.currentId = article.id })
+
+  const beforeRuns = xhsRunsView((await store.read()).articles[0])
+  assert.equal(beforeRuns.length, 1)
+  assert.equal(beforeRuns[0].active, true)
+  assert.equal(beforeRuns[0].styleId, 'alpine')
+  assert.equal(beforeRuns[0].styleLabel, '瑞士山岳海报')
+
+  // 2. Stage 1 失败时绝不污染已有版本
+  const brokenFake = makeFakeCtx(['不是合法输出', '依旧不是合法输出'])
+  await assert.rejects(
+    () => generateDerivative(brokenFake.ctx, store, { id: article.id, platform: 'xhs', designPrompt: '手账备课本风' }),
+    err => err.status === 502,
+  )
+  const afterFail = (await store.read()).articles[0]
+  assert.equal(xhsRunsView(afterFail).length, 1)
+  assert.equal(afterFail.derivatives.xhs.payload.title, '存量手改山岳版')
+
+  // 3. 成功生成第 2 套（手账风）与第 3 套（自定义提示词）-> 自动保留存量第 1 套
+  const okFake = makeFakeCtx([
+    makeDeck('红笔手账版'),
+    makeDeck('自定义建筑画册版'),
+  ])
+  const run2 = await generateDerivative(okFake.ctx, store, {
+    id: article.id,
+    platform: 'xhs',
+    designPrompt: '手账备课本风：笔记线条质感、圈画重点批注',
+    stagedHtml: false,
+  })
+  assert.equal(run2.styleId, 'notebook')
+  assert.equal(run2.styleLabel, '红笔手账备课本')
+
+  const run3 = await generateDerivative(okFake.ctx, store, {
+    id: article.id,
+    platform: 'xhs',
+    designPrompt: '极简黑白日式建筑画册',
+    stagedHtml: false,
+  })
+  assert.equal(run3.styleId, 'custom')
+  assert.match(run3.styleLabel, /自定义 · 极简黑白日式建筑画册/)
+
+  const threeRuns = xhsRunsView((await store.read()).articles[0])
+  assert.equal(threeRuns.length, 3)
+  assert.equal(threeRuns[0].payload.title, '存量手改山岳版')
+  assert.equal(threeRuns[2].active, true)
+
+  // 4. 切换回第 1 套并手改 -> 仅更新第 1 套，不影响第 2/3 套
+  await selectXhsRun(store, { id: article.id, runId: threeRuns[0].id })
+  await updateDerivative(store, {
+    id: article.id,
+    platform: 'xhs',
+    payload: { ...threeRuns[0].payload, title: '山岳版二次精修' },
+  })
+  const afterSelectEdit = xhsRunsView((await store.read()).articles[0])
+  assert.equal(afterSelectEdit[0].active, true)
+  assert.equal(afterSelectEdit[0].payload.title, '山岳版二次精修')
+  assert.equal(afterSelectEdit[1].payload.title, '红笔手账版')
+
+  // 5. 删除非激活版本（第 2 套）不改变当前激活；删除当前激活版本（第 1 套）自动回退到最新剩余（第 3 套）
+  const delInactive = await deleteXhsRun(store, { id: article.id, runId: afterSelectEdit[1].id })
+  assert.equal(delInactive.remainingCount, 2)
+  assert.equal(delInactive.activeRunId, afterSelectEdit[0].id)
+
+  const delActive = await deleteXhsRun(store, { id: article.id, runId: afterSelectEdit[0].id })
+  assert.equal(delActive.remainingCount, 1)
+  assert.equal(delActive.activeRunId, run3.id)
+
+  // 6. 容量上限 12 套：连加 12 套后总计维持 12 套，且优先保留手改过的版本
+  await updateDerivative(store, {
+    id: article.id,
+    platform: 'xhs',
+    payload: { ...run3.payload, title: '手改保留钉子户' },
+  })
+  for (let i = 1; i <= 12; i++) {
+    await applyXhsDerivative(store, {
+      id: article.id,
+      payload: makeDeck(`批量版本${i}`),
+    })
+  }
+  const cappedRuns = xhsRunsView((await store.read()).articles[0])
+  assert.equal(cappedRuns.length, 12)
+  assert.ok(cappedRuns.some(r => r.payload.title === '手改保留钉子户'), '超出上限淘汰时应优先保留手改版本')
+  assert.equal(cappedRuns.at(-1).payload.title, '批量版本12')
+  assert.equal(cappedRuns.at(-1).active, true)
+
+  // 7. 删除至空时彻底清除 derivatives.xhs 与 xhsRuns
+  for (const r of [...cappedRuns]) {
+    await deleteXhsRun(store, { id: article.id, runId: r.id })
+  }
+  const cleared = (await store.read()).articles[0]
+  assert.equal(cleared.derivatives?.xhs, undefined)
+  assert.equal(cleared.xhsRuns, undefined)
+  assert.deepEqual(xhsRunsView(cleared), [])
 })

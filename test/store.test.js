@@ -201,3 +201,33 @@ test('重复 ID 拒绝写入，避免覆盖已有稿件', async () => {
   assert.equal(reopened.articles.length, 1)
   assert.equal(reopened.articles[0].title, '旧文章')
 })
+
+test('xhsRuns 独立分片存入 xhs-runs.json，不污染 article.json，删空自动移除且支持备份回退', async () => {
+  const root = tmp('ws-shard-xhsruns-')
+  const store = new Store(root)
+  const run1 = { id: 'xr_1', styleId: 'alpine', styleLabel: '瑞士山岳海报', payload: { title: '版本一', cards: [] } }
+  const run2 = { id: 'xr_2', styleId: 'notebook', styleLabel: '红笔手账备课本', payload: { title: '版本二', cards: [] } }
+
+  await store.update(state => { state.articles.push(article('a_1')) })
+  const dir = join(root, 'articles', 'a_1')
+  assert.equal(existsSync(join(dir, 'xhs-runs.json')), false)
+
+  await store.update(state => { state.articles[0].xhsRuns = [run1] })
+  assert.equal(existsSync(join(dir, 'xhs-runs.json')), true)
+  assert.equal(JSON.parse(readFileSync(join(dir, 'article.json'), 'utf8')).xhsRuns, undefined)
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'xhs-runs.json'), 'utf8')), [run1])
+
+  // 二次更新产生 .bak，主文件损坏时自动回退到上一版并登记 problem
+  await store.update(state => { state.articles[0].xhsRuns = [run1, run2] })
+  writeFileSync(join(dir, 'xhs-runs.json'), '{broken')
+  const recovered = new Store(root)
+  const loaded = await recovered.read()
+  assert.deepEqual(loaded.articles[0].xhsRuns, [run1])
+  assert.ok(recovered.problems.some(p => p.message.includes('小红书历史主文件已损坏')))
+
+  // 删空 xhsRuns 后自动移除 xhs-runs.json
+  await recovered.update(state => { delete state.articles[0].xhsRuns })
+  assert.equal(existsSync(join(dir, 'xhs-runs.json')), false)
+  const reloaded = await new Store(root).read()
+  assert.equal(reloaded.articles[0].xhsRuns, undefined)
+})

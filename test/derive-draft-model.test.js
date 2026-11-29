@@ -6,9 +6,11 @@ import {
   canExportMarkdown,
   deriveDraftKey,
   hasUnsavedDeriveDrafts,
+  hasUnsavedPlatformDraft,
   hasUnsavedXhsCardDraft,
   mergeRedesignedXhsCardDraft,
   recordVersion,
+  resolveComparedXhsRuns,
   resolveThreadEditorState,
   resolveXhsEditorState,
   shouldConfirmDeriveAction,
@@ -219,4 +221,40 @@ test('单页重设计草稿保护：检测目标页未保存改动，并在请�
   assert.equal(protectedResult.status, 'local-changed')
   assert.ok(protectedResult.nextDraft.payload.cards[0].html.includes('p1-inflight'))
   assert.ok(protectedResult.serverCard.html.includes('p1-new'))
+})
+
+test('小红书多版本草稿按 runId 隔离、无损生成确认策略与同屏参比版本集合计算', () => {
+  assert.equal(deriveDraftKey('a1', 'xhs', 'xr_1'), 'a1:xhs:xr_1')
+  assert.equal(deriveDraftKey('a1', 'xhs', 'xr_2'), 'a1:xhs:xr_2')
+  assert.equal(deriveDraftKey('a1', 'thread', 'ignored'), 'a1:thread')
+
+  const drafts = { 'a1:xhs:xr_1': { payload: { title: '草稿' } } }
+  assert.equal(hasUnsavedDeriveDrafts('a1', drafts), true)
+  assert.equal(hasUnsavedPlatformDraft('a1', 'xhs', drafts), true)
+  assert.equal(hasUnsavedPlatformDraft('a1', 'thread', drafts), false)
+
+  // 小红书已保存手改版本再生成时不拦截，仅本地未保存草稿时触发保存提示
+  const editedXhs = { id: 'xr_1', platform: 'xhs', editedAt: '2026-11-29T10:00:00.000Z' }
+  assert.deepEqual(
+    shouldConfirmDeriveAction({ action: 'generate', platform: 'xhs', dirty: false, record: editedXhs }),
+    { confirm: false, reason: null },
+  )
+  assert.deepEqual(
+    shouldConfirmDeriveAction({ action: 'generate', platform: 'xhs', dirty: true, record: editedXhs }),
+    { confirm: true, reason: 'unsaved-before-new-run' },
+  )
+
+  // 同屏对比默认取最新 4 套且确保包含当前激活版本；用户自定义筛选受上限限制
+  const runs = [
+    { id: 'r1', active: true },
+    { id: 'r2', active: false },
+    { id: 'r3', active: false },
+    { id: 'r4', active: false },
+    { id: 'r5', active: false },
+  ]
+  const autoCompare = resolveComparedXhsRuns(runs, null, 4)
+  assert.deepEqual(autoCompare.map(r => r.id), ['r1', 'r5', 'r4', 'r3'])
+
+  const manualCompare = resolveComparedXhsRuns(runs, ['r2', 'r4'], 4)
+  assert.deepEqual(manualCompare.map(r => r.id), ['r4', 'r2'])
 })

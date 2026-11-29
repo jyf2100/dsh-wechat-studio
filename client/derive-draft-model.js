@@ -1,11 +1,11 @@
 import { cardContentVersion } from '../src/derive-shared.js'
 
-export function deriveDraftKey(articleId, platform) {
-  return `${articleId}:${platform}`
+export function deriveDraftKey(articleId, platform, runId = '') {
+  return platform === 'xhs' && runId ? `${articleId}:${platform}:${runId}` : `${articleId}:${platform}`
 }
 
 export function recordVersion(record) {
-  return `${record?.createdAt ?? ''}:${record?.editedAt ?? ''}:${record?.variant ?? ''}`
+  return `${record?.id ?? ''}:${record?.createdAt ?? ''}:${record?.editedAt ?? ''}:${record?.variant ?? ''}`
 }
 
 export function xhsCardDraftSignature(card) {
@@ -95,11 +95,40 @@ export function hasUnsavedDeriveDrafts(articleId, deriveDrafts) {
   return Object.entries(deriveDrafts).some(([key, entry]) => key.startsWith(prefix) && Boolean(entry))
 }
 
-export function shouldConfirmDeriveAction({ action, dirty, record }) {
+export function hasUnsavedPlatformDraft(articleId, platform, deriveDrafts) {
+  if (!articleId || !platform || !deriveDrafts || typeof deriveDrafts !== 'object') return false
+  const exact = `${articleId}:${platform}`
+  const prefix = `${exact}:`
+  return Object.entries(deriveDrafts).some(([key, entry]) => (key === exact || key.startsWith(prefix)) && Boolean(entry))
+}
+
+export function shouldConfirmDeriveAction({ action, platform = '', dirty, record }) {
   if (action !== 'generate' && action !== 'delete') return { confirm: false, reason: null }
+  if (action === 'generate' && platform === 'xhs') {
+    if (dirty) return { confirm: true, reason: 'unsaved-before-new-run' }
+    return { confirm: false, reason: null }
+  }
   if (dirty) return { confirm: true, reason: 'unsaved' }
   if (record?.editedAt) return { confirm: true, reason: 'edited' }
   return { confirm: false, reason: null }
+}
+
+export function resolveComparedXhsRuns(xhsRuns, selectedRunIds = null, maxCompare = 4) {
+  const list = Array.isArray(xhsRuns) ? xhsRuns.filter(Boolean) : []
+  if (!list.length) return []
+  const limit = Math.max(1, Number(maxCompare) || 4)
+  const newestFirst = [...list].reverse()
+  if (Array.isArray(selectedRunIds) && selectedRunIds.length > 0) {
+    const selectedSet = new Set(selectedRunIds)
+    const picked = newestFirst.filter(run => selectedSet.has(run.id)).slice(0, limit)
+    if (picked.length > 0) return picked
+  }
+  const active = newestFirst.find(run => run.active)
+  const picked = newestFirst.slice(0, limit)
+  if (active && !picked.some(run => run.id === active.id)) {
+    return [active, ...picked.slice(0, limit - 1)]
+  }
+  return picked
 }
 
 export function buildMarkdownRefreshKey({ article, target = 'blog', fixedLines = [] } = {}) {
