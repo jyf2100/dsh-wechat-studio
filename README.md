@@ -2,7 +2,7 @@
   <br>
   <h1>公众号成稿台</h1>
   <p><strong>把已有 Markdown，做成可以发布的公众号文章。</strong></p>
-  <p>备稿攒料 · 按段改稿 · 朱雀质检 · 封面与插图 · SVG 动画卡 · 排版 · 排期 · 复盘</p>
+  <p>备稿攒料 · 按段改稿 · 朱雀质检 · 封面与插图 · SVG 动画卡 · 排版 · 小红书图文 · 排期 · 复盘</p>
   <p>
     <a href="#从-markdown-到复盘">工作流</a> ·
     <a href="#快速开始">快速安装</a> ·
@@ -28,7 +28,7 @@
 
 ## 从 Markdown 到复盘
 
-不是互不相干的小工具，而是一条连续的成稿路径：先在「备稿」随手记纸条、建选题袋/商单袋并占好排期，再升格或导入 `.md` / `.markdown` 进入稿面，按段修改并检查文字，完成封面、正文配图和排版，最后安排发布、导入后台数据复盘。
+不是互不相干的小工具，而是一条连续的成稿路径：先在「备稿」随手记纸条、建选题袋/商单袋并占好排期，再升格或导入 `.md` / `.markdown` 进入稿面，按段修改并检查文字，完成封面、正文配图和排版，顺手派生小红书图文或平台串推，最后安排发布、导入后台数据复盘。
 
 <img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/workflow.gif" alt="导入 Markdown 稿件，按段改稿与质检，完成配图和排版，最后排期发布并复盘数据" width="100%">
 
@@ -202,13 +202,31 @@ dsh plugin --profile desktop remove dsh-wechat-studio
 
 ### 06 · 一稿多发
 
-**把打磨好的公众号母稿，直接拆成其他平台形态。**
+**把打磨好的公众号母稿，直接拆成小红书画布与其他平台形态。**
 
-在文章顶部切换到「一稿多发」，从同一份母稿单向派生三种内容：
+<img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/xhs.webp" alt="小红书图文自由设计画布：黑胶杂志风多页卡片网格预览，右侧为图层属性、插图剪裁与结构化文案检查器" width="100%">
+
+<table>
+<tr>
+<td width="33%" valign="top">
+<strong>10 套视觉风格 + 参考图</strong><br>
+内置瑞士大字报、复古科技报纸、Monocle 杂志、工业说明书、康奈尔手账、极客代码、极简刊物、独立黑胶封套、山岳插画与 AI 自由定制；可叠加自然语言「设计想法」或上传最多 10 张参考图按页参考，每页版式互不重样。
+</td>
+<td width="33%" valign="top">
+<strong>无限画布与图层精修</strong><br>
+1080×1440 画板支持单行、网格与单页聚焦缩放；点选任意图层即可在右侧 <code>Properties / Code / Tweaks</code> 调整样式、零成本切换 6 套配色与 6 套背景装饰、绑定母稿或本地截图并无损构图剪裁，也可对单页定向重设计。
+</td>
+<td width="33%" valign="top">
+<strong>2× 高清成图与动图直出</strong><br>
+同步生成小红书标题（≤20 字）、正文与标签；静态卡片导出 2160×2880 PNG，含动图配图的卡片自动合成整页 GIF（控制在 10 MB 以内），支持单张下载或一键打包 <code>.zip</code>。
+</td>
+</tr>
+</table>
+
+同一份母稿还可单向派生另外两种文本形态：
 
 - **通用 Markdown**：零模型调用确定性导出，自动剔除公众号关注引导语、高亮/下划线语法，并将 SVG 动画卡降级为可读列表或表格，支持知乎、掘金和通用博客格式（知乎不重复输出一级标题）。
 - **即刻 / X 串推**：结合个人声音与平台技能提炼 3～15 条独立成段的串推，代码校验 X 加权字数（≤270）与即刻字数上限，带 1/n 编号一键复制。
-- **小红书图文**：提炼 5～8 页高密度金句与清单卡片 + 标题（≤20 字）+ 正文 + 标签。整套生成最多上传 10 张参考图，由模型自动识别封面、内容版式与共享风格并按页参考；图片可跨页复用，未分配页面自由设计，无需手动维护页码映射。静态卡片导出为 2160×2880 PNG，带动图的卡片导出为整页 GIF，优先使用 1080×1440，并按需减少帧数或分辨率，将每张 GIF 控制在 10 MB 以内。支持单张导出或批量打包为 `.zip`。
 
 派生稿挂在母稿下可独立手改，不进入排期也不自动发布；母稿改动后会提示派生可能过期，手改过的派生稿重新生成前会再次确认。
 
@@ -222,7 +240,7 @@ dsh plugin --profile desktop remove dsh-wechat-studio
 
 不用自己敲命令，直接把下面这句话发给你的 Agent（Claude Code / WorkBuddy / Cursor / Codex 等）：
 
-> 帮我全局安装 `dsh-wechat-studio`（`npm install -g dsh-wechat-studio`），跑一下 `wechat-studio --version` 确认装好，再读一遍 `wechat-studio --help` 和 `wechat-studio skills --json`；以后我让你排公众号、做 SVG 动画卡、管个人写作风格或推草稿箱，都直接用 `wechat-studio`（加 `--json`）。
+> 帮我全局安装 `dsh-wechat-studio`（`npm install -g dsh-wechat-studio`），跑一下 `wechat-studio --version` 确认装好，再读一遍 `wechat-studio --help` 和 `wechat-studio skills --json`；以后我让你排公众号、做小红书图文、做 SVG 动画卡、管个人写作风格或推草稿箱，都直接用 `wechat-studio`（加 `--json`）。
 
 装好以后，不用记任何命令或参数，直接按正常说话提需求就行（Agent 会自己挑对应的子命令去执行）。
 
@@ -236,6 +254,7 @@ dsh plugin --profile desktop remove dsh-wechat-studio
 - **加一张 SVG 动画卡**：「把我刚才写的三步流程做成一张公众号动画卡，导出给我看看效果。」
 - **记住我的作者名和排版偏好**：「以后帮我排版默认用质感风 + 松柏金，作者名写『xxx』，文末标语写『xxx』，帮我保存成默认配置。」
 - **一键推到公众号草稿箱**：「先帮我测一下公众号凭证通不通，通了就把这篇 `article.md` 连同 `cover.png` 直接推到草稿箱。」
+- **转成小红书图文卡片**：「把这篇 `article.md` 做成一套小红书图文，先列出可选风格让我挑一套，再导出高清卡片和配套文案。」
 - **提取个人写作风格**：「读一下我这三篇历史文章，总结出我的写作风格，以后写公众号都按这个风格来。」
 
 如果 Agent 支持导入 Skills，也可以直接把 [skills/cli-agent/SKILL.md](skills/cli-agent/SKILL.md) 放进它的 Skills 目录。
@@ -269,7 +288,7 @@ npm install -g dsh-wechat-studio
 | `style` | 管理个人写作风格（`status` / `analyze` / `preview` / `apply` / `restore`） | `wechat-studio style analyze sample1.md --prompt-only --json` |
 | `articles` | 管理共享稿件库（`list` / `get` / `import`） | `cat article.md \| wechat-studio articles import - --json` |
 | `insights` | 导入公众号后台 XLS 并汇总复盘指标 | `wechat-studio insights summary --range 30 --json` |
-| `derive` | 一稿多发（`markdown` / `thread` / `xhs`，支持 `--prompt-only`） | `wechat-studio derive markdown <id> --target zhihu --json` |
+| `derive` | 一稿多发（`markdown` / `thread` / `xhs`；小红书支持 10 套风格、参考图、免额外 Key 的 `apply` 闭环及 `--out-dir` 导出 2× PNG） | `wechat-studio derive xhs article.md --style vinyl --out-dir ./xhs-out --json` |
 
 **备稿与商单体检常用示例：**
 
