@@ -23,3 +23,15 @@ test('client/motion.jsx 纯函数与缓动边界正确且不依赖宿主外运�
   assert.ok(src.includes('animateValues'))
   assert.ok(src.includes('cancelAnimationFrame'))
 })
+
+test('小红书设计想法浮层：自适应画布可用高度、头部底部固定，并支持点击空白处与 Esc 关闭', async () => {
+  const [css, deriveSrc] = await Promise.all([
+    readFile(new URL('../client/styles.css', import.meta.url), 'utf8'),
+    readFile(new URL('../client/derive.jsx', import.meta.url), 'utf8'),
+  ])
+  assert.doesNotMatch(css, /\.ws-cd-floating-popover\s*\{[^}]*420px/, '设计想法浮层不应再被 420px 最大高度截断')
+  assert.match(css, /\.ws-cd-floating-popover-body\s*\{[^}]*overflow-y:\s*auto/, '仅中间内容区按需滚动，保持头部与底部操作栏固定可见')
+  assert.match(css, /\.ws-cd-floating-popover\s+\.ws-cd-prompt-bar\s*\{[^}]*border:\s*none/, '浮层内部不应再出现嵌套双层边框')
+  assert.ok(deriveSrc.includes('promptPopoverRef.current?.contains(target)'), '点击浮层外部应关闭设计想法浮层')
+  assert.ok(deriveSrc.includes('promptTriggerRef.current?.contains(target)'), '点击底部触发按钮时应交由按钮自身切换状态，避免重开闪烁')
+})

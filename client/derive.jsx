@@ -1036,6 +1036,8 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const imageInputRef = React.useRef(null)
   const deckRefInputRef = React.useRef(null)
   const cardRefInputRef = React.useRef(null)
+  const promptPopoverRef = React.useRef(null)
+  const promptTriggerRef = React.useRef(null)
   const canvasRef = React.useRef(null)
   const worldRef = React.useRef(null)
   const panRef = React.useRef(pan)
@@ -1052,6 +1054,30 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const { mounted: promptPopoverMounted, closing: promptPopoverClosing } = usePresence(promptPopoverOpen)
   const { mounted: warningsMounted, closing: warningsClosing } = usePresence(Boolean(warningsOpen && record?.warnings?.length))
   const { mounted: redesignConfirmMounted, closing: redesignConfirmClosing, value: activeRedesignConfirm } = usePresenceValue(redesignConfirm)
+
+  React.useEffect(() => {
+    if (!promptPopoverOpen) return undefined
+    const onPointerDown = event => {
+      const target = event.target
+      if (!target || typeof target.nodeType !== 'number') return
+      if (promptPopoverRef.current?.contains(target) || promptTriggerRef.current?.contains(target)) return
+      setPromptPopoverOpen(false)
+    }
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault()
+        event.stopPropagation()
+        setPromptPopoverOpen(false)
+        promptTriggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [promptPopoverOpen])
 
   const stopCanvasAnim = React.useCallback(() => {
     canvasAnimCancelRef.current?.()
@@ -1800,17 +1826,27 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
     event.preventDefault()
     stopCanvasAnim()
-    setIsPanning(true)
     const startX = event.clientX
     const startY = event.clientY
     const startPan = { ...panRef.current }
+    let moved = isHand || event.button === 1
+    if (moved) setIsPanning(true)
 
     const onMove = moveEv => {
-      applyLivePan(startPan.x + (moveEv.clientX - startX), startPan.y + (moveEv.clientY - startY))
+      const dx = moveEv.clientX - startX
+      const dy = moveEv.clientY - startY
+      if (!moved) {
+        if (Math.hypot(dx, dy) < 3) return
+        moved = true
+        setIsPanning(true)
+      }
+      applyLivePan(startPan.x + dx, startPan.y + dy)
     }
     const onUp = () => {
-      setIsPanning(false)
-      setPan({ ...panRef.current })
+      if (moved) {
+        setIsPanning(false)
+        setPan({ ...panRef.current })
+      }
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
     }
@@ -1829,7 +1865,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     ? zoomPresets
     : [...zoomPresets, roundedZoom].sort((a, b) => a - b)
 
-  const renderPromptBar = ({ showRegenerate = false } = {}) => (
+  const renderPromptBar = () => (
     <div className="ws-cd-prompt-bar" aria-label="视觉设计想法">
       <div className="ws-cd-prompt-row">
         <span className="ws-cd-prompt-label">设计想法（可选）</span>
@@ -1939,23 +1975,6 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           )
         })}
       </div>
-      {showRegenerate ? (
-        <div className="ws-cd-prompt-chips">
-          <span className="ws-grow" />
-          <button
-            type="button"
-            className="ws-btn is-primary"
-            style={{ fontSize: '12px', padding: '5px 12px' }}
-            disabled={busy || archived}
-            onClick={() => {
-              setPromptPopoverOpen(false)
-              onGenerate('xhs', undefined, { dirty, record, designPrompt, referenceImages: deckRefImages })
-            }}
-          >
-            ✨ 按此想法重新生成
-          </button>
-        </div>
-      ) : null}
     </div>
   )
 
@@ -2208,7 +2227,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                       像 Claude Design 一样在无限画布上自由缩放、拖拽浏览整套卡片。按文章内容、设计想法或参考图量身定制每页互不重样的 HTML/CSS 版式。
                     </p>
                   </div>
-                  {renderPromptBar({ showRegenerate: false })}
+                  {renderPromptBar()}
                   <div className="ws-cd-empty-card-foot">
                     <span className="ws-muted ws-small">支持随时换肤、单页重设计与右侧 Properties / Code / Tweaks 精修</span>
                     <button
@@ -2478,25 +2497,48 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               </div>
 
               {/* 底部中央悬浮工具坞（对齐 Claude Design：选择 / 抓手 / 适配 / 设计想法与参考图） */}
-              <div className="ws-cd-dock-wrap ws-cd-hud">
+              <div className="ws-cd-dock-wrap">
                 {promptPopoverMounted ? (
-                  <div className={`ws-cd-floating-popover ws-cd-hud-scrollable${promptPopoverClosing ? ' is-closing' : ''}`} role="dialog" aria-label="设计想法与参考图">
+                  <div
+                    ref={promptPopoverRef}
+                    className={`ws-cd-floating-popover ws-cd-hud ws-cd-hud-scrollable${promptPopoverClosing ? ' is-closing' : ''}`}
+                    role="dialog"
+                    aria-label="设计想法与参考图"
+                  >
                     <div className="ws-cd-floating-popover-head">
                       <strong>✨ 整套设计想法与参考图</strong>
                       <button
                         type="button"
                         className="ws-cd-icon-btn"
+                        title="关闭面板 (Esc)"
                         aria-label="关闭设计想法面板"
                         onClick={() => setPromptPopoverOpen(false)}
                       >
                         ×
                       </button>
                     </div>
-                    {renderPromptBar({ showRegenerate: true })}
+                    <div className="ws-cd-floating-popover-body">
+                      {renderPromptBar()}
+                    </div>
+                    <div className="ws-cd-floating-popover-foot">
+                      <span className="ws-muted ws-small">点击画布空白处或按 Esc 可直接收起</span>
+                      <button
+                        type="button"
+                        className="ws-btn is-primary"
+                        style={{ fontSize: '12px', padding: '5px 12px' }}
+                        disabled={busy || archived}
+                        onClick={() => {
+                          setPromptPopoverOpen(false)
+                          onGenerate('xhs', undefined, { dirty, record, designPrompt, referenceImages: deckRefImages })
+                        }}
+                      >
+                        ✨ 按此想法重新生成
+                      </button>
+                    </div>
                   </div>
                 ) : null}
 
-                <div className="ws-cd-dock" role="toolbar" aria-label="画布工具栏">
+                <div className="ws-cd-dock ws-cd-hud" role="toolbar" aria-label="画布工具栏">
                   <button
                     type="button"
                     className={`ws-cd-dock-btn ${canvasTool === 'select' && !spacePressed ? 'is-on' : ''}`}
@@ -2524,6 +2566,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                   </button>
                   <span className="ws-cd-zoom-divider" />
                   <button
+                    ref={promptTriggerRef}
                     type="button"
                     className={`ws-cd-dock-btn is-ask ${promptPopoverOpen ? 'is-on' : ''}`}
                     aria-expanded={promptPopoverOpen}
