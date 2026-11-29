@@ -284,3 +284,53 @@ test('alpine 专用兜底合成器保留全部 8 种卡型（p1-* 至 p8-*）且
   assert.notEqual(techVars['--xhs-accent'], boldVars['--xhs-accent'])
   assert.notEqual(editorialVars['--xhs-bg'], techVars['--xhs-bg'])
 })
+
+test('全部内置风格兜底合成均保留对应风格原语、区分不同卡型并支持 artDirection 与图片裁切保留', () => {
+  const cases = [
+    { prompt: '手账备课本风：笔记线条质感、圈画重点批注', marker: 'nb-paper' },
+    { prompt: '独立黑胶唱片封套 × 东京潮流 Zine 拼贴风格', marker: 'vn-sticker' },
+    { prompt: '像《纽约客》特稿混搭早期苹果印刷广告', marker: 'ny-masthead' },
+    { prompt: '像《Monocle》或《知日》编辑部专题', marker: 'mo-issue-bar' },
+    { prompt: '瑞士海报网格 × 编辑部荧光笔批注', marker: 'sw-heavy-rule' },
+    { prompt: '工业工具说明书风：巨型步骤编号', marker: 'ind-tag' },
+  ]
+  const kinds = ['cover', 'steps', 'list', 'grid', 'compare', 'metrics', 'quote', 'end']
+  for (const { prompt, marker } of cases) {
+    const byKind = {}
+    for (const kind of kinds) {
+      const html = synthesizeCardHtml({
+        kind,
+        badge: '实测 01',
+        heading: '测试标题',
+        accent: '20 → 14 秒',
+        lines: ['第一项：说明一', '第二项：说明二', '第三项：说明三'],
+        callout: '底部结语',
+        tags: ['实测'],
+      }, { index: 1, total: 8, designPrompt: prompt })
+      assert.ok(html.includes(marker), `${prompt} (${kind}) 兜底应包含 ${marker}`)
+      assert.doesNotMatch(html, /CORE WORKFLOW/, `${prompt} (${kind}) 不应退回通用打底模板`)
+      byKind[kind] = html
+    }
+    // 确保不同卡型在重排时保留独立版式结构，不会全部压成同一种列表
+    assert.notEqual(byKind.compare, byKind.list, `${prompt} compare 与 list 应有独立版式`)
+    assert.notEqual(byKind.metrics, byKind.list, `${prompt} metrics 与 list 应有独立版式`)
+    assert.notEqual(byKind.quote, byKind.list, `${prompt} quote 与 list 应有独立版式`)
+    assert.notEqual(byKind.grid, byKind.list, `${prompt} grid 与 list 应有独立版式`)
+  }
+
+  // 自由发挥（designPrompt 为空）但 artDirection 命中内置风格时，同样走风格化兜底并保留图片裁切参数
+  const fromArtDir = synthesizeCardHtml({
+    kind: 'list',
+    heading: '自由发挥手账',
+    lines: ['要点一：内容'],
+    imageUrl: 'https://example.com/shot.png',
+    imageFraming: { fit: 'cover', posX: 30, posY: 70, zoom: 135, panX: 12, panY: -8 },
+  }, {
+    index: 1,
+    total: 6,
+    designPrompt: '',
+    artDirection: { genre: '红笔手账备课本', visualLanguage: '横线笔记线条与微倾便签' },
+  })
+  assert.ok(fromArtDir.includes('nb-paper'))
+  assert.ok(fromArtDir.includes('data-img-zoom="135"'))
+})

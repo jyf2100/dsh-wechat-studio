@@ -112,6 +112,7 @@ function buildCardDocumentHtml(card, {
     deckStyle,
     tweaks: mergedTweaks,
     designPrompt,
+    artDirection,
   })
   const fallbackCardHtml = card?.html
     ? synthesizeCardHtml(card, {
@@ -122,6 +123,7 @@ function buildCardDocumentHtml(card, {
       deckStyle,
       tweaks: mergedTweaks,
       designPrompt,
+      artDirection,
     })
     : ''
   const fallbackStyleText = buildCardStyleText({ customCss, pageCss: '' })

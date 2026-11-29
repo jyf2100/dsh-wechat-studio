@@ -1051,12 +1051,14 @@ ${notebookCss}
 /* ==================== 2. 瑞士大字报 + 荧光笔批注原语 (.sw-* / .hl-mark) ==================== */
 .sw-heavy-rule,
 .swiss-heavy-rule {
+  width: 100%;
   border: 0;
   border-top: 3px solid var(--xhs-ink);
   margin: 0;
 }
 .sw-rule,
 .swiss-rule {
+  width: 100%;
   border: 0;
   border-top: 1px solid var(--xhs-line);
   margin: 0;
@@ -2291,6 +2293,216 @@ export function buildCardStyleText({ customCss = '', pageCss = '' } = {}) {
 }
 
 const ALPINE_KIT_RE = /瑞士山岳|山岳铁路|alpine railway/i
+const NOTEBOOK_KIT_RE = /手账|备课本|红笔.*批注|笔记线条/i
+const VINYL_KIT_RE = /黑胶|唱片|vinyl|潮流.*zine|拼贴/i
+const NEWYORKER_KIT_RE = /纽约客|复古.*报纸|苹果印刷|特稿|专栏/i
+const MONOCLE_KIT_RE = /monocle|知日|日系.*杂志|暖纸/i
+const SWISS_KIT_RE = /瑞士.*荧光笔|瑞士海报|大字报|荧光笔批注/i
+const MANUAL_KIT_RE = /工业.*说明书|工具说明书|规格参数/i
+
+function splitFallbackLine(line, fallbackTitle) {
+  const parts = String(line || '').split(/[：:|｜]/).map(s => s.trim()).filter(Boolean)
+  return parts.length > 1
+    ? { title: parts[0], desc: parts.slice(1).join(' · ') }
+    : { title: fallbackTitle, desc: String(line || '').trim() }
+}
+
+function synthesizeNotebookCardHtml(card, { index = 0, total = 1, author = '' } = {}) {
+  const esc = escapeHtml
+  const kind = card?.kind || 'list'
+  const pageNo = `${String(index + 1).padStart(2, '0')} / ${String(Math.max(1, total)).padStart(2, '0')}`
+  const heading = esc(card?.heading || '备课本实测笔记')
+  const badge = esc(card?.badge || `实测笔记 · ${String(index + 1).padStart(2, '0')}`)
+  const accent = esc(card?.accent || '')
+  const callout = esc(card?.callout || '')
+  const lines = Array.isArray(card?.lines) ? card.lines.map(l => String(l || '').trim()).filter(Boolean) : []
+  const tags = Array.isArray(card?.tags) ? card.tags.map(t => String(t || '').trim()).filter(Boolean).slice(0, 3) : []
+  const imgTag = renderImageTag(card, 'contain')
+  const photoHtml = imgTag
+    ? `<div class="nb-photo" data-xhs-slot="image">${imgTag}${accent ? `<div class="nb-photo-cap">${accent}</div>` : ''}</div>`
+    : ''
+  const ink = 'var(--xhs-ink, #242730)'
+  const ink2 = 'var(--xhs-ink2, #4B4740)'
+
+  let bodyHtml = ''
+  if (kind === 'cover') {
+    const bulletHtml = (lines.length ? lines.slice(0, 3) : [accent || '划重点：先跑通再精修']).map(
+      line => `<div class="nb-check-item"><span class="nb-margin-tag">☑</span><div style="font-size:25px;font-weight:700;line-height:1.45;color:${ink}">${esc(line)}</div></div>`,
+    ).join('')
+    const tagsHtml = (tags.length ? tags : ['实测手账', '备课本']).map(t => `<span class="nb-washi">${esc(t)}</span>`).join('')
+    bodyHtml = `<div style="display:flex;flex-direction:column;gap:16px"><span class="nb-washi">${badge}</span><h1 style="margin:0;font-size:66px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div>${photoHtml}<div>${bulletHtml}</div><div class="nb-summary-box"><div style="display:flex;gap:10px;flex-wrap:wrap">${tagsHtml}</div><div style="font-size:23px;font-weight:800;color:${ink}">${callout || '翻开下一页看完整实测记录'}</div></div>`
+  } else if (kind === 'grid') {
+    const cells = (lines.length ? lines.slice(0, 4) : ['重点一', '重点二', '重点三', '重点四']).map((line, i) => {
+      const { title, desc } = splitFallbackLine(line, `重点 0${i + 1}`)
+      return `<div class="nb-index-card"><span class="nb-margin-tag">0${i + 1}</span><div style="font-size:27px;font-weight:900;color:${ink};line-height:1.25">${esc(title)}</div><div style="font-size:21px;line-height:1.5;color:${ink2}">${esc(desc)}</div></div>`
+    }).join('')
+    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 6px;font-size:54px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div>${photoHtml}<div class="nb-index-grid">${cells}</div>${callout ? `<div class="nb-sticky"><div style="font-size:22px;font-weight:800">${callout}</div></div>` : ''}`
+  } else if (kind === 'compare') {
+    const left = splitFallbackLine(lines[0] || '以前的做法与痛点', '以前')
+    const right = splitFallbackLine(lines[1] || '现在的实测方案', '现在')
+    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 6px;font-size:54px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div>${photoHtml}<div class="nb-cornell"><div><span class="nb-stamp">${esc(left.title)}</span><p style="margin:16px 0 0;font-size:23px;line-height:1.55;color:${ink2}">${esc(left.desc)}</p></div><div><span class="nb-washi">${esc(right.title)}</span><p style="margin:16px 0 0;font-size:24px;font-weight:700;line-height:1.55;color:${ink}">${esc(right.desc)}</p></div></div>${callout ? `<div class="nb-summary-box"><span class="nb-margin-tag">课后批注</span><div style="font-size:23px;font-weight:800">${callout}</div></div>` : ''}`
+  } else if (kind === 'metrics') {
+    const rows = (lines.length ? lines.slice(0, 4) : ['关键实测指标']).map((line, i) => {
+      const { title, desc } = splitFallbackLine(line, `指标 0${i + 1}`)
+      return `<div class="nb-check-item"><span class="nb-margin-tag">☑</span><div style="font-size:23px;line-height:1.48;color:${ink}"><b>${esc(title)}</b> · ${esc(desc)}</div></div>`
+    }).join('')
+    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 8px;font-size:54px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-fill-blank"><span>实测关键数</span><span class="nb-blank-line">${accent}</span></div>` : ''}</div>${photoHtml}<div>${rows}</div>${callout ? `<div class="nb-summary-box"><span class="nb-margin-tag">课后批注</span><div style="font-size:22px;font-weight:800">${callout}</div></div>` : ''}`
+  } else if (kind === 'quote') {
+    bodyHtml = `<div><span class="nb-washi">${badge}</span></div><div style="padding:20px 0"><h1 style="margin:0;font-size:52px;line-height:1.34;font-weight:900;color:${ink}"><span class="nb-red-circle">划重点</span> ${heading}</h1>${accent ? `<p style="margin:24px 0 0;font-size:28px;font-weight:800;line-height:1.5;color:${ink2}">${accent}</p>` : ''}</div>${lines.length ? `<div class="nb-sticky">${lines.slice(0, 3).map(l => `<div style="font-size:22px;font-weight:700;line-height:1.48">• ${esc(l)}</div>`).join('')}</div>` : ''}${callout ? `<div class="nb-summary-box"><div style="font-size:22px;font-weight:800">${callout}</div></div>` : ''}`
+  } else if (kind === 'end') {
+    const items = (lines.length ? lines.slice(0, 4) : ['今晚就拿手头素材试试看']).map(
+      (line, i) => `<div class="nb-check-item"><span class="nb-margin-tag">□ 0${i + 1}</span><div style="font-size:24px;font-weight:700;line-height:1.48;color:${ink}">${esc(line)}</div></div>`,
+    ).join('')
+    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 8px;font-size:58px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div><div>${items}</div><div class="nb-tear-cta"><div style="font-size:24px;font-weight:900;color:${ink}">${callout || '觉得有收获，欢迎点赞收藏'}</div><span class="nb-stamp">完结归档</span></div>`
+  } else {
+    const items = (lines.length ? lines.slice(0, 4) : [accent || '实测核心步骤']).map((line, i) => {
+      const { title, desc } = splitFallbackLine(line, `${kind === 'steps' ? '步骤' : '要点'} 0${i + 1}`)
+      return `<div class="nb-check-item"><span class="nb-margin-tag">${kind === 'steps' ? `0${i + 1}` : '☑'}</span><div style="display:flex;flex-direction:column;gap:4px"><div style="font-size:26px;font-weight:900;color:${ink};line-height:1.3">${esc(title)}</div><div style="font-size:21px;line-height:1.5;color:${ink2}">${esc(desc)}</div></div></div>`
+    }).join('')
+    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 6px;font-size:54px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div>${photoHtml}<div>${items}</div>${callout ? `<div class="nb-sticky is-blush"><span class="nb-margin-tag">备课批注</span><div style="font-size:22px;font-weight:800;line-height:1.45">${callout}</div></div>` : ''}`
+  }
+
+  return `<div class="nb-paper"><div class="cd-header nb-head-row"><span>${esc(author || '手账备课本')} · ${badge}</span><span>${pageNo}</span></div><div class="cd-main">${bodyHtml}</div><div class="cd-footer" style="display:flex;justify-content:space-between;align-items:center;font-size:18px;color:var(--xhs-ink3,#736C60);padding-top:10px;border-top:1px solid #DDD4C1"><span>红笔手账备课本</span><span>${pageNo}</span></div></div>`
+}
+
+function synthesizeVinylCardHtml(card, { index = 0, total = 1 } = {}) {
+  const esc = escapeHtml
+  const kind = card?.kind || 'list'
+  const num = String(index + 1).padStart(2, '0')
+  const pageNo = `${num} / ${String(Math.max(1, total)).padStart(2, '0')}`
+  const heading = esc(card?.heading || '黑胶实测记录')
+  const badge = esc(card?.badge || `SIDE A · TRACK ${num}`)
+  const accent = esc(card?.accent || '')
+  const callout = esc(card?.callout || '')
+  const lines = Array.isArray(card?.lines) ? card.lines.map(l => String(l || '').trim()).filter(Boolean) : []
+  const imgTag = renderImageTag(card, 'contain')
+  const photoHtml = imgTag
+    ? `<div class="vn-polaroid" data-xhs-slot="image">${imgTag}${accent ? `<div style="margin-top:10px;font-size:19px;font-weight:700;color:#141416">${accent}</div>` : ''}</div>`
+    : ''
+  const tracksHtml = (lines.length ? lines.slice(0, 4) : [accent || '核心实测要点']).map((line, i) => {
+    const { title, desc } = splitFallbackLine(line, `${kind === 'steps' ? 'STEP' : 'TRACK'} 0${i + 1}`)
+    return `<div class="vn-track"><span class="vn-track-no">0${i + 1}</span><div style="flex:1"><div style="font-size:26px;font-weight:900;line-height:1.3">${esc(title)}</div><div style="font-size:21px;opacity:.78;line-height:1.45;margin-top:4px">${esc(desc)}</div></div></div>`
+  }).join('')
+
+  if (kind === 'end') {
+    return `<div class="vn-finale"><div class="vn-dark-top"><span class="vn-sticker">LAST TRACK · ${pageNo}</span><h1 style="margin:24px 0 0;font-size:62px;line-height:1.14;font-weight:900;color:#FFFFFF">${heading}</h1>${accent ? `<p style="margin:14px 0 0;font-size:23px;color:rgba(255,255,255,.8)">${accent}</p>` : ''}</div><div class="vn-finale-light"><div class="cd-main">${tracksHtml}</div><div class="vn-ribbon">${callout || '点赞收藏，下张唱片见'}</div></div></div>`
+  }
+
+  let mainBody = ''
+  if (kind === 'metrics') {
+    const widths = [92, 74, 62]
+    const bars = (lines.length ? lines.slice(0, 3) : [accent || '核心实测响度']).map((line, i) => {
+      const { title, desc } = splitFallbackLine(line, `DATA 0${i + 1}`)
+      const tone = i === 1 ? ' is-dark' : i === 2 ? ' is-soft' : ''
+      return `<div class="vn-bar-row"><div style="display:flex;justify-content:space-between;font-size:22px;font-weight:800;color:#FFFFFF"><span>${esc(title)}</span><span>${esc(desc)}</span></div><div class="vn-bar-track"><div class="vn-bar-fill${tone}" style="width:${widths[i] || 68}%">${esc(title)}</div></div></div>`
+    }).join('')
+    mainBody = `<h1 style="margin:0;font-size:56px;line-height:1.14;font-weight:900;color:#FFFFFF">${heading}</h1><div style="display:flex;flex-direction:column;gap:18px">${bars}</div>${accent || callout ? `<div class="vn-ribbon">${accent || callout}</div>` : ''}`
+  } else if (kind === 'compare') {
+    const left = splitFallbackLine(lines[0] || '传统做法', 'SIDE A · BEFORE')
+    const right = splitFallbackLine(lines[1] || '升级方案', 'SIDE B · AFTER')
+    mainBody = `<h1 style="margin:0;font-size:56px;line-height:1.14;font-weight:900;color:#FFFFFF">${heading}</h1>${photoHtml}<div style="display:grid;grid-template-columns:1fr 1fr;gap:22px"><div style="padding:22px;border:1.5px solid rgba(255,255,255,.22);border-radius:8px"><div style="font-family:var(--xhs-mono);font-size:18px;opacity:.7">${esc(left.title)}</div><p style="margin:10px 0 0;font-size:22px;line-height:1.5;color:#FFFFFF">${esc(left.desc)}</p></div><div style="padding:22px;background:var(--xhs-accent);border-radius:8px"><div style="font-family:var(--xhs-mono);font-size:18px;font-weight:800;color:#FFFFFF">${esc(right.title)}</div><p style="margin:10px 0 0;font-size:22px;font-weight:800;line-height:1.5;color:#FFFFFF">${esc(right.desc)}</p></div></div>`
+  } else if (kind === 'quote') {
+    mainBody = `<blockquote style="margin:0;font-size:48px;line-height:1.34;font-weight:900;color:#FFFFFF;border-left:6px solid var(--xhs-accent);padding-left:24px">“${heading}”</blockquote>${accent ? `<div class="vn-ribbon">${accent}</div>` : ''}<div>${tracksHtml}</div>`
+  } else if (kind === 'grid') {
+    const cells = (lines.length ? lines.slice(0, 4) : ['模块一', '模块二', '模块三', '模块四']).map((line, i) => {
+      const { title, desc } = splitFallbackLine(line, `0${i + 1}`)
+      return `<div style="padding:20px;border:1.5px solid rgba(255,255,255,.2);border-radius:8px"><div style="font-family:var(--xhs-mono);font-size:18px;color:var(--xhs-accent);font-weight:900">0${i + 1}</div><div style="margin-top:6px;font-size:25px;font-weight:900;color:#FFFFFF">${esc(title)}</div><div style="margin-top:6px;font-size:20px;line-height:1.48;color:rgba(255,255,255,.8)">${esc(desc)}</div></div>`
+    }).join('')
+    mainBody = `<h1 style="margin:0;font-size:56px;line-height:1.14;font-weight:900;color:#FFFFFF">${heading}</h1>${photoHtml}<div style="display:grid;grid-template-columns:1fr 1fr;gap:18px">${cells}</div>`
+  } else {
+    const discSvg = kind === 'cover'
+      ? `<svg width="160" height="160" viewBox="0 0 160 160" style="align-self:flex-end;margin-top:-20px"><circle cx="80" cy="80" r="76" fill="#18181D" stroke="rgba(255,255,255,.22)" stroke-width="3"/><circle cx="80" cy="80" r="52" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="2"/><circle cx="80" cy="80" r="26" fill="var(--xhs-accent)"/><circle cx="80" cy="80" r="6" fill="#0E0E12"/></svg>`
+      : ''
+    mainBody = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px"><h1 style="margin:0;font-size:${kind === 'cover' ? 74 : 56}px;line-height:1.14;font-weight:900;color:#FFFFFF;flex:1">${heading}</h1>${discSvg}</div>${accent ? `<div class="vn-ribbon">${accent}</div>` : ''}${photoHtml}<div>${tracksHtml}</div>`
+  }
+
+  return `<div class="vn-sleeve"><div class="vn-wm">${num}</div><div class="cd-header" style="display:flex;flex-direction:row;justify-content:space-between;align-items:center"><span class="vn-sticker">${kind === 'metrics' ? 'LOUDNESS DATA' : badge}</span><span style="font-family:var(--xhs-mono);font-size:20px;color:rgba(255,255,255,.72)">${pageNo}</span></div><div class="cd-main" style="display:flex;flex-direction:column;gap:22px;flex:1;justify-content:center">${mainBody}</div><div class="cd-footer" style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid rgba(255,255,255,.22);padding-top:16px;font-size:20px;color:rgba(255,255,255,.78)"><span>${callout || 'VINYL ZINE EDITION'}</span><span>${pageNo}</span></div></div>`
+}
+
+function synthesizeStyledKitCardHtml(kitId, card, { index = 0, total = 1 } = {}) {
+  const esc = escapeHtml
+  const kind = card?.kind || 'list'
+  const num = String(index + 1).padStart(2, '0')
+  const pageNo = `${num} / ${String(Math.max(1, total)).padStart(2, '0')}`
+  const heading = esc(card?.heading || '实测观察')
+  const badge = esc(card?.badge || `SEC ${num}`)
+  const accent = esc(card?.accent || '')
+  const callout = esc(card?.callout || '')
+  const lines = Array.isArray(card?.lines) ? card.lines.map(l => String(l || '').trim()).filter(Boolean) : []
+  const imgTag = renderImageTag(card, 'contain')
+  const shotHtml = imgTag
+    ? `<div class="cd-shot-window" data-xhs-slot="image" style="border:1.5px solid var(--xhs-line);overflow:hidden;border-radius:8px;background:var(--xhs-card);max-height:380px">${imgTag}</div>`
+    : ''
+
+  const buildKindSection = itemRenderer => {
+    if (kind === 'compare') {
+      const left = splitFallbackLine(lines[0] || '传统做法与痛点', 'BEFORE')
+      const right = splitFallbackLine(lines[1] || '升级后的实测表现', 'AFTER')
+      return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;padding:18px 0;border-top:2px solid var(--xhs-ink);border-bottom:1px solid var(--xhs-line)"><div><div style="font-family:var(--xhs-mono);font-size:18px;font-weight:800;color:var(--xhs-ink3)">${esc(left.title)}</div><p style="margin:10px 0 0;font-size:22px;line-height:1.52;color:var(--xhs-ink2)">${esc(left.desc)}</p></div><div style="border-left:1px solid var(--xhs-line);padding-left:24px"><div style="font-family:var(--xhs-mono);font-size:18px;font-weight:800;color:var(--xhs-accent)">${esc(right.title)}</div><p style="margin:10px 0 0;font-size:23px;font-weight:800;line-height:1.52;color:var(--xhs-ink)">${esc(right.desc)}</p></div></div>`
+    }
+    if (kind === 'metrics') {
+      const kpis = (lines.length ? lines.slice(0, 3) : ['关键指标：实测表现稳定']).map((line, i) => {
+        const { title, desc } = splitFallbackLine(line, `KPI 0${i + 1}`)
+        const pct = [88, 72, 60][i] || 70
+        return `<div style="padding:14px 0;border-top:1px solid var(--xhs-line)"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:16px"><strong style="font-size:25px;color:var(--xhs-ink)">${esc(title)}</strong><span style="font-size:21px;color:var(--xhs-ink2)">${esc(desc)}</span></div><div style="margin-top:10px;height:10px;background:var(--xhs-muted-bg);border-radius:999px;overflow:hidden"><div style="width:${pct}%;height:100%;background:var(--xhs-accent)"></div></div></div>`
+      }).join('')
+      return `${accent ? `<div style="font-family:var(--xhs-mono);font-size:64px;font-weight:900;line-height:1;color:var(--xhs-accent)">${accent}</div>` : ''}<div>${kpis}</div>`
+    }
+    if (kind === 'quote') {
+      const subRows = lines.slice(0, 2).map((l, i) => itemRenderer(l, i)).join('')
+      return `<blockquote style="margin:0;padding:24px 0;border-top:2px solid var(--xhs-ink);border-bottom:2px solid var(--xhs-accent);font-family:Georgia,'Noto Serif SC',serif;font-size:38px;font-weight:800;line-height:1.42;color:var(--xhs-ink)">“${heading}”</blockquote>${subRows ? `<div>${subRows}</div>` : ''}`
+    }
+    if (kind === 'grid') {
+      const cells = (lines.length ? lines.slice(0, 4) : ['维度一', '维度二', '维度三', '维度四']).map((line, i) => {
+        const { title, desc } = splitFallbackLine(line, `0${i + 1}`)
+        return `<div style="padding:18px;border:1px solid var(--xhs-line);background:var(--xhs-card);border-top:3px solid var(--xhs-accent)"><div style="font-family:var(--xhs-mono);font-size:18px;color:var(--xhs-accent);font-weight:800">0${i + 1}</div><div style="margin-top:6px;font-size:25px;font-weight:900;color:var(--xhs-ink)">${esc(title)}</div><div style="margin-top:6px;font-size:20px;line-height:1.48;color:var(--xhs-ink2)">${esc(desc)}</div></div>`
+      }).join('')
+      return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:18px">${cells}</div>`
+    }
+    return `<div>${(lines.length ? lines.slice(0, 4) : [accent || '核心观察要点']).map((l, i) => itemRenderer(l, i)).join('')}</div>`
+  }
+
+  if (kitId === 'newyorker') {
+    const content = buildKindSection((line, i) => {
+      const { title, desc } = splitFallbackLine(line, `${kind === 'steps' ? 'STEP' : 'SEC'} 0${i + 1}`)
+      return `<div style="padding:18px 0;border-top:1px solid var(--xhs-line)"><div class="ny-kicker">${esc(title)}</div><p style="margin:6px 0 0;font-size:23px;line-height:1.52;color:var(--xhs-ink2)">${esc(desc)}</p></div>`
+    })
+    return `<div class="cd-header"><div class="ny-masthead"><span>FIELD DISPATCH</span><span>${badge}</span><span>PAGE ${pageNo}</span></div></div><div class="cd-main" style="display:flex;flex-direction:column;gap:22px;flex:1"><div class="ny-kicker">${badge}</div>${kind !== 'quote' ? `<h1 class="ny-serif-title">${heading}</h1>` : ''}${accent && kind !== 'metrics' ? `<blockquote class="ny-pullquote">${accent}</blockquote>` : ''}${shotHtml}${content}</div><div class="cd-footer" style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--xhs-ink);padding-top:14px;font-size:20px;color:var(--xhs-ink2)"><span>${callout || '专栏实测'}</span><span class="ny-endmark">■</span></div>`
+  }
+
+  if (kitId === 'monocle') {
+    const content = buildKindSection((line, i) => {
+      const { title, desc } = splitFallbackLine(line, `0${i + 1}`)
+      return `<div class="mo-hairline-item"><div style="font-size:26px;font-weight:800;color:var(--xhs-ink)">${esc(title)}</div><div style="font-size:21px;line-height:1.52;color:var(--xhs-ink2);margin-top:6px">${esc(desc)}</div></div>`
+    })
+    return `<div class="cd-header"><div class="mo-issue-bar"><span>ISSUE · ${badge}</span><span>${pageNo}</span></div></div><div class="cd-main mo-body-with-rail"><div class="mo-rail">${badge}</div><div style="display:flex;flex-direction:column;gap:20px;min-width:0"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px"><h1 style="margin:0;font-family:Georgia,'Noto Serif SC',serif;font-size:54px;line-height:1.18;font-weight:800;color:var(--xhs-ink)">${heading}</h1><span class="mo-giant-num">${num}</span></div>${accent && kind !== 'metrics' ? `<p style="margin:0;font-size:23px;line-height:1.5;color:var(--xhs-ink2)">${accent}</p>` : ''}${shotHtml}${content}${callout || kind === 'end' ? `<div class="mo-letter-end"><div style="font-size:22px;font-weight:700;color:var(--xhs-ink)">${callout || '编者按 · 欢迎收藏交流'}</div></div>` : ''}</div></div><div class="cd-footer" style="display:flex;justify-content:space-between;font-size:19px;color:var(--xhs-ink3);border-top:1px solid var(--xhs-line);padding-top:14px"><span>MONOCLE FIELD NOTE</span><span>${pageNo}</span></div>`
+  }
+
+  if (kitId === 'swiss') {
+    const content = kind === 'list' || kind === 'steps' || kind === 'end'
+      ? `<div class="sw-grid">${(lines.length ? lines.slice(0, 4) : [accent || '核心观察']).map((line, i) => {
+        const { title, desc } = splitFallbackLine(line, `0${i + 1}`)
+        return `<div class="sw-cell"><div style="font-size:26px;font-weight:900;color:var(--xhs-ink)">${esc(title)}</div><div style="font-size:21px;line-height:1.48;color:var(--xhs-ink2)">${esc(desc)}</div></div>`
+      }).join('')}</div>`
+      : buildKindSection((line, i) => {
+        const { title, desc } = splitFallbackLine(line, `0${i + 1}`)
+        return `<div class="sw-cell"><div style="font-size:26px;font-weight:900;color:var(--xhs-ink)">${esc(title)}</div><div style="font-size:21px;line-height:1.48;color:var(--xhs-ink2)">${esc(desc)}</div></div>`
+      })
+    return `<div class="cd-header" style="display:flex;flex-direction:row;justify-content:space-between;align-items:baseline"><span style="font-family:var(--xhs-mono);font-size:20px;font-weight:800;color:var(--xhs-accent)">${badge}</span><span style="font-family:var(--xhs-mono);font-size:20px;color:var(--xhs-ink3)">${pageNo}</span></div><div class="cd-main" style="display:flex;flex-direction:column;gap:22px;flex:1"><div class="sw-anchor">${num}</div>${kind !== 'quote' ? `<h1 style="margin:0;font-size:56px;line-height:1.15;font-weight:900;color:var(--xhs-ink)"><span class="hl-mark">${heading}</span></h1>` : ''}<hr class="sw-heavy-rule" />${shotHtml}${content}${callout || accent ? `<div class="sw-note">${callout || accent}</div>` : ''}</div><div class="cd-footer" style="display:flex;flex-direction:column;align-items:stretch;gap:12px;padding-top:12px"><hr class="sw-rule" /><div style="display:flex;justify-content:space-between;font-size:19px;color:var(--xhs-ink3)"><span>SWISS GRID EDITION</span><span>${pageNo}</span></div></div>`
+  }
+
+  // manual (工业工具说明书)
+  const content = kind === 'list' || kind === 'steps' || kind === 'end'
+    ? `<div class="ind-frame">${(lines.length ? lines.slice(0, 4) : [accent || '规格说明']).map((line, i) => {
+      const { title, desc } = splitFallbackLine(line, `SPEC 0${i + 1}`)
+      return `<div class="ind-spec-row"><span class="ind-tag ind-tag-tint">${esc(title)}</span><div style="font-size:22px;line-height:1.48;color:var(--xhs-ink)">${esc(desc)}</div></div>`
+    }).join('')}</div>`
+    : buildKindSection((line, i) => {
+      const { title, desc } = splitFallbackLine(line, `SPEC 0${i + 1}`)
+      return `<div class="ind-spec-row"><span class="ind-tag ind-tag-tint">${esc(title)}</span><div style="font-size:22px;line-height:1.48;color:var(--xhs-ink)">${esc(desc)}</div></div>`
+    })
+  return `<div class="cd-header" style="display:flex;flex-direction:row;justify-content:space-between;align-items:center"><span class="ind-tag">UNIT ${num}</span><span class="ind-tag ind-tag-accent">${badge}</span></div><div class="cd-main" style="display:flex;flex-direction:column;gap:20px;flex:1"><div style="display:flex;align-items:baseline;gap:20px"><span class="ind-giant-num">${num}</span>${kind !== 'quote' ? `<h1 style="margin:0;font-size:52px;line-height:1.16;font-weight:900;color:var(--xhs-ink)">${heading}</h1>` : ''}</div>${shotHtml}${content}<div class="ind-tear-note">${callout || accent || `SPEC SHEET · ${pageNo}`}</div></div><div class="cd-footer" style="display:flex;justify-content:space-between;font-family:var(--xhs-mono);font-size:18px;color:var(--xhs-ink3)"><span>TECHNICAL MANUAL</span><span>${pageNo}</span></div>`
+}
 
 function synthesizeAlpineCardHtml(card, { index = 0, total = 1 } = {}) {
   const esc = escapeHtml
@@ -2302,7 +2514,7 @@ function synthesizeAlpineCardHtml(card, { index = 0, total = 1 } = {}) {
   const callout = esc(card?.callout || '')
   const lines = Array.isArray(card?.lines) ? card.lines.map(l => String(l || '').trim()).filter(Boolean) : []
   const tags = Array.isArray(card?.tags) ? card.tags.map(t => String(t || '').trim()).filter(Boolean).slice(0, 3) : []
-  const imgUrl = typeof card?.imageUrl === 'string' ? card.imageUrl.trim() : ''
+  const alpineImgTag = renderImageTag(card, 'contain')
   const splitLine = (line, fallbackTitle) => {
     const parts = line.split(/[：:|｜]/).map(s => s.trim()).filter(Boolean)
     return parts.length > 1
@@ -2349,8 +2561,8 @@ function synthesizeAlpineCardHtml(card, { index = 0, total = 1 } = {}) {
       const { title, desc } = splitLine(line, `步骤 ${i + 1}`)
       return `<div class="p3-st"><span class="p3-no">ST.${String(i + 1).padStart(2, '0')}</span><h3>${esc(title)}</h3><p>${esc(desc)}</p></div>`
     }).join('')
-    const mediaHtml = imgUrl
-      ? `<div class="p3-shot cd-shot-window" data-xhs-slot="image"><img class="cd-shot-img" src="${esc(imgUrl)}" alt="${heading}" /></div>`
+    const mediaHtml = alpineImgTag
+      ? `<div class="p3-shot cd-shot-window" data-xhs-slot="image">${alpineImgTag}</div>`
       : panoSvg
     return `<div class="ap-layout cd-header p3-head"><span class="p3-badge">${badge}</span><span class="p3-pageno">${pageNo}</span></div>
 <div class="cd-main p3-main"><h1 class="ap-heavy p3-title">${heading}</h1>${mediaHtml}${accent ? `<p class="p3-cap">${accent}</p>` : ''}<div class="p3-route"><div class="p3-rail"><svg viewBox="0 0 1000 56"><line x1="8" y1="50" x2="992" y2="8" stroke="var(--alpine-rail)" stroke-width="3" /><polygon points="992,6 966,2 973,17" fill="var(--alpine-rail)" /></svg><i class="p3-dot p3-d1"></i><i class="p3-dot p3-d2"></i><i class="p3-dot p3-d3"></i></div><div class="p3-stations">${stations}</div></div></div>
@@ -2405,8 +2617,8 @@ function synthesizeAlpineCardHtml(card, { index = 0, total = 1 } = {}) {
     const rightRaw = lines[1] || '升级后的实测表现'
     const left = splitLine(leftRaw, '以前')
     const right = splitLine(rightRaw, '现在')
-    const mediaHtml = imgUrl
-      ? `<div class="p8-shot cd-shot-window" data-xhs-slot="image"><img class="cd-shot-img" src="${esc(imgUrl)}" alt="${heading}" /></div>`
+    const mediaHtml = alpineImgTag
+      ? `<div class="p8-shot cd-shot-window" data-xhs-slot="image">${alpineImgTag}</div>`
       : panoSvg
     return `<div class="ap-layout p8-cmp">
 <div class="cd-header p8-head"><span class="ap-station">${badge}</span><span class="p3-pageno">${pageNo}</span></div>
@@ -2431,8 +2643,8 @@ function synthesizeAlpineCardHtml(card, { index = 0, total = 1 } = {}) {
     const { title, desc } = splitLine(line, `要点 ${i + 1}`)
     return `<div class="p2-row"><span class="p2-num">${String(i + 1).padStart(2, '0')}</span><span class="p2-name">${esc(title)}</span><span class="p2-desc">${esc(desc)}</span></div>`
   }).join('')
-  const shotHtml = imgUrl
-    ? `<div class="p2-shot"><div class="cd-shot-window" data-xhs-slot="image"><img class="cd-shot-img" src="${esc(imgUrl)}" alt="${heading}" /></div></div>`
+  const shotHtml = alpineImgTag
+    ? `<div class="p2-shot"><div class="cd-shot-window" data-xhs-slot="image">${alpineImgTag}</div></div>`
     : ''
   return `<div class="ap-layout cd-header p2-head"><div class="ap-tag p2-badge"><span class="ap-station">${badge} · ${pageNo}</span></div><h1 class="ap-heavy p2-title">${heading}</h1>${accent ? `<p class="p2-sub">${accent}</p>` : ''}</div>
 ${panoSvg}
@@ -2446,8 +2658,31 @@ export function synthesizeCardHtml(card, opts = {}) {
   const total = opts.total ?? 1
   const author = opts.author ?? ''
   const ctx = { index, total, author }
-  if (ALPINE_KIT_RE.test(String(opts.designPrompt || ''))) {
+  const promptText = [
+    String(opts.designPrompt || ''),
+    String(opts.artDirection?.genre || ''),
+    String(opts.artDirection?.visualLanguage || ''),
+  ].filter(Boolean).join(' ')
+  if (ALPINE_KIT_RE.test(promptText)) {
     return synthesizeAlpineCardHtml(card, ctx).trim()
+  }
+  if (NOTEBOOK_KIT_RE.test(promptText)) {
+    return synthesizeNotebookCardHtml(card, ctx).trim()
+  }
+  if (VINYL_KIT_RE.test(promptText)) {
+    return synthesizeVinylCardHtml(card, ctx).trim()
+  }
+  if (NEWYORKER_KIT_RE.test(promptText)) {
+    return synthesizeStyledKitCardHtml('newyorker', card, ctx).trim()
+  }
+  if (MONOCLE_KIT_RE.test(promptText)) {
+    return synthesizeStyledKitCardHtml('monocle', card, ctx).trim()
+  }
+  if (SWISS_KIT_RE.test(promptText)) {
+    return synthesizeStyledKitCardHtml('swiss', card, ctx).trim()
+  }
+  if (MANUAL_KIT_RE.test(promptText)) {
+    return synthesizeStyledKitCardHtml('manual', card, ctx).trim()
   }
 
   switch (kind) {

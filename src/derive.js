@@ -664,13 +664,14 @@ function parseSingleCardModelOutput(raw) {
   return null
 }
 
-async function runSingleCardModelCall(ctx, prompt, { maxTokens = 6144, images = [], onImageFallback, visionSupport, attachmentCache } = {}) {
+async function runSingleCardModelCall(ctx, prompt, { maxTokens = 8192, retryMaxTokens = 16384, images = [], onImageFallback, visionSupport, attachmentCache } = {}) {
   for (let attempt = 0; attempt < 2; attempt++) {
+    const attemptMaxTokens = attempt === 0 ? maxTokens : Math.max(maxTokens, retryMaxTokens)
     const userMessage = attempt === 0
       ? prompt.user
       : JSON.stringify({
         ...JSON.parse(prompt.user),
-        repairInstruction: `上一轮输出不完整、超出 CSS 预算或未能提取到完整闭合的 <xhs-card> HTML。请保持单页 CSS ≤ ${DERIVE_LIMITS.xhs.pageCss} 字符，优先保留布局、窗口列表和图标尺寸等关键规则，严格按顺序输出 <xhs-page-style>...</xhs-page-style>（可选）与完整闭合的 <xhs-card>...</xhs-card>，不要把 CSS 写进卡片正文。`,
+        repairInstruction: `上一轮输出不完整、被截断、超出 CSS 预算或未能提取到完整闭合的 <xhs-card> HTML。请直接复用已内置的风格原语类（如 .nb-* / .vn-* / .ny-* / .mo-* / .sw-* / .ind-* / .ap-layout），将 <xhs-page-style> 精简到 ≤ 800 字符或直接省略，优先输出完整闭合的 <xhs-card>...</xhs-card>，不要把 CSS 写进卡片正文。`,
       })
     const signal = AbortSignal.timeout(XHS_SINGLE_CARD_TIMEOUT_MS)
     let raw
@@ -683,7 +684,7 @@ async function runSingleCardModelCall(ctx, prompt, { maxTokens = 6144, images = 
         visionSupport,
         attachmentCache,
         task: 'derive-xhs-card',
-        maxTokens,
+        maxTokens: attemptMaxTokens,
         signal,
       })
     } catch (err) {
@@ -820,10 +821,12 @@ async function synthesizeStagedXhsHtml(ctx, {
     }
 
     const targetedReason = failure.code === 'css_overflow'
-      ? `上一轮 <xhs-page-style> 超出 ${DERIVE_LIMITS.xhs.pageCss} 字符上限被拒绝。请务必将单页 CSS 精简到 1500 字符以内（合并同类选择器、减少冗余属性），再输出完整闭合的 <xhs-card>。`
+      ? `上一轮 <xhs-page-style> 超出 ${DERIVE_LIMITS.xhs.pageCss} 字符上限被拒绝。请务必复用内置原语类并将单页 CSS 精简到 1200 字符以内，再输出完整闭合的 <xhs-card>。`
       : failure.code === 'truncated'
-        ? '上一轮输出被截断未闭合 </xhs-card>。请精简 DOM 层级和 CSS，确保完整输出并闭合标签。'
-        : '该页精绘未返回完整 HTML，请精简样式（CSS ≤ 1800 字符）并完整输出闭合的 <xhs-card>。'
+        ? '上一轮输出被截断未闭合 </xhs-card>（思考或 CSS 过长）。本次已大幅提高输出预算，请务必直接复用内置风格原语类、将 <xhs-page-style> 压到 ≤ 800 字符或省略，确保完整输出并闭合 </xhs-card>。'
+        : '该页精绘未返回完整 HTML，请复用内置原语类、精简样式（CSS ≤ 1200 字符）并完整输出闭合的 <xhs-card>。'
+
+    const retryBudget = failure.code === 'truncated' || failure.code === 'invalid_markup' ? 16384 : 8192
 
     try {
       const cardReferenceImages = selectXhsReferenceImages(refImages, deck.referencePlan, idx)
@@ -839,7 +842,8 @@ async function synthesizeStagedXhsHtml(ctx, {
         skill: prepared.skill,
       })
       let retried = await runSingleCardModelCall(ctx, singlePrompt, {
-        maxTokens: 8192,
+        maxTokens: retryBudget,
+        retryMaxTokens: 16384,
         images: cardReferenceImages,
         onImageFallback,
         visionSupport,
@@ -848,7 +852,8 @@ async function synthesizeStagedXhsHtml(ctx, {
       if (!retried?.html && (rateLimited || failure.code === 'empty')) {
         await new Promise(resolve => setTimeout(resolve, 1200 + Math.floor(Math.random() * 600)))
         retried = await runSingleCardModelCall(ctx, singlePrompt, {
-          maxTokens: 8192,
+          maxTokens: 16384,
+          retryMaxTokens: 16384,
           images: cardReferenceImages,
           onImageFallback,
           visionSupport,

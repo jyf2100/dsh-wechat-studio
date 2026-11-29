@@ -1207,8 +1207,9 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       deckStyle,
       tweaks,
       designPrompt: draft?.designPrompt || '',
+      artDirection: draft?.artDirection || null,
     })
-  }, [selectedCard, safeSelected, cards.length, author, palette, deckStyle, draft?.tweaks, draft?.designPrompt])
+  }, [selectedCard, safeSelected, cards.length, author, palette, deckStyle, draft?.tweaks, draft?.designPrompt, draft?.artDirection])
 
   // 当选中卡片、选中元素、HTML 或缩放变化时，标注 DOM 并读取计算样式与坐标框
   React.useLayoutEffect(() => {
@@ -1355,6 +1356,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       deckStyle,
       tweaks,
       designPrompt: draft?.designPrompt || '',
+      artDirection: draft?.artDirection || null,
     })
     updateCard(idx, { ...(overrideCard || {}), html: freshHtml })
     setSelectedElId('root')
@@ -1374,6 +1376,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           deckStyle,
           tweaks,
           designPrompt: prev?.designPrompt || '',
+          artDirection: prev?.artDirection || null,
         }),
       })),
     }))
@@ -2325,6 +2328,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                         deckStyle,
                         tweaks,
                         designPrompt: draft?.designPrompt || '',
+                        artDirection: draft?.artDirection || null,
                       })
                     const cardStyleText = isCardPending
                       ? ''
@@ -2456,6 +2460,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                   deckStyle,
                                   tweaks,
                                   designPrompt: draft?.designPrompt || '',
+                                  artDirection: draft?.artDirection || null,
                                 }) : ''}
                                 decorSvg={renderCardAmbientDecor({
                                   preset: tweaks.decor || 'auto',
@@ -3885,6 +3890,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                         deckStyle,
                         tweaks,
                         designPrompt: draft?.designPrompt || '',
+                        artDirection: draft?.artDirection || null,
                       })}
                       fallbackHtml={lightboxCard?.html ? synthesizeCardHtml(lightboxCard, {
                         index: activeLightbox,
@@ -3894,6 +3900,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                         deckStyle,
                         tweaks,
                         designPrompt: draft?.designPrompt || '',
+                        artDirection: draft?.artDirection || null,
                       }) : ''}
                       decorSvg={renderCardAmbientDecor({
                         preset: tweaks.decor || 'auto',
