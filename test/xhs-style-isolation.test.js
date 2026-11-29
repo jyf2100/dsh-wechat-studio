@@ -409,17 +409,22 @@ test('手账风专项定制：整页活页纸撑满画布消灭底部留白、�
 
 test('黑胶风专项约束：宽幅唱片内页图框消灭邮票小图、防页码串号与页脚撞车，且不影响其他风格', { skip: !CHROME_BIN }, () => {
   // 1. 原语与提示词约束校验
-  assert.ok(XHS_ARTBOARD_CSS.includes('.vn-sleeve-shot'), 'XHS_ARTBOARD_CSS 应提供宽幅唱片内页实测图框 .vn-sleeve-shot')
+  for (const cls of ['.vn-sleeve', '.vn-finale', '.vn-finale-light', '.vn-sleeve-shot']) {
+    assert.ok(XHS_ARTBOARD_CSS.includes(cls), `XHS_ARTBOARD_CSS 应提供黑胶原语 ${cls}`)
+  }
   assert.match(XHS_ARTBOARD_CSS, /\.vn-sleeve-shot\s+img\s*\{[^}]*object-fit:\s*contain/s, '.vn-sleeve-shot img 应默认 contain 完整展示截图文字')
   const vinylOption = XHS_DESIGN_STYLE_OPTIONS.find(item => item.id === 'vinyl')
   const vinylKit = resolveXhsStyleKit(vinylOption?.designPrompt || '')
   assert.equal(vinylKit?.id, 'vinyl')
+  assert.equal(vinylKit?.defaultTweaks?.decor, 'none', '黑胶风默认应关闭通用外框装饰细线避免串味')
+  assert.match(vinylKit?.guidance || '', /vn-sleeve/, '黑胶指导应要求内页使用全出血 .vn-sleeve 根容器消灭外圈白边')
+  assert.match(vinylKit?.guidance || '', /vn-finale/, '黑胶指导应要求尾页使用全出血 .vn-finale 上下黑白拼接根容器')
   assert.match(vinylKit?.guidance || '', /vn-sleeve-shot/, '黑胶指导应引导使用宽幅 .vn-sleeve-shot 承载母稿配图')
   assert.match(vinylKit?.guidance || '', /上下堆叠/, '黑胶指导应要求有图内页采用上下堆叠宽幅构图而非窄侧栏邮票图')
   assert.match(vinylKit?.guidance || '', /pageNumber|真实页码/, '黑胶指导应约束右上角大水印数字严格对应真实页码防串号')
   assert.match(vinylKit?.guidance || '', /独占一行|页脚上方/, '黑胶指导应约束底部斜切色带位于页脚上方不撞页码')
 
-  // 2. 真实浏览器几何校验：深色黑胶画布下 .vn-sleeve-shot 横向撑满内容区（≥ 820px），白底图注保持深色可读，斜切色带不撞页脚
+  // 2. 真实浏览器几何校验：.vn-sleeve 与 .vn-finale 100% 撑满 1080×1440 不露浅色外框，.vn-sleeve-shot 横向撑满内容区，水印保持低透明度
   const vinylTweaks = styleKits.resolveStyleDefaultTweaks(vinylOption.designPrompt)
   const vinylVars = themeVarsToCssText(resolveXhsThemeVars({ deckStyle: 'bold', tweaks: vinylTweaks }))
   const sampleSvgDataUri = 'data:image/svg+xml;utf8,' + encodeURIComponent(
@@ -427,35 +432,50 @@ test('黑胶风专项约束：宽幅唱片内页图框消灭邮票小图、防�
   )
 
   const vinylCardHtml = `
-    <div class="vn-wm">02</div>
-    <div class="cd-header" style="z-index:2">
-      <span class="vn-sticker">TRACK LIST · 实测总览</span>
-      <h2 style="font-size:54px;font-weight:900;line-height:1.18;color:#fff;margin-top:12px">三个 Skill，各跑了几轮</h2>
-    </div>
-    <div class="cd-main" style="z-index:2;gap:22px">
-      <figure class="vn-sleeve-shot">
-        <img src="${sampleSvgDataUri}" alt="实测流程图" />
-        <figcaption><span>FIG.01 · 我只给三样，其余它自己定</span><span>33 RPM</span></figcaption>
-      </figure>
-      <div style="display:flex;flex-direction:column">
-        <div class="vn-track" style="border-color:rgba(255,255,255,0.2);color:#fff"><span><b>T01</b> · AI 广告：照片 + 商品图</span><span>15s</span></div>
-        <div class="vn-track" style="border-color:rgba(255,255,255,0.2);color:#fff"><span><b>T02</b> · 口播剪辑：20 秒剪到 14 秒</span><span>14s</span></div>
-        <div class="vn-track" style="border-color:rgba(255,255,255,0.2);color:#fff"><span><b>T03</b> · 复刻爆款：一句话启动</span><span>29s</span></div>
+    <div class="vn-sleeve">
+      <div class="vn-num vn-num-light" style="position:absolute;top:16px;right:20px;font-size:200px;color:#fff">02</div>
+      <div class="cd-header" style="z-index:2">
+        <span class="vn-sticker">TRACK LIST · 实测总览</span>
+        <h2 style="font-size:54px;font-weight:900;line-height:1.18;color:#fff;margin-top:12px">三个 Skill，各跑了几轮</h2>
       </div>
-      <div class="vn-ribbon" style="margin-top:auto;margin-bottom:4px">桌面端跑前两个 · 复刻从 WorkBuddy 启动</div>
+      <div class="cd-main" style="z-index:2;gap:22px">
+        <figure class="vn-sleeve-shot">
+          <img src="${sampleSvgDataUri}" alt="实测流程图" />
+          <figcaption><span>FIG.01 · 我只给三样，其余它自己定</span><span>33 RPM</span></figcaption>
+        </figure>
+        <div style="display:flex;flex-direction:column">
+          <div class="vn-track" style="border-color:rgba(255,255,255,0.2);color:#fff"><span><b>T01</b> · AI 广告：照片 + 商品图</span><span>15s</span></div>
+          <div class="vn-track" style="border-color:rgba(255,255,255,0.2);color:#fff"><span><b>T02</b> · 口播剪辑：20 秒剪到 14 秒</span><span>14s</span></div>
+          <div class="vn-track" style="border-color:rgba(255,255,255,0.2);color:#fff"><span><b>T03</b> · 复刻爆款：一句话启动</span><span>29s</span></div>
+        </div>
+        <div class="vn-ribbon" style="margin-top:auto;margin-bottom:4px">桌面端跑前两个 · 复刻从 WorkBuddy 启动</div>
+      </div>
+      <div class="cd-footer" style="z-index:2;border-top:1px solid rgba(255,255,255,0.2);padding-top:16px;color:rgba(255,255,255,0.72)">
+        <span>CHATCUT 2.0 · VINYL ZINE</span>
+        <span>SIDE A / 02</span>
+      </div>
     </div>
-    <div class="cd-footer" style="z-index:2;border-top:1px solid rgba(255,255,255,0.2);padding-top:16px;color:rgba(255,255,255,0.72)">
-      <span>CHATCUT 2.0 · VINYL ZINE</span>
-      <span>SIDE A / 02</span>
+  `
+  const vinylFinaleHtml = `
+    <div class="vn-finale">
+      <div class="vn-dark-top">
+        <div class="vn-wm">08</div>
+        <span class="vn-sticker">SIDE B · 尾轨</span>
+        <h2 style="font-size:64px;font-weight:900;margin-top:18px">那句话不用你写了</h2>
+      </div>
+      <div class="vn-finale-light">
+        <div class="vn-track"><span><b>TRACK 01</b> · 丢素材，提示词它来填</span><span>15s</span></div>
+        <div style="font-size:20px;color:#52525B">08 / 08</div>
+      </div>
     </div>
   `
 
   const doc = `<!doctype html><html><head><meta charset="utf-8"><style>
     *{box-sizing:border-box} body{margin:0} .sec{width:1080px;height:1440px;position:relative}
     ${XHS_ARTBOARD_CSS}
-    #s-vn .xhs-artboard { background: var(--xhs-dark); color: #FFFFFF; }
   </style></head><body>
     <section class="sec" id="s-vn"><style class="bal"></style><div class="xhs-artboard" style="${vinylVars}">${vinylCardHtml}</div></section>
+    <section class="sec" id="s-vn-end"><style class="bal"></style><div class="xhs-artboard" style="${vinylVars}">${vinylFinaleHtml}</div></section>
     <pre id="out"></pre>
     <script>
       ${BALANCE_SRC}
@@ -463,16 +483,30 @@ test('黑胶风专项约束：宽幅唱片内页图框消灭邮票小图、防�
         const ab = document.querySelector('#s-vn .xhs-artboard')
         const bal = document.querySelector('#s-vn .bal')
         balanceXhsArtboard(ab, bal)
+        const endAb = document.querySelector('#s-vn-end .xhs-artboard')
+        const endBal = document.querySelector('#s-vn-end .bal')
+        balanceXhsArtboard(endAb, endBal)
+
+        const sleeveRect = ab.querySelector('.vn-sleeve').getBoundingClientRect()
         const shotRect = ab.querySelector('.vn-sleeve-shot').getBoundingClientRect()
         const capEl = ab.querySelector('.vn-sleeve-shot figcaption')
+        const numEl = ab.querySelector('.vn-num-light')
         const ribbonRect = ab.querySelector('.vn-ribbon').getBoundingClientRect()
         const footRect = ab.querySelector('.cd-footer').getBoundingClientRect()
+        const darkTopRect = endAb.querySelector('.vn-dark-top').getBoundingClientRect()
+        const lightBottomRect = endAb.querySelector('.vn-finale-light').getBoundingClientRect()
         document.getElementById('out').textContent = JSON.stringify({
+          abPaddingLeft: parseFloat(getComputedStyle(ab).paddingLeft),
+          sleeveWidth: Math.round(sleeveRect.width),
+          sleeveHeight: Math.round(sleeveRect.height),
           shotWidth: Math.round(shotRect.width),
           shotHeight: Math.round(shotRect.height),
           capColor: getComputedStyle(capEl).color,
+          numOpacity: parseFloat(getComputedStyle(numEl).opacity),
           ribbonBottom: Math.round(ribbonRect.bottom),
           footerTop: Math.round(footRect.top),
+          darkTopWidth: Math.round(darkTopRect.width),
+          lightBottomWidth: Math.round(lightBottomRect.width),
         })
       })
     </script>
@@ -489,7 +523,13 @@ test('黑胶风专项约束：宽幅唱片内页图框消灭邮票小图、防�
     assert.ok(match)
     const res = JSON.parse(match[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'))
 
-    assert.ok(res.shotWidth >= 820, `.vn-sleeve-shot 宽度应撑满内容区（≥820px），实际 ${res.shotWidth}px`)
+    assert.equal(res.abPaddingLeft, 0, '黑胶卡片外层 .xhs-artboard 应清零内边距消灭浅色外框')
+    assert.equal(res.sleeveWidth, 1080, '.vn-sleeve 应 100% 横向撑满 1080px 画布')
+    assert.equal(res.sleeveHeight, 1440, '.vn-sleeve 应 100% 纵向撑满 1440px 画布')
+    assert.equal(res.darkTopWidth, 1080, '尾页上半深黑区应全出血撑满 1080px')
+    assert.equal(res.lightBottomWidth, 1080, '尾页下半浅白区应全出血撑满 1080px')
+    assert.ok(res.numOpacity <= 0.15, `黑胶背景页码水印应保持低透明度，实际 ${res.numOpacity}`)
+    assert.ok(res.shotWidth >= 880, `.vn-sleeve-shot 全出血后宽度应 ≥880px，实际 ${res.shotWidth}px`)
     assert.ok(res.shotHeight >= 260, `.vn-sleeve-shot 高度应充分展示截图（≥260px），实际 ${res.shotHeight}px`)
     assert.notEqual(res.capColor, 'rgb(255, 255, 255)', '白底图框上的图注在深色画布下不能被染成纯白隐形字')
     assert.ok(res.ribbonBottom <= res.footerTop + 2, `斜切色带底部（${res.ribbonBottom}）不应侵入页脚顶部（${res.footerTop}）`)

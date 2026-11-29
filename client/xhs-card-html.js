@@ -1380,6 +1380,52 @@ ${notebookCss}
 .alpine-landscape svg { position: relative; width: 100%; display: block; }
 
 /* ── 6. 黑胶唱片 × 潮流 Zine 原语 (.vn-*) ── */
+.xhs-artboard:has(:where(.vn-sleeve, .vn-finale)) {
+  padding: 0;
+  background: var(--xhs-dark, #0E0E12);
+}
+.xhs-artboard:has(:where(.vn-sticker, .vn-sleeve-shot, .vn-wm, .vn-dark-top)) {
+  background: var(--xhs-dark, #0E0E12);
+}
+.xhs-artboard:has(:where(.vn-sticker, .vn-sleeve-shot, .vn-wm, .vn-dark-top)):has(:where(:scope > .vn-dark-top, :scope > [class*="finale"], :scope > [class*="stage"])) {
+  padding: 0;
+}
+.vn-sleeve {
+  width: 100%;
+  min-height: 100%;
+  flex: 1;
+  background: var(--xhs-dark, #0E0E12);
+  color: #FFFFFF;
+  padding: 58px 64px 50px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 22px;
+  position: relative;
+  overflow: hidden;
+}
+.vn-finale {
+  width: 100%;
+  min-height: 100%;
+  flex: 1;
+  padding: 0;
+  background: #FAFAF7;
+  color: #141416;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+.vn-finale-light {
+  flex: 1;
+  background: #FAFAF7;
+  color: #141416;
+  padding: 64px 64px 48px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+}
 .vn-wm {
   position: absolute;
   top: 24px;
@@ -1387,7 +1433,12 @@ ${notebookCss}
   z-index: 0;
   font: 900 210px/0.85 var(--xhs-mono);
   letter-spacing: -0.08em;
-  color: var(--xhs-accent);
+  color: #FFFFFF;
+  opacity: 0.085;
+  pointer-events: none;
+  user-select: none;
+}
+:where(.xhs-artboard:has(.vn-sticker, .vn-sleeve, .vn-finale)) :where(.vn-num, .vn-num-light) {
   opacity: 0.085;
   pointer-events: none;
   user-select: none;
@@ -1543,11 +1594,11 @@ ${notebookCss}
 .vn-dark-top {
   background: var(--xhs-dark);
   color: #ffffff;
-  padding: 52px 58px 64px;
+  padding: 56px 64px 68px;
   position: relative;
   overflow: hidden;
 }
-.vn-dark-top, .vn-dark-top * {
+:where(.vn-dark-top, .vn-dark-top *) {
   color: #ffffff;
 }
 .vn-track {
