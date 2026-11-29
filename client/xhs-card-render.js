@@ -18,9 +18,38 @@ import {
 const imageCache = new Map()
 const inlinedUrlCache = new Map()
 const EXPORT_SCALE = 2
+const VERTICAL_WRITING_MODE_RE = /^(?:vertical-|sideways-)/i
 export const CARD_EXPORT_SIZE = {
   width: CARD_SIZE.width * EXPORT_SCALE,
   height: CARD_SIZE.height * EXPORT_SCALE,
+}
+
+// SVG <foreignObject> loaded via data:image/svg+xml (SVGImage) has a 0px Initial Containing Block height.
+// Under CSS Writing Modes §7.3.1, an orthogonal vertical-writing-mode element without a definite height
+// falls back to that 0px ICB during intrinsic sizing, wrapping to 1 character per column and inflating its
+// flex/grid ancestor's min-height: auto — shifting sibling content downward on export while live DOM is fine.
+// Lock each orthogonal root's live measured CSS width/height before detaching and serializing to SVG.
+export function freezeOrthogonalWritingModes(artboard) {
+  if (!artboard || typeof getComputedStyle !== 'function') return 0
+  const targets = []
+  for (const el of artboard.querySelectorAll('*')) {
+    if (typeof el.closest === 'function' && el.closest('svg')) continue
+    const cs = getComputedStyle(el)
+    if (!VERTICAL_WRITING_MODE_RE.test(cs.writingMode || '')) continue
+    const parentCs = el.parentElement ? getComputedStyle(el.parentElement) : null
+    if (parentCs && VERTICAL_WRITING_MODE_RE.test(parentCs.writingMode || '')) continue
+    if (cs.display === 'inline' || cs.display === 'none') continue
+    const w = parseFloat(cs.width)
+    const h = parseFloat(cs.height)
+    if (!(w > 0) || !(h > 0)) continue
+    targets.push({ el, width: cs.width, height: cs.height })
+  }
+  for (const { el, width, height } of targets) {
+    el.style.setProperty('width', width, 'important')
+    el.style.setProperty('height', height, 'important')
+    el.style.setProperty('flex-shrink', '0', 'important')
+  }
+  return targets.length
 }
 
 function loadExternalImage(url, timeoutMs = 2500, cache = true) {
@@ -154,6 +183,9 @@ async function prepareHtmlArtboard(card, opts, animations) {
   shadow.appendChild(host)
   document.body.appendChild(measurementHost)
   try {
+    if (document.fonts?.ready) {
+      try { await document.fonts.ready } catch {}
+    }
     await Promise.all([...artboard.querySelectorAll('img')].map(img => img.decode().catch(() => {})))
     const balanceSheet = document.createElement('style')
     host.appendChild(balanceSheet)
@@ -173,6 +205,7 @@ async function prepareHtmlArtboard(card, opts, animations) {
       opts.onValidationReport?.(finalReport)
       console.warn('[wechat-studio] 小红书卡片回退后仍存在版式告警:', finalReport.violations, finalReport.metrics)
     }
+    freezeOrthogonalWritingModes(artboard)
   } finally {
     measurementHost.remove()
   }
