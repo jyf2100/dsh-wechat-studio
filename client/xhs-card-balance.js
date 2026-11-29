@@ -260,17 +260,39 @@ function validateXhsArtboard(root, main) {
 export function balanceXhsArtboard(root, sheet) {
   sheet.textContent = ''
   const alpine = Boolean(root.querySelector('.ap-layout'))
+  const fullBleed = root.querySelector(':scope > .vn-sleeve, :scope > .nb-paper')
   const directMain = root.querySelector(':scope > .cd-main')
   const main = directMain || root.querySelector('.cd-main')
   const mainSelector = main
     ? (directMain ? '.xhs-artboard > .cd-main' : '.xhs-artboard .cd-main')
     : '.xhs-artboard > :not(.xhs-ambient-decor)'
-  const measureOverflow = () => Math.max(mainOverflow(main), root.scrollHeight - 1440)
+  const measureFullBleedOverflow = () => {
+    if (!fullBleed) return 0
+    let over = fullBleed.scrollHeight - 1440
+    for (const child of fullBleed.children) {
+      if (getComputedStyle(child).position === 'absolute') continue
+      if (child.clientHeight > 0 && child.scrollHeight > child.clientHeight) {
+        over = Math.max(over, child.scrollHeight - child.clientHeight)
+      }
+    }
+    return over
+  }
+  const measureOverflow = () => Math.max(mainOverflow(main), root.scrollHeight - 1440, measureFullBleedOverflow())
+  const buildFitRule = zoom => {
+    if (!main && fullBleed) {
+      const bleedClass = fullBleed.classList.contains('vn-sleeve') ? '.vn-sleeve' : '.nb-paper'
+      return (
+        '.xhs-artboard > ' + bleedClass + ' > :not(svg):not(.vn-wm):not(.vn-watermark) {zoom:' + zoom + '}\n' +
+        '.xhs-artboard > ' + bleedClass + ' > :where([class*="-wrap"], [class*="-root"], [class*="-inner"], [class*="-stage"]) {height:auto!important;flex:1!important}'
+      )
+    }
+    return mainSelector + ' {zoom:' + zoom + '}'
+  }
   let fitRules = ''
   if (measureOverflow() > 3) {
     let smallestOverflow = measureOverflow()
     for (const zoom of [0.95, 0.9, 0.85, 0.8, 0.75, 0.7]) {
-      sheet.textContent = mainSelector + ' {zoom:' + zoom + '}'
+      sheet.textContent = buildFitRule(zoom)
       const overflow = measureOverflow()
       if (overflow < smallestOverflow) {
         fitRules = sheet.textContent

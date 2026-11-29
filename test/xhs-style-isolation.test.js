@@ -537,3 +537,110 @@ test('黑胶风专项约束：宽幅唱片内页图框消灭邮票小图、防�
     fs.rmSync(tmpFile, { force: true })
   }
 })
+
+test('黑胶风纵向沉底与防裁边：单层 *-wrap 包裹自动沉底消灭底部黑边，超长封面缩放内容不缩背景框', { skip: !CHROME_BIN }, () => {
+  const vinylOption = XHS_DESIGN_STYLE_OPTIONS.find(item => item.id === 'vinyl')
+  const vinylTweaks = styleKits.resolveStyleDefaultTweaks(vinylOption.designPrompt)
+  const vinylVars = themeVarsToCssText(resolveXhsThemeVars({ deckStyle: 'bold', tweaks: vinylTweaks }))
+
+  // 复刻实测第 4/5/6 页结构：.vn-sleeve 内套单层 .p4-wrap（flex:1 但未写 space-between，且 .p4-foot 未写 margin-top:auto）
+  const shortWrapHtml = `
+    <div class="vn-sleeve">
+      <div class="vn-wm">04</div>
+      <div class="p4-wrap" style="display:flex;flex-direction:column;flex:1;position:relative">
+        <div class="p4-head" style="margin-bottom:32px">
+          <span class="vn-sticker">TRACK 02 · 它不装</span>
+          <h2 style="font-size:64px;font-weight:900;line-height:1.15;margin-top:22px;color:#fff">会自查，<br/>也会顶嘴</h2>
+        </div>
+        <div class="p4-list" style="display:flex;flex-direction:column;gap:22px">
+          <div style="padding:24px;background:#161618;border:1px solid rgba(255,255,255,0.14)">A1 · 干完截 7 个时间点的画面，自查字幕没错字</div>
+          <div style="padding:24px;background:#161618;border:1px solid rgba(255,255,255,0.14)">A2 · 音乐好不好听，让我自己播一遍确认</div>
+          <div style="padding:24px;background:#161618;border:1px solid rgba(255,255,255,0.14)">B1 · 写错运镜方向，它核对原片后纠正了我</div>
+        </div>
+        <div style="margin-top:28px"><span class="vn-ribbon">最后拍板的，还是你。</span></div>
+        <div class="p4-foot" style="display:flex;justify-content:space-between;margin-top:28px;padding-top:18px;border-top:1px solid rgba(255,255,255,0.2)">
+          <span>SIDE A · TRACK 02</span><span>04 / 07</span>
+        </div>
+      </div>
+    </div>
+  `
+
+  // 复刻实测第 1 页超长结构：.vn-sleeve 内含绝对定位黑胶 SVG + height:100% 的 .p1-inner，内容总高约 1490px
+  const tallCoverHtml = `
+    <div class="vn-sleeve p1-cover">
+      <svg class="p1-vinyl" style="position:absolute;top:-160px;right:-200px;width:600px;height:600px" viewBox="0 0 600 600"><circle cx="300" cy="300" r="290" fill="#09090b"/></svg>
+      <div class="p1-inner" style="position:relative;z-index:2;height:100%;display:flex;flex-direction:column;justify-content:space-between">
+        <div>
+          <span class="vn-sticker">SIDE A · 视频 Agent 实测</span>
+          <h1 style="margin:36px 0 24px;font-size:112px;line-height:1.02;font-weight:900;color:#fff">一句话<br/>剪视频，<br/>不用我写<br/>提示词了</h1>
+          <div style="font-size:24px;margin-bottom:36px">三个 Skill 连跑几轮 | 我只写了几句大白话</div>
+          <div style="border-top:2px solid rgba(255,255,255,0.25)">
+            <div style="padding:18px 0;border-bottom:1px solid rgba(255,255,255,0.16)">TRACK 01 · AI 广告</div>
+            <div style="padding:18px 0;border-bottom:1px solid rgba(255,255,255,0.16)">TRACK 02 · 口播剪辑</div>
+            <div style="padding:18px 0;border-bottom:1px solid rgba(255,255,255,0.16)">TRACK 03 · 复刻爆款</div>
+          </div>
+        </div>
+        <div>
+          <div style="height:96px;margin:28px 0 20px;border-bottom:2px solid var(--xhs-accent)"></div>
+          <div class="vn-ribbon" style="display:inline-block;margin-bottom:24px">右滑看这张「唱片」怎么转起来</div>
+          <div class="p1-foot" style="display:flex;justify-content:space-between;padding-top:18px;border-top:1px solid rgba(255,255,255,0.2)">
+            <span>ChatCut · AI剪辑 · 视频Agent</span><span>PAGE 01 / 07</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  `
+
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><style>
+    *{box-sizing:border-box} body{margin:0} .sec{width:1080px;height:1440px;position:relative}
+    ${XHS_ARTBOARD_CSS}
+  </style></head><body>
+    <section class="sec" id="s-short"><style class="bal"></style><div class="xhs-artboard" style="${vinylVars}">${shortWrapHtml}</div></section>
+    <section class="sec" id="s-tall"><style class="bal"></style><div class="xhs-artboard" style="${vinylVars}">${tallCoverHtml}</div></section>
+    <pre id="out"></pre>
+    <script>
+      ${BALANCE_SRC}
+      window.addEventListener('load', () => {
+        const shortAb = document.querySelector('#s-short .xhs-artboard')
+        balanceXhsArtboard(shortAb, document.querySelector('#s-short .bal'))
+        const tallAb = document.querySelector('#s-tall .xhs-artboard')
+        balanceXhsArtboard(tallAb, document.querySelector('#s-tall .bal'))
+
+        const shortBoard = shortAb.getBoundingClientRect()
+        const shortFoot = shortAb.querySelector('.p4-foot').getBoundingClientRect()
+        const tallBoard = tallAb.getBoundingClientRect()
+        const tallSleeve = tallAb.querySelector('.vn-sleeve').getBoundingClientRect()
+        const tallFoot = tallAb.querySelector('.p1-foot').getBoundingClientRect()
+        document.getElementById('out').textContent = JSON.stringify({
+          shortFootBottom: Math.round(shortFoot.bottom - shortBoard.top),
+          tallSleeveWidth: Math.round(tallSleeve.width),
+          tallSleeveHeight: Math.round(tallSleeve.height),
+          tallFootBottom: Math.round(tallFoot.bottom - tallBoard.top),
+          tallFootRight: Math.round(tallFoot.right - tallBoard.left),
+        })
+      })
+    </script>
+  </body></html>`
+
+  const tmpFile = path.join(os.tmpdir(), `xhs-vn-wrap-${Date.now()}.html`)
+  try {
+    fs.writeFileSync(tmpFile, doc)
+    const dom = execFileSync(CHROME_BIN, [
+      '--headless=new', '--disable-gpu', '--no-sandbox', '--window-size=1080,1440',
+      '--virtual-time-budget=1200', '--dump-dom', `file://${tmpFile}`,
+    ], { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
+    const match = dom.match(/<pre id="out">([\s\S]*?)<\/pre>/)
+    assert.ok(match)
+    const res = JSON.parse(match[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'))
+
+    // 1. 单层 .p4-wrap 底栏应沉到画布底部安全线（1365–1405px），消灭页脚下方百像素黑边
+    assert.ok(res.shortFootBottom >= 1365 && res.shortFootBottom <= 1405, `单层包裹页脚应沉底（1365–1405px），实际 ${res.shortFootBottom}px`)
+    // 2. 超长封面经自动缩放后，.vn-sleeve 黑底仍 1080×1440 满幅，且底栏完整落在画布内不被底边裁切
+    assert.equal(res.tallSleeveWidth, 1080)
+    assert.equal(res.tallSleeveHeight, 1440)
+    assert.ok(res.tallFootBottom <= 1412, `超长封面底栏不应贴边被裁（≤1412px），实际 ${res.tallFootBottom}px`)
+    assert.ok(res.tallFootRight >= 980, `超长封面缩放不应把内层宽度缩窄到偏左，实际右边界 ${res.tallFootRight}px`)
+  } finally {
+    fs.rmSync(tmpFile, { force: true })
+  }
+})

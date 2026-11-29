@@ -1404,6 +1404,12 @@ ${notebookCss}
   position: relative;
   overflow: hidden;
 }
+.vn-sleeve > :where([class*="-wrap"], [class*="-root"], [class*="-inner"], [class*="-stage"]) {
+  justify-content: space-between;
+}
+.vn-sleeve :where(.cd-footer, footer, [class*="-foot"]) {
+  margin-top: auto;
+}
 .vn-finale {
   width: 100%;
   min-height: 100%;
@@ -1426,7 +1432,8 @@ ${notebookCss}
   justify-content: space-between;
   gap: 20px;
 }
-.vn-wm {
+.vn-wm,
+.vn-watermark {
   position: absolute;
   top: 24px;
   right: -18px;
@@ -1438,7 +1445,7 @@ ${notebookCss}
   pointer-events: none;
   user-select: none;
 }
-:where(.xhs-artboard:has(.vn-sticker, .vn-sleeve, .vn-finale)) :where(.vn-num, .vn-num-light) {
+:where(.xhs-artboard:has(.vn-sticker, .vn-sleeve, .vn-finale)) :where(.vn-num, .vn-num-light, .vn-watermark) {
   opacity: 0.085;
   pointer-events: none;
   user-select: none;
@@ -1524,8 +1531,8 @@ ${notebookCss}
   display: block;
   border-radius: 4px;
 }
-.vn-polaroid figcaption,
-.vn-polaroid figcaption * {
+.vn-polaroid :where(figcaption, .vn-cap),
+.vn-polaroid :where(figcaption, .vn-cap) * {
   margin-top: 12px;
   font-size: 19px;
   font-weight: 700;
