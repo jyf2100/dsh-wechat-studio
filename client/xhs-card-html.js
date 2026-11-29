@@ -1,4 +1,5 @@
 import { alpineCss } from './xhs-alpine-css.js'
+import { notebookCss } from './xhs-notebook-css.js'
 // 小红书 1080×1440 HTML/CSS 视觉画布基础样式与兜底合成引擎。
 // 纯函数模块：不依赖 node:*，也不访问浏览器全局 DOM 对象，可同时在 Node 测试与浏览器运行。
 // 配色主题（XHS_STYLE_PRESETS）与页面自由 HTML/CSS 结构彻底正交：
@@ -887,103 +888,7 @@ export const XHS_ARTBOARD_CSS = `
   flex: none;
 }
 
-/* === 流派 A：备课本（红笔圈画 + 黄色便利贴手账风，完整统一原语）=== */
-.nb-paper {
-  background-color: color-mix(in srgb, var(--xhs-bg, #FCF9F0) 65%, #FCF9F0);
-  background-image:
-    linear-gradient(to bottom, transparent 47px, color-mix(in srgb, var(--xhs-line, #DFD6C7) 80%, #D6CCB8) 48px),
-    linear-gradient(to right, transparent 58px, color-mix(in srgb, var(--xhs-accent, #C83E31) 42%, transparent) 58px, color-mix(in srgb, var(--xhs-accent, #C83E31) 42%, transparent) 60px, transparent 60px);
-  background-size: 100% 48px, 100% 100%;
-  background-position: 0 24px, 0 0;
-  padding: 32px 36px 28px 82px;
-  border-radius: 12px;
-  border: 1.5px solid var(--xhs-line, #DFD6C7);
-}
-.nb-margin-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 19px;
-  font-weight: 800;
-  color: var(--xhs-accent, #C83E31);
-}
-.nb-stamp {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 6px 22px;
-  border: 2.5px solid var(--xhs-accent, #C83E31);
-  border-radius: 999px;
-  color: var(--xhs-accent, #C83E31);
-  font-size: calc(22px * var(--xhs-scale, 1));
-  font-weight: 900;
-  box-shadow: inset 0 0 0 2px #FCFBF6, inset 0 0 0 3.5px color-mix(in srgb, var(--xhs-accent, #C83E31) 55%, transparent);
-  transform: rotate(-2deg);
-}
-.nb-red-note {
-  color: var(--xhs-accent, #C83E31);
-  font-size: calc(26px * var(--xhs-scale, 1));
-  font-weight: 800;
-  letter-spacing: 0.01em;
-}
-.nb-red-circle {
-  display: inline-block;
-  padding: 2px 16px;
-  border: 3px solid var(--xhs-accent, #C83E31);
-  border-radius: 50% 45% 52% 48% / 45% 52% 48% 50%;
-  color: var(--xhs-ink, #181615);
-}
-.nb-dark-cmd {
-  background: #221F1D;
-  color: #FFFFFF;
-  padding: 20px 26px;
-  border-radius: 14px;
-  font-size: calc(24px * var(--xhs-scale, 1));
-  font-weight: 800;
-  line-height: 1.45;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.1);
-}
-.nb-sticky,
-.nb-tape-note {
-  background: #FFF3B0;
-  color: #1F1B16;
-  padding: 20px 24px;
-  border-radius: 6px;
-  box-shadow: 0 8px 20px rgba(80, 65, 20, 0.1);
-  transform: rotate(-1.2deg);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border-left: 4px solid var(--xhs-accent, #C83E31);
-}
-.nb-highlight {
-  background: linear-gradient(180deg, transparent 52%, #FEF08A 52%, #FEF08A 94%, transparent 94%);
-  padding: 0 5px;
-}
-.nb-check-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px 0;
-  border-bottom: 1.5px dashed var(--xhs-line, #D8CFC3);
-}
-.nb-fill-blank {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-  padding-top: 12px;
-  font-size: calc(34px * var(--xhs-scale, 1));
-  font-weight: 900;
-}
-.nb-blank-line {
-  flex: 1;
-  border-bottom: 3px solid #181615;
-  color: var(--xhs-accent, #C83E31);
-  font-size: calc(44px * var(--xhs-scale, 1));
-  font-weight: 900;
-  text-align: center;
-  padding-bottom: 4px;
-}
+${notebookCss}
 
 /* === 流派 C：黑板（粉笔字 + 磁吸贴课堂板书风）=== */
 .cb-board {

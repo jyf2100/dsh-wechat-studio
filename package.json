@@ -66,6 +66,7 @@
     "bin",
     "src",
     "client/xhs-alpine-css.js",
+    "client/xhs-notebook-css.js",
     "client/xhs-card-balance.js",
     "client/xhs-card-decor.js",
     "client/xhs-card-html.js",

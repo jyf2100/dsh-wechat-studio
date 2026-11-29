@@ -303,3 +303,106 @@ test('Part 2 提示词与生成落盘：Stage 2 按风格定制排版纪律，�
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
+
+test('手账风专项定制：整页活页纸撑满画布消灭底部留白、配套康奈尔/胶带相框原语齐全，且对其他风格零影响', { skip: !CHROME_BIN }, () => {
+  // 1. 新手账原语与提示词约束检查
+  for (const cls of ['.nb-head-row', '.nb-washi', '.nb-photo', '.nb-cornell', '.nb-summary-box', '.nb-index-grid', '.nb-tear-cta']) {
+    assert.ok(XHS_ARTBOARD_CSS.includes(cls), `XHS_ARTBOARD_CSS 应提供协调手账原语 ${cls}`)
+  }
+  const nbKit = resolveXhsStyleKit('手账备课本风：笔记线条质感、圈画重点批注、微倾提醒便签与步骤清单')
+  assert.equal(nbKit?.id, 'notebook')
+  assert.match(nbKit?.guidance || '', /nb-cornell/, '手账指导应包含康奈尔分栏结构以充实金句/痛点页')
+  assert.match(nbKit?.guidance || '', /nb-summary-box/, '手账指导应包含底部方格总结框消灭下半页空洞')
+  assert.match(nbKit?.guidance || '', /nb-photo/, '手账指导应包含胶带相片框原语')
+
+  // 2. 真实浏览器几何校验：.nb-paper 撑满整张卡片且短内容金句页不再堆积在上半截，同时普通非手账卡片内边距丝毫不变
+  const nbTweaks = styleKits.resolveStyleDefaultTweaks(nbKit.name + ' 手账备课本风')
+  const nbVars = themeVarsToCssText(resolveXhsThemeVars({ deckStyle: 'editorial', tweaks: nbTweaks }))
+  const otherVars = themeVarsToCssText(resolveXhsThemeVars({ deckStyle: 'editorial', tweaks: { preset: 'editorial' } }))
+
+  const sparseNotebookQuoteHtml = `
+    <div class="nb-paper">
+      <div class="cd-header">
+        <div class="nb-head-row"><span>LESSON NOTE · 痛点复盘</span><span>NO. 02 / 07</span></div>
+        <span class="nb-washi">先说老毛病</span>
+      </div>
+      <div class="cd-main">
+        <blockquote style="font-size:38px;font-weight:900;line-height:1.45">
+          镜头怎么切、字幕什么风格，提示词一写一大段，写得不够细就总差一截。
+        </blockquote>
+        <div class="nb-cornell">
+          <div><strong>痛点根源</strong><p>剪辑师的隐性经验很难用一句话描述出来。</p></div>
+          <div><strong>破局思路</strong><p>把经验预填成现成 Skill 表单，只管丢素材。</p></div>
+        </div>
+        <div class="nb-summary-box">
+          <strong>📌 课后批注</strong>
+          <p>写代码出身，剪辑一直是短板——直到把提示词这一步交给现成 Skill。</p>
+        </div>
+      </div>
+      <div class="cd-footer"><span>实测备课本</span><span>02 / 07</span></div>
+    </div>
+  `
+  const nonNotebookHtml = `
+    <div class="cd-header"><span class="ed-kicker">EDITORIAL</span><h1 class="ed-serif-hero">非手账画报标题</h1></div>
+    <div class="cd-main"><p>确认其他风格画布的默认内边距与背景丝毫不受 :has(.nb-paper) 影响。</p></div>
+    <div class="cd-footer"><span>PAGE 01</span></div>
+  `
+
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><style>
+    *{box-sizing:border-box} body{margin:0} .sec{width:1080px;height:1440px;position:relative}
+    ${XHS_ARTBOARD_CSS}
+  </style></head><body>
+    <section class="sec" id="s-nb-quote"><style class="bal"></style><div class="xhs-artboard" style="${nbVars}">${sparseNotebookQuoteHtml}</div></section>
+    <section class="sec" id="s-other"><style class="bal"></style><div class="xhs-artboard" style="${otherVars}">${nonNotebookHtml}</div></section>
+    <pre id="out"></pre>
+    <script>
+      ${BALANCE_SRC}
+      window.addEventListener('load', () => {
+        const nbAb = document.querySelector('#s-nb-quote .xhs-artboard')
+        const nbBal = document.querySelector('#s-nb-quote .bal')
+        balanceXhsArtboard(nbAb, nbBal)
+        const otherAb = document.querySelector('#s-other .xhs-artboard')
+        const otherBal = document.querySelector('#s-other .bal')
+        balanceXhsArtboard(otherAb, otherBal)
+
+        const boardRect = nbAb.getBoundingClientRect()
+        const paperRect = nbAb.querySelector('.nb-paper').getBoundingClientRect()
+        const footRect = nbAb.querySelector('.cd-footer').getBoundingClientRect()
+        const summaryRect = nbAb.querySelector('.nb-summary-box').getBoundingClientRect()
+        const otherCs = getComputedStyle(otherAb)
+        document.getElementById('out').textContent = JSON.stringify({
+          paperWidth: Math.round(paperRect.width),
+          paperHeight: Math.round(paperRect.height),
+          summaryBottom: Math.round(summaryRect.bottom - boardRect.top),
+          footerBottom: Math.round(footRect.bottom - boardRect.top),
+          otherPaddingLeft: parseFloat(otherCs.paddingLeft),
+          otherPaddingTop: parseFloat(otherCs.paddingTop),
+        })
+      })
+    </script>
+  </body></html>`
+
+  const tmpFile = path.join(os.tmpdir(), `xhs-nb-custom-${Date.now()}.html`)
+  try {
+    fs.writeFileSync(tmpFile, doc)
+    const dom = execFileSync(CHROME_BIN, [
+      '--headless=new', '--disable-gpu', '--no-sandbox', '--window-size=1080,1440',
+      '--virtual-time-budget=1200', '--dump-dom', `file://${tmpFile}`,
+    ], { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
+    const match = dom.match(/<pre id="out">([\s\S]*?)<\/pre>/)
+    assert.ok(match)
+    const res = JSON.parse(match[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'))
+
+    // 手账纸面应撑满整张画布（宽 ≥ 1000px，高 ≥ 1360px），不再缩成画框内的小盒子
+    assert.ok(res.paperWidth >= 1000, `.nb-paper 宽度应舒展占满画布，实际 ${res.paperWidth}px`)
+    assert.ok(res.paperHeight >= 1360, `.nb-paper 高度应纵向撑满整页，实际 ${res.paperHeight}px`)
+    // 底部总结框与页脚应自然落到下半幅安全区，消灭下半截大片空横线
+    assert.ok(res.summaryBottom >= 1020, `手账总结栏应舒展至下半页（≥1020px），实际 ${res.summaryBottom}px`)
+    assert.ok(res.footerBottom >= 1330, `手账页脚应贴合纸面底边（≥1330px），实际 ${res.footerBottom}px`)
+    // 非手账风格的默认画布内边距（62px / 68px）保持 100% 不变
+    assert.equal(res.otherPaddingTop, 62)
+    assert.equal(res.otherPaddingLeft, 68)
+  } finally {
+    fs.rmSync(tmpFile, { force: true })
+  }
+})

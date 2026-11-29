@@ -316,7 +316,7 @@ export function balanceXhsArtboard(root, sheet) {
     return applyFinal(fitRules)
   }
   const airyEditorial = Boolean(
-    root.querySelector('.mo-issue-bar, .mo-body-with-rail, .mo-letter-end, .ny-masthead, .ny-cols, .ed-asym, .ed-dropquote, .nb-paper'),
+    root.querySelector('.mo-issue-bar, .mo-body-with-rail, .mo-letter-end, .ny-masthead, .ny-cols, .ed-asym, .ed-dropquote'),
   )
   if (airyEditorial) {
     return applyFinal(fitRules)
