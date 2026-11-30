@@ -16,6 +16,7 @@ import { act, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDr
 import { deriveDigest, MAX_DIGEST } from '../src/wechat-meta.js'
 import { diffInline } from './text-diff.js'
 import { CustomCoverStyleCard, CustomCoverStyleWizard, CustomCoverTestBanner } from './custom-cover-style.jsx'
+import { CustomInlineStyleCard, CustomInlineStyleWizard } from './custom-inline-style.jsx'
 import { hasUnsavedDeriveDrafts } from './derive-draft-model.js'
 import { DeriveView } from './derive.jsx'
 import { isDraftReady, readMinutes, summarizeDraftHome } from './draft-home-model.js'
@@ -2890,6 +2891,7 @@ function SkillsView() {
         </header>
         <WritingStyleCard />
         <CustomCoverStyleCard />
+        <CustomInlineStyleCard />
         <p className="ws-page-lead">这里显示插件当前使用的技能。写作、标题、去 AI 味、朱雀流程、开头横幅和一稿多发可以通过下方目录覆盖。封面和正文插图使用目录式技能；正文插图支持在覆盖目录中增加或覆盖风格。</p>
         <div className="ws-skill-list">
           {skills.skills.map(item => (
@@ -3551,6 +3553,7 @@ export function Studio({ onOpenPlugin }) {
   const paperHome = useStudio(s => s.paperHome)
   const dialog = useStudio(s => s.dialog)
   const customCoverWizard = useStudio(s => s.customCoverWizard)
+  const customInlineWizard = useStudio(s => s.customInlineWizard)
   const videoCardModal = useStudio(s => s.videoCardModal)
   const revisionBlockId = useStudio(s => s.revisionBlockId)
   const reimportArticleId = useStudio(s => s.reimportArticleId)
@@ -3598,6 +3601,7 @@ export function Studio({ onOpenPlugin }) {
       {dialog === 'new' ? <NewDialog /> : null}
       {dialog === 'style-wizard' ? <WritingStyleWizard /> : null}
       {customCoverWizard?.open ? <CustomCoverStyleWizard /> : null}
+      {customInlineWizard?.open ? <CustomInlineStyleWizard /> : null}
       {videoCardModal ? <VideoCardInsert {...videoCardModal} Icon={Icon} /> : null}
       {dialog === 'settings' ? <SettingsDialog onOpenPlugin={onOpenPlugin} /> : null}
       {dialog === 'model' ? <ModelDialog /> : null}

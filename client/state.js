@@ -4,6 +4,7 @@ import { DERIVE_LIMITS } from '../src/derive-shared.js'
 import { isNewerRelease } from '../src/version.js'
 import { deriveDraftKey, mergeRedesignedXhsCardDraft, xhsCardDraftSignature } from './derive-draft-model.js'
 import { applyTestJobToDraft } from './custom-cover-style-model.js'
+import { applyInlineTestJobToDraft } from './custom-inline-style-model.js'
 
 const BASE = 'wechat-studio/'
 
@@ -11,7 +12,7 @@ export function countCurrentParagraphDrafts(blocks, drafts) {
   return blocks.filter(block => drafts.has(block.id)).length
 }
 
-let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, prep: null, activeBagId: null, quickCaptureOpen: false }
+let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, prep: null, activeBagId: null, quickCaptureOpen: false }
 const listeners = new Set()
 let timer = null
 let stateRequest = 0
@@ -928,6 +929,282 @@ export function closeCustomCoverStyleWizard({ preserveSession = false } = {}) {
       customCoverWizard: preserveSession
         ? { ...s.customCoverWizard, open: false }
         : { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null },
+    }
+  })
+}
+
+// ---------- 自定义插图风格 ----------
+
+let inlineStyleTestTimer = null
+let inlineStyleTestPollEpoch = 0
+let dismissedInlineTestJobId = null
+
+function stopInlineStyleTestPoll() {
+  inlineStyleTestPollEpoch++
+  if (inlineStyleTestTimer) {
+    clearTimeout(inlineStyleTestTimer)
+    inlineStyleTestTimer = null
+  }
+}
+
+function updateActiveInlineTestJob(job) {
+  setState(s => {
+    const visibleJob = job && job.jobId === dismissedInlineTestJobId && job.status !== 'running' ? null : job
+    const nextInlineStyles = s.inlineStyles
+      ? { ...s.inlineStyles, activeTestJob: visibleJob }
+      : { styles: [], warnings: [], visionSupport: null, activeTestJob: visibleJob, loading: false, error: null }
+    let nextWizard = s.customInlineWizard
+    const sessionJobId = nextWizard?.draftSession?.testJobId
+    if (visibleJob?.status === 'succeeded' && nextWizard?.draftSession?.draft && sessionJobId && sessionJobId === visibleJob.jobId) {
+      nextWizard = {
+        ...nextWizard,
+        draftSession: {
+          ...nextWizard.draftSession,
+          draft: applyInlineTestJobToDraft(nextWizard.draftSession.draft, visibleJob, sessionJobId),
+        },
+      }
+    }
+    return { inlineStyles: nextInlineStyles, customInlineWizard: nextWizard }
+  })
+}
+
+export async function pollCustomInlineStyleTest(jobId = '', consecutiveErrors = 0) {
+  const epoch = ++inlineStyleTestPollEpoch
+  if (inlineStyleTestTimer) {
+    clearTimeout(inlineStyleTestTimer)
+    inlineStyleTestTimer = null
+  }
+  try {
+    const query = jobId ? `?${new URLSearchParams({ jobId })}` : ''
+    const job = await request(`inline-styles/test-status${query}`)
+    if (epoch !== inlineStyleTestPollEpoch) return null
+    updateActiveInlineTestJob(job)
+    if (job?.status === 'running') {
+      inlineStyleTestTimer = setTimeout(() => { void pollCustomInlineStyleTest(job.jobId, 0) }, 900)
+    } else if (job?.status === 'succeeded') {
+      if (!snap.customInlineWizard?.open && snap.customInlineWizard?.draftSession?.testJobId === job.jobId) {
+        toast('自定义插图样图已试生成，可返回继续编辑')
+      }
+    } else if (job?.status === 'failed' && job.error) {
+      toast(job.error, true)
+    }
+    return job
+  } catch (err) {
+    if (epoch !== inlineStyleTestPollEpoch) return null
+    if (err.status === 404) {
+      updateActiveInlineTestJob(null)
+      return null
+    }
+    const nextErrors = consecutiveErrors + 1
+    if (nextErrors < MAX_TEST_POLL_ERRORS) {
+      inlineStyleTestTimer = setTimeout(() => { void pollCustomInlineStyleTest(jobId, nextErrors) }, 2500)
+      return null
+    }
+    const prev = snap.inlineStyles?.activeTestJob
+    const failedJob = prev
+      ? { ...prev, status: 'failed', error: err.message || '网络异常，无法继续查询试生成进度，请稍后重试。' }
+      : null
+    updateActiveInlineTestJob(failedJob)
+    toast(failedJob?.error || err.message, true)
+    return null
+  }
+}
+
+function currentInlineStylesPatch(s, styles, warnings) {
+  if (!s.data?.current) return {}
+  return {
+    data: {
+      ...s.data,
+      current: {
+        ...s.data.current,
+        inlineDiagramStyles: styles,
+        inlineDiagramStyleWarnings: warnings,
+      },
+    },
+  }
+}
+
+export async function loadInlineStyles() {
+  setState(s => ({
+    inlineStyles: {
+      styles: s.inlineStyles?.styles ?? [],
+      warnings: s.inlineStyles?.warnings ?? [],
+      visionSupport: s.inlineStyles?.visionSupport ?? null,
+      activeTestJob: s.inlineStyles?.activeTestJob ?? null,
+      loading: true,
+      error: null,
+    },
+  }))
+  try {
+    const res = await request('inline-styles')
+    const styles = Array.isArray(res.styles) ? res.styles : []
+    const warnings = Array.isArray(res.warnings) ? res.warnings : []
+    const rawJob = res.activeTestJob ?? null
+    let nextActiveJob = null
+    setState(s => {
+      const serverJob = rawJob && rawJob.jobId === dismissedInlineTestJobId && rawJob.status !== 'running' ? null : rawJob
+      const prevJob = s.inlineStyles?.activeTestJob ?? null
+      const sessionJobId = s.customInlineWizard?.draftSession?.testJobId ?? null
+      const keepLocalFailed = !serverJob
+        && prevJob?.status === 'failed'
+        && prevJob.jobId !== dismissedInlineTestJobId
+        && Boolean(sessionJobId && prevJob.jobId === sessionJobId)
+      nextActiveJob = serverJob ?? (keepLocalFailed ? prevJob : null)
+      return {
+        ...currentInlineStylesPatch(s, styles, warnings),
+        inlineStyles: {
+          styles,
+          warnings,
+          visionSupport: res.visionSupport ?? null,
+          activeTestJob: nextActiveJob,
+          loading: false,
+          error: null,
+        },
+      }
+    })
+    if (nextActiveJob?.status === 'running') {
+      stopInlineStyleTestPoll()
+      const epoch = inlineStyleTestPollEpoch
+      inlineStyleTestTimer = setTimeout(() => {
+        if (epoch === inlineStyleTestPollEpoch) void pollCustomInlineStyleTest(nextActiveJob.jobId, 0)
+      }, 900)
+    }
+    return res
+  } catch (err) {
+    setState(s => ({
+      inlineStyles: {
+        styles: s.inlineStyles?.styles ?? [],
+        warnings: s.inlineStyles?.warnings ?? [],
+        visionSupport: s.inlineStyles?.visionSupport ?? null,
+        activeTestJob: s.inlineStyles?.activeTestJob ?? null,
+        loading: false,
+        error: err.message,
+      },
+    }))
+    return null
+  }
+}
+
+export async function loadCustomInlineStyle(id) {
+  const res = await request(`inline-styles/item?${new URLSearchParams({ id })}`)
+  return res.style
+}
+
+export async function analyzeCustomInlineStyle(payload) {
+  return postJson('inline-styles/analyze', payload)
+}
+
+export async function startCustomInlineStyleTest(payload) {
+  try {
+    const job = await postJson('inline-styles/test-generate', payload)
+    dismissedInlineTestJobId = null
+    updateActiveInlineTestJob(job)
+    stopInlineStyleTestPoll()
+    const epoch = inlineStyleTestPollEpoch
+    inlineStyleTestTimer = setTimeout(() => {
+      if (epoch === inlineStyleTestPollEpoch) void pollCustomInlineStyleTest(job.jobId, 0)
+    }, 900)
+    return job
+  } catch (err) {
+    if (err.status === 409 && err.activeJobId) {
+      dismissedInlineTestJobId = null
+      toast('已有插图样图正在后台试生成，请等待当前任务完成后再试。')
+      void pollCustomInlineStyleTest(err.activeJobId, 0)
+      return null
+    }
+    throw err
+  }
+}
+
+export async function saveCustomInlineStyle(payload) {
+  const res = await postJson('inline-styles/save', payload)
+  const active = snap.inlineStyles?.activeTestJob ?? null
+  if (active?.status !== 'running') {
+    stopInlineStyleTestPoll()
+    if (active?.jobId) dismissedInlineTestJobId = active.jobId
+  }
+  const styles = Array.isArray(res.styles) ? res.styles : []
+  const warnings = Array.isArray(res.warnings) ? res.warnings : []
+  setState(s => {
+    const curActive = s.inlineStyles?.activeTestJob ?? null
+    return {
+      ...currentInlineStylesPatch(s, styles, warnings),
+      inlineStyles: {
+        styles,
+        warnings,
+        visionSupport: s.inlineStyles?.visionSupport ?? null,
+        activeTestJob: curActive?.status === 'running' ? curActive : null,
+        loading: false,
+        error: null,
+      },
+      selectedInlineStyleId: s.customInlineWizard?.returnTo === 'inline-generate'
+        ? (res.style?.id ?? null)
+        : s.selectedInlineStyleId,
+    }
+  })
+  return res
+}
+
+export async function deleteCustomInlineStyle(id) {
+  const res = await postJson('inline-styles/delete', { id })
+  const styles = Array.isArray(res.styles) ? res.styles : []
+  const warnings = Array.isArray(res.warnings) ? res.warnings : []
+  setState(s => {
+    const dropSession = s.customInlineWizard?.styleId === id || s.customInlineWizard?.draftSession?.draft?.id === id
+    return {
+      ...currentInlineStylesPatch(s, styles, warnings),
+      inlineStyles: {
+        styles,
+        warnings,
+        visionSupport: s.inlineStyles?.visionSupport ?? null,
+        activeTestJob: s.inlineStyles?.activeTestJob ?? null,
+        loading: false,
+        error: null,
+      },
+      customInlineWizard: dropSession
+        ? { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }
+        : s.customInlineWizard,
+      selectedInlineStyleId: s.selectedInlineStyleId === id ? null : s.selectedInlineStyleId,
+    }
+  })
+  return res
+}
+
+export function openCustomInlineStyleWizard({ mode = 'create', styleId = null, returnTo = null, diagramId = null, resume = false } = {}) {
+  setState(s => ({
+    dialog: returnTo === 'inline-generate' ? null : s.dialog,
+    customInlineWizard: resume && s.customInlineWizard?.draftSession
+      ? { ...s.customInlineWizard, open: true, returnTo: returnTo ?? s.customInlineWizard.returnTo, diagramId: diagramId ?? s.customInlineWizard.diagramId }
+      : { open: true, mode, styleId, returnTo, diagramId, draftSession: null },
+  }))
+}
+
+export function updateCustomInlineWizardSession(draftSession) {
+  setState(s => ({
+    customInlineWizard: {
+      ...s.customInlineWizard,
+      draftSession,
+    },
+  }))
+}
+
+export function closeCustomInlineStyleWizard({ preserveSession = false } = {}) {
+  setState(s => {
+    const returnTo = s.customInlineWizard?.returnTo
+    const diagramId = s.customInlineWizard?.diagramId
+    const reopenGenerate = returnTo === 'inline-generate' && Boolean(s.data?.current) && Boolean(diagramId)
+    const active = s.inlineStyles?.activeTestJob ?? null
+    let nextInlineStyles = s.inlineStyles
+    if (!preserveSession && active && active.status !== 'running') {
+      dismissedInlineTestJobId = active.jobId
+      nextInlineStyles = s.inlineStyles ? { ...s.inlineStyles, activeTestJob: null } : s.inlineStyles
+    }
+    return {
+      dialog: reopenGenerate ? { type: 'inline-diagram', mode: 'generate', diagramId } : s.dialog,
+      inlineStyles: nextInlineStyles,
+      customInlineWizard: preserveSession
+        ? { ...s.customInlineWizard, open: false }
+        : { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null },
     }
   })
 }

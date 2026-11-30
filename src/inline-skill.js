@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { INLINE_DIAGRAM_SKILL_DIR } from './ai.js'
+import { isCustomInlineStyleId, listCustomInlineStyles, readCustomInlineStyle } from './custom-inline-styles.js'
 
 const DIRECTORY = 'linyuebanzi-inline-diagram'
 const STYLE_ID = /^[a-z0-9-]+$/
@@ -56,15 +57,18 @@ async function scanStyleDirectory(dir) {
   return { files, signature: { dir, files }, warnings: [] }
 }
 
-export async function readInlineStyleCatalog(overrideDir) {
-  const key = directories(overrideDir).join('\0')
-  const scanned = await Promise.all(directories(overrideDir).reverse().map(scanStyleDirectory))
-  const signature = JSON.stringify(scanned.map(item => item.signature))
+export async function readInlineStyleCatalog(overrideDir, { storeRoot } = {}) {
+  const key = `${directories(overrideDir).join('\0')}\0${storeRoot ?? ''}`
+  const [scanned, custom] = await Promise.all([
+    Promise.all(directories(overrideDir).reverse().map(scanStyleDirectory)),
+    storeRoot ? listCustomInlineStyles(storeRoot) : Promise.resolve({ styles: [], warnings: [] }),
+  ])
+  const signature = JSON.stringify([scanned.map(item => item.signature), custom.styles, custom.warnings])
   const cached = catalogCache.get(key)
-  if (cached?.signature === signature) return cached.catalog
+  if (!custom.warnings.length && cached?.signature === signature) return cached.catalog
 
   const styles = new Map()
-  const warnings = scanned.flatMap(item => item.warnings)
+  const warnings = [...scanned.flatMap(item => item.warnings), ...custom.warnings]
   for (const { files } of scanned) {
     for (const file of files) {
       if (file.error) {
@@ -79,18 +83,35 @@ export async function readInlineStyleCatalog(overrideDir) {
       }
     }
   }
-  const catalog = { styles: [...styles.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')), warnings }
+  const customIds = new Set(custom.styles.map(style => style.id))
+  const existing = [...styles.values()]
+    .filter(style => !customIds.has(style.id))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+  for (const style of custom.styles) styles.set(style.id, style)
+  const catalog = { styles: [...existing, ...custom.styles], warnings }
   if (!warnings.length) catalogCache.set(key, { signature, catalog })
   else catalogCache.delete(key)
   return catalog
 }
 
-export async function listInlineStyles(overrideDir) {
-  return (await readInlineStyleCatalog(overrideDir)).styles
+export async function listInlineStyles(overrideDir, options = {}) {
+  return (await readInlineStyleCatalog(overrideDir, options)).styles
 }
 
-export async function loadInlineStyle(id, overrideDir) {
+export async function loadInlineStyle(id, overrideDir, { storeRoot } = {}) {
   if (!STYLE_ID.test(id ?? '')) throw Object.assign(new Error('请选择有效的插图风格。'), { status: 400 })
+  if (storeRoot && isCustomInlineStyleId(id)) {
+    const custom = await readCustomInlineStyle(storeRoot, id)
+    if (!custom) throw Object.assign(new Error('请选择有效的插图风格。'), { status: 400 })
+    return {
+      id: custom.id,
+      name: custom.name,
+      content: custom.template,
+      guidance: custom.guidance,
+      source: 'custom',
+      useStyleReference: custom.useStyleReference,
+    }
+  }
   const content = await readFirst(directories(overrideDir), join('references', 'styles', `${id}.md`), false)
   if (!content) throw Object.assign(new Error('请选择有效的插图风格。'), { status: 400 })
   return { id, name: styleName(id, content), content }

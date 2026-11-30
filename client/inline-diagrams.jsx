@@ -1,5 +1,6 @@
 import React from 'react'
 import { COVER_PROVIDERS, modelsFor, providerMeta } from '../src/cover-options.js'
+import { CUSTOM_INLINE_STYLE_LIMITS } from '../src/custom-inline-style-shared.js'
 import notebookPreview from './assets/inline-styles/notebook.webp'
 import infographicPreview from './assets/inline-styles/infographic.webp'
 import whiteboardPreview from './assets/inline-styles/whiteboard-sketch.webp'
@@ -7,8 +8,9 @@ import cozyPreview from './assets/inline-styles/cozy-handdrawn.webp'
 import doodlePreview from './assets/inline-styles/tech-doodle.webp'
 import cartoonPreview from './assets/inline-styles/cartoon-infographic.webp'
 import saasPreview from './assets/inline-styles/saas-flat.webp'
-import { act, loadSettings, setState, useStudio } from './state.js'
+import { act, loadSettings, openCustomInlineStyleWizard, setState, useStudio } from './state.js'
 import { useDialogClose } from './motion.jsx'
+import { CustomInlineTestBanner } from './custom-inline-style.jsx'
 
 const INLINE_STYLE_PREVIEWS = {
   notebook: notebookPreview,
@@ -69,7 +71,7 @@ function DiagramCard({ article, diagram, onReviewJump }) {
   const analyzable = ['suggested', 'failed', 'interrupted'].includes(diagram.status)
   const canGenerate = analyzable && !diagram.pendingAnalysis
   const hasImage = Boolean(diagram.assetId)
-  const styleName = article.inlineDiagramStyles?.find(style => style.id === diagram.style)?.name
+  const styleName = article.inlineDiagramStyles?.find(style => style.id === diagram.style)?.name || diagram.styleName
   return <article className={`ws-inline-card is-${diagram.status}`}>
     <div className="ws-inline-card-head">
       <strong>{diagram.anchorNumber ? `第 ${diagram.anchorNumber} 段后` : '原段落已删除'} · {KIND_NAMES[diagram.kind] ?? diagram.kind}</strong>
@@ -144,10 +146,22 @@ export function InlineDiagramPane({ article, cloudinaryReady, onReviewJump, unsa
 
 function GenerateDialog({ article, diagram, onClose }) {
   const settings = useStudio(s => s.settings)
+  const selectedInlineStyleId = useStudio(s => s.selectedInlineStyleId)
   const styles = article.inlineDiagramStyles ?? []
-  const [style, setStyle] = React.useState(styles.some(item => item.id === diagram.style) ? diagram.style : styles[0]?.id)
+  const customCount = styles.filter(item => item.source === 'custom').length
+  const atLimit = customCount >= CUSTOM_INLINE_STYLE_LIMITS.maxStyles
+  const [style, setStyle] = React.useState(selectedInlineStyleId ?? (styles.some(item => item.id === diagram.style) ? diagram.style : styles[0]?.id))
   const [busy, setBusy] = React.useState(false)
   React.useEffect(() => { loadSettings() }, [])
+  React.useEffect(() => {
+    if (selectedInlineStyleId && styles.some(item => item.id === selectedInlineStyleId)) {
+      setStyle(selectedInlineStyleId)
+      setState({ selectedInlineStyleId: null })
+    }
+  }, [selectedInlineStyleId, styles])
+  React.useEffect(() => {
+    if (style && !styles.some(item => item.id === style)) setStyle(styles[0]?.id)
+  }, [styles, style])
   const provider = settings?.coverProvider
   const meta = provider ? providerMeta(provider) : null
   const keyReady = meta ? settings?.[meta.keySetField] : false
@@ -164,18 +178,36 @@ function GenerateDialog({ article, diagram, onClose }) {
   return <InlineModal label="生成正文插图" onClose={onClose} className="ws-inline-generate-dialog">
     {requestClose => <form onSubmit={submit}>
       <div className="ws-dialog-head"><h2 className="ws-dialog-title">生成插图</h2><CloseButton onClose={requestClose} /></div>
+      <CustomInlineTestBanner returnTo="inline-generate" diagramId={diagram.id} />
       <p>{diagram.title}</p>
       <fieldset className="ws-inline-style-gallery" disabled={busy}>
         <legend>插图风格</legend>
         <div className="ws-inline-style-grid">
-          {styles.map(item => <label key={item.id} className={`ws-inline-style-choice ${style === item.id ? 'is-on' : ''}`}>
-            <input type="radio" name="inline-diagram-style" value={item.id} checked={style === item.id} onChange={() => setStyle(item.id)} />
-            <span className="ws-inline-style-body">
-              {INLINE_STYLE_PREVIEWS[item.id] ? <img src={INLINE_STYLE_PREVIEWS[item.id]} alt={`${item.name}预览`} loading="lazy" />
-                : <span className="ws-inline-style-fallback"><strong>{item.name}</strong><small>扩展风格 · 无预览图</small></span>}
-              <strong>{item.name}</strong>
-            </span>
-          </label>)}
+          {styles.map(item => {
+            const isCustom = item.source === 'custom'
+            const preview = INLINE_STYLE_PREVIEWS[item.id] || item.previewUrl
+            return <label key={item.id} className={`ws-inline-style-choice ${style === item.id ? 'is-on' : ''} ${isCustom ? 'is-custom' : ''}`}>
+              <input type="radio" name="inline-diagram-style" value={item.id} checked={style === item.id} onChange={() => setStyle(item.id)} />
+              <span className="ws-inline-style-body">
+                <span className="ws-inline-style-media">
+                  {preview ? <img src={preview} alt={`${item.name}预览`} loading="lazy" />
+                    : <span className="ws-inline-style-fallback"><strong>{item.name}</strong><small>{isCustom ? '自定义 · 无预览图' : '扩展风格 · 无预览图'}</small></span>}
+                  {isCustom ? <span className="ws-cover-badge">自定义</span> : null}
+                </span>
+                <strong>{item.name}</strong>
+              </span>
+            </label>
+          })}
+          <button
+            type="button"
+            className="ws-inline-style-add"
+            disabled={busy || atLimit}
+            title={atLimit ? `已达 ${CUSTOM_INLINE_STYLE_LIMITS.maxStyles} 套自定义插图风格上限` : '上传参考图或写诉求，新建自定义插图风格'}
+            onClick={() => openCustomInlineStyleWizard({ mode: 'create', returnTo: 'inline-generate', diagramId: diagram.id })}
+          >
+            <span className="ws-inline-style-add-plus">+</span>
+            <strong>{atLimit ? `已达 ${CUSTOM_INLINE_STYLE_LIMITS.maxStyles} 套上限` : '自定义风格'}</strong>
+          </button>
         </div>
       </fieldset>
       {settings ? <p className="ws-muted ws-small">本次提供方：{IMAGE_PROVIDERS[provider]} · {modelName} · 16:9 PNG</p> : <p className="ws-shimmer">正在读取生图设置…</p>}

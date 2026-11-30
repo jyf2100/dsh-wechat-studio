@@ -21,6 +21,20 @@ import { coverDownloadName, coverPrompt, generateCoverImage, readCover, saveCove
 import { findBlocked, loadCoverBlocklist } from './cover-prompt.js'
 import { CUSTOM_COVER_STYLE_LIMITS, extractTemplateSlots, isCustomStyleId } from './cover-styles.js'
 import {
+  analyzeCustomInlineStyle,
+  CUSTOM_INLINE_STYLE_LIMITS,
+  deleteCustomInlineStyle,
+  isCustomInlineStyleId,
+  prepareInlineStyleReferenceImage,
+  readCustomInlineStyle,
+  readCustomInlineStylePreview,
+  readCustomInlineStyleReference,
+  readInlineDraftPreview,
+  saveCustomInlineStyle,
+  validateCustomInlineStylePreviewDraft,
+} from './custom-inline-styles.js'
+import { previewCustomInlineStyle } from './custom-inline-style-preview.js'
+import {
   analyzeCustomCoverStyle,
   deleteCustomCoverStyle,
   listCoverStyles,
@@ -251,48 +265,88 @@ async function cleanupUnreferencedPrepAssets(store, prepStore, candidateImages) 
   }
 }
 
+function createTestJobStore(ttlMs, maxHistory) {
+  const map = new WeakMap()
+  const registry = store => {
+    if (!map.has(store)) map.set(store, { jobs: new Map(), latestId: null })
+    return map.get(store)
+  }
+  const prune = (store, nowMs = Date.now()) => {
+    const reg = map.get(store)
+    if (!reg) return 0
+    let removed = 0
+    const finished = []
+    for (const [id, job] of reg.jobs) {
+      if (job.status === 'running') continue
+      if (job.finishedAt && nowMs - job.finishedAt > ttlMs) {
+        reg.jobs.delete(id)
+        if (reg.latestId === id) reg.latestId = null
+        removed++
+      } else {
+        finished.push(job)
+      }
+    }
+    if (finished.length > maxHistory) {
+      finished.sort((a, b) => (a.finishedAt || 0) - (b.finishedAt || 0))
+      const excess = finished.length - maxHistory
+      for (let i = 0; i < excess; i++) {
+        const target = finished[i]
+        reg.jobs.delete(target.jobId)
+        if (reg.latestId === target.jobId) reg.latestId = null
+        removed++
+      }
+    }
+    return removed
+  }
+  const findRunning = (store, { prune: shouldPrune = true } = {}) => {
+    if (shouldPrune) prune(store)
+    for (const job of registry(store).jobs.values()) {
+      if (job.status === 'running') return job
+    }
+    return null
+  }
+  const activeSummary = store => {
+    prune(store)
+    const running = findRunning(store, { prune: false })
+    if (running) return publicTestJob(running)
+    const reg = registry(store)
+    const latest = reg.latestId ? reg.jobs.get(reg.latestId) : null
+    return latest && !latest.consumed && latest.status === 'succeeded' ? publicTestJob(latest) : null
+  }
+  const markConsumed = (store, draftToken) => {
+    if (!draftToken) return
+    const reg = map.get(store)
+    if (!reg) return
+    for (const job of reg.jobs.values()) {
+      if (job.result?.draftToken === draftToken) job.consumed = true
+    }
+  }
+  return { registry, prune, findRunning, activeSummary, markConsumed }
+}
+
 const imageJobs = new WeakMap()
 const coverJobs = new WeakMap()
-const coverStyleTestJobs = new WeakMap()
 const diagramJobs = new WeakMap()
 const deriveJobs = new WeakMap()
 const xhsJobs = new WeakMap()
 
 export const COVER_STYLE_TEST_JOB_TTL_MS = 30 * 60 * 1000
 export const MAX_COVER_STYLE_TEST_JOB_HISTORY = 20
+export const INLINE_STYLE_TEST_JOB_TTL_MS = 30 * 60 * 1000
+export const MAX_INLINE_STYLE_TEST_JOB_HISTORY = 20
 
-function testJobRegistry(store) {
-  if (!coverStyleTestJobs.has(store)) coverStyleTestJobs.set(store, { jobs: new Map(), latestId: null })
-  return coverStyleTestJobs.get(store)
-}
+const coverTestStore = createTestJobStore(COVER_STYLE_TEST_JOB_TTL_MS, MAX_COVER_STYLE_TEST_JOB_HISTORY)
+const inlineTestStore = createTestJobStore(INLINE_STYLE_TEST_JOB_TTL_MS, MAX_INLINE_STYLE_TEST_JOB_HISTORY)
 
-export function pruneCoverStyleTestJobs(store, nowMs = Date.now()) {
-  const reg = coverStyleTestJobs.get(store)
-  if (!reg) return 0
-  let removed = 0
-  const finished = []
-  for (const [id, job] of reg.jobs) {
-    if (job.status === 'running') continue
-    if (job.finishedAt && nowMs - job.finishedAt > COVER_STYLE_TEST_JOB_TTL_MS) {
-      reg.jobs.delete(id)
-      if (reg.latestId === id) reg.latestId = null
-      removed++
-    } else {
-      finished.push(job)
-    }
-  }
-  if (finished.length > MAX_COVER_STYLE_TEST_JOB_HISTORY) {
-    finished.sort((a, b) => (a.finishedAt || 0) - (b.finishedAt || 0))
-    const excess = finished.length - MAX_COVER_STYLE_TEST_JOB_HISTORY
-    for (let i = 0; i < excess; i++) {
-      const target = finished[i]
-      reg.jobs.delete(target.jobId)
-      if (reg.latestId === target.jobId) reg.latestId = null
-      removed++
-    }
-  }
-  return removed
-}
+const testJobRegistry = store => coverTestStore.registry(store)
+export const pruneCoverStyleTestJobs = (store, nowMs = Date.now()) => coverTestStore.prune(store, nowMs)
+const findRunningTestJob = (store, opts) => coverTestStore.findRunning(store, opts)
+const activeTestJobForSummary = store => coverTestStore.activeSummary(store)
+
+const inlineTestJobRegistry = store => inlineTestStore.registry(store)
+export const pruneInlineStyleTestJobs = (store, nowMs = Date.now()) => inlineTestStore.prune(store, nowMs)
+const findRunningInlineTestJob = (store, opts) => inlineTestStore.findRunning(store, opts)
+const activeInlineTestJobForSummary = store => inlineTestStore.activeSummary(store)
 
 function publicTestJob(job) {
   if (!job) return null
@@ -305,31 +359,25 @@ function publicTestJob(job) {
   }
 }
 
-function findRunningTestJob(store, { prune = true } = {}) {
-  if (prune) pruneCoverStyleTestJobs(store)
-  const reg = testJobRegistry(store)
-  for (const job of reg.jobs.values()) {
-    if (job.status === 'running') return job
-  }
-  return null
-}
-
-function activeTestJobForSummary(store) {
-  pruneCoverStyleTestJobs(store)
-  const running = findRunningTestJob(store, { prune: false })
-  if (running) return publicTestJob(running)
-  const reg = testJobRegistry(store)
-  const latest = reg.latestId ? reg.jobs.get(reg.latestId) : null
-  if (latest && !latest.consumed && latest.status === 'succeeded') return publicTestJob(latest)
-  return null
-}
-
 function withCoverStylePreviewUrl(style) {
   if (!style || style.source !== 'custom') return style
   return {
     ...style,
     previewUrl: style.previewFile
       ? `wechat-studio/cover-styles/preview?${new URLSearchParams({ id: style.id, v: style.updatedAt || '1' })}`
+      : null,
+  }
+}
+
+function withInlineStylePreviewUrl(style) {
+  if (!style || style.source !== 'custom') return style
+  return {
+    ...style,
+    previewUrl: style.previewFile
+      ? `wechat-studio/inline-styles/preview?${new URLSearchParams({ id: style.id, v: style.updatedAt || '1' })}`
+      : null,
+    styleReferenceUrl: style.styleReferenceFile || style.hasStyleReference
+      ? `wechat-studio/inline-styles/style-ref?${new URLSearchParams({ id: style.id, v: style.updatedAt || '1' })}`
       : null,
   }
 }
@@ -506,7 +554,7 @@ function startInlineAnalysis(deps, articleId, blockId) {
   })
 }
 
-function startInlineGeneration(deps, articleId, diagramId, style, settings) {
+function startInlineGeneration(deps, articleId, diagramId, style, styleName, settings) {
   const provider = settings.coverProvider
   const meta = providerMeta(provider)
   const model = settings[meta.modelField]
@@ -519,12 +567,21 @@ function startInlineGeneration(deps, articleId, diagramId, style, settings) {
       record.status = 'generating'
       record.error = null
       record.style = style
+      record.styleName = styleName
       record.provider = provider
       record.model = model
       article.inlineMessage = null
       return { kind: record.kind, title: record.title, brief: record.brief }
     })
-    const image = await generateInlineImage(diagram, { style, provider, model, apiKey, baseUrl, skillsDir: join(deps.store.root, 'skills') }, deps.fetchImpl)
+    const image = await generateInlineImage(diagram, {
+      style,
+      provider,
+      model,
+      apiKey,
+      baseUrl,
+      skillsDir: join(deps.store.root, 'skills'),
+      storeRoot: deps.store.root,
+    }, deps.fetchImpl)
     const assetId = await saveInlineImage(deps.store.root, image)
     let previous
     try {
@@ -532,7 +589,7 @@ function startInlineGeneration(deps, articleId, diagramId, style, settings) {
         const article = activeInlineArticle(state, articleId)
         const record = inlineRecord(article, diagramId)
         const previous = record.assetId ? { assetId: record.assetId, format: record.format } : null
-        Object.assign(record, { assetId, format: 'png', provider, model, style, status: 'generated', error: null, generatedAt: new Date().toISOString() })
+        Object.assign(record, { assetId, format: 'png', provider, model, style, styleName, status: 'generated', error: null, generatedAt: new Date().toISOString() })
         delete record.publicUrl
         delete record.insertedBlockId
         article.inlineMessage = { error: false, text: '插图已生成，尚未上传图床，正文没有变化。', at: new Date().toISOString() }
@@ -707,7 +764,7 @@ async function snapshotState(ctx, store, pipeline, prepStore) {
   const info = modelInfo(ctx)
   const [settings, inlineCatalog, styleState, modelSupportsImages, prepState] = await Promise.all([
     readSettings(store.root),
-    readInlineStyleCatalog(join(store.root, 'skills')),
+    readInlineStyleCatalog(join(store.root, 'skills'), { storeRoot: store.root }),
     readStyleState(store.root),
     modelVisionSupport(ctx),
     prepStore ? prepStore.read() : Promise.resolve(PREP_EMPTY),
@@ -721,7 +778,7 @@ async function snapshotState(ctx, store, pipeline, prepStore) {
     hasPersonalStyle: styleState.active,
     personalStyleScopes: styleState.scopes,
     articles: state.articles.map(article => listMeta(article, { bannerReady: bannerView(article).ready })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    current: view(current, pipeline, store, inlineCatalog.styles, inlineCatalog.warnings, settings, prepState, state.articles),
+    current: view(current, pipeline, store, inlineCatalog.styles.map(withInlineStylePreviewUrl), inlineCatalog.warnings, settings, prepStore ? prepState : PREP_EMPTY, state.articles),
     prepPlaceholders: buildPrepPlaceholders(prepState),
     model: info ? info.model : null, modelPinned: Boolean(modelOverride()), modelOk: modelStatus.ok, modelError: modelStatus.error, modelSupportsImages,
     storageProblems: [...store.problems, ...(prepStore?.problems ?? [])].map(p => p.message),
@@ -885,6 +942,68 @@ export async function route(deps, req, res) {
       const job = running ?? (reg.latestId ? reg.jobs.get(reg.latestId) : null)
       return json(res, 200, publicTestJob(job))
     }
+    if (path === 'inline-styles') {
+      const [catalog, visionSupport] = await Promise.all([
+        readInlineStyleCatalog(join(store.root, 'skills'), { storeRoot: store.root }),
+        modelVisionSupport(ctx),
+      ])
+      return json(res, 200, {
+        styles: catalog.styles.map(withInlineStylePreviewUrl),
+        warnings: catalog.warnings,
+        visionSupport,
+        activeTestJob: activeInlineTestJobForSummary(store),
+      })
+    }
+    if (path === 'inline-styles/item') {
+      const id = url.searchParams.get('id')
+      if (!isCustomInlineStyleId(id)) return json(res, 400, { error: '无效的自定义插图风格 ID。' })
+      const style = await readCustomInlineStyle(store.root, id)
+      if (!style) return json(res, 404, { error: '自定义插图风格不存在。' })
+      return json(res, 200, { style: withInlineStylePreviewUrl(style) })
+    }
+    if (path === 'inline-styles/preview') {
+      try {
+        const { buffer, contentType } = await readCustomInlineStylePreview(store.root, url.searchParams.get('id'))
+        res.setHeader('content-type', contentType)
+        res.setHeader('cache-control', 'private, no-store')
+        return res.end(buffer)
+      } catch (err) {
+        return json(res, err.status || 404, { error: err.message || '预览图不存在。' })
+      }
+    }
+    if (path === 'inline-styles/style-ref') {
+      try {
+        const { buffer, contentType } = await readCustomInlineStyleReference(store.root, url.searchParams.get('id'))
+        res.setHeader('content-type', contentType)
+        res.setHeader('cache-control', 'private, no-store')
+        return res.end(buffer)
+      } catch (err) {
+        return json(res, err.status || 404, { error: err.message || '风格参考图不存在。' })
+      }
+    }
+    if (path === 'inline-styles/draft-preview') {
+      try {
+        const { buffer, contentType } = await readInlineDraftPreview(store.root, url.searchParams.get('token'))
+        res.setHeader('content-type', contentType)
+        res.setHeader('cache-control', 'private, no-store')
+        return res.end(buffer)
+      } catch (err) {
+        return json(res, err.status || 404, { error: err.message || '试生成样图不存在。' })
+      }
+    }
+    if (path === 'inline-styles/test-status') {
+      pruneInlineStyleTestJobs(store)
+      const reg = inlineTestJobRegistry(store)
+      const requestedId = url.searchParams.get('jobId')
+      if (requestedId) {
+        const job = reg.jobs.get(requestedId)
+        if (!job) return json(res, 404, { error: '试生成任务不存在或已过期。' })
+        return json(res, 200, publicTestJob(job))
+      }
+      const running = findRunningInlineTestJob(store, { prune: false })
+      const job = running ?? (reg.latestId ? reg.jobs.get(reg.latestId) : null)
+      return json(res, 200, publicTestJob(job))
+    }
     const article = mustFind(await store.read(), url.searchParams.get('id'))
     if (path === 'inline-diagrams/image') {
       if (article.archivedAt) return json(res, 409, { error: '归档稿件不能读取插图。' })
@@ -1026,7 +1145,8 @@ export async function route(deps, req, res) {
 
   const body = await readJson(
     req,
-    path === 'cover-styles/analyze' || path === 'cover-styles/test-generate' || path === 'cover-styles/save'
+    path === 'cover-styles/analyze' || path === 'cover-styles/test-generate' || path === 'cover-styles/save' ||
+    path === 'inline-styles/analyze' || path === 'inline-styles/test-generate' || path === 'inline-styles/save'
       ? MAX_ANALYZE_JSON
       : MAX_JSON,
   )
@@ -1070,7 +1190,7 @@ export async function route(deps, req, res) {
       return ok()
     }
     case 'inline-diagrams/generate': {
-      await loadInlineStyle(body.style, join(store.root, 'skills'))
+      const selectedStyle = await loadInlineStyle(body.style, join(store.root, 'skills'), { storeRoot: store.root })
       const article = activeInlineArticle(await store.read(), body.id)
       const diagram = inlineRecord(article, body.diagramId)
       if (!DIAGRAM_KINDS.includes(diagram.kind)) return json(res, 400, { error: '插图类型无效。' })
@@ -1082,7 +1202,7 @@ export async function route(deps, req, res) {
       const meta = providerMeta(settings.coverProvider)
       const apiKey = settings[meta.keyField]
       if (!apiKey) return json(res, 400, { error: meta.missingKeyError })
-      startInlineGeneration(deps, article.id, diagram.id, body.style, settings)
+      startInlineGeneration(deps, article.id, diagram.id, body.style, selectedStyle.name, settings)
       return ok()
     }
     case 'inline-diagrams/reanchor': {
@@ -1383,14 +1503,7 @@ export async function route(deps, req, res) {
     }
     case 'cover-styles/save': {
       const saved = await saveCustomCoverStyle(store.root, body)
-      if (body.previewDraftToken) {
-        const reg = coverStyleTestJobs.get(store)
-        if (reg) {
-          for (const job of reg.jobs.values()) {
-            if (job.result?.draftToken === body.previewDraftToken) job.consumed = true
-          }
-        }
-      }
+      coverTestStore.markConsumed(store, body.previewDraftToken)
       return json(res, 200, {
         style: withCoverStylePreviewUrl(saved.style),
         styles: saved.styles.map(withCoverStylePreviewUrl),
@@ -1402,6 +1515,92 @@ export async function route(deps, req, res) {
       return json(res, 200, {
         styles: after.styles.map(withCoverStylePreviewUrl),
         warnings: after.warnings,
+      })
+    }
+    case 'inline-styles/analyze': {
+      const result = await analyzeCustomInlineStyle(ctx, {
+        referenceImages: body.referenceImages,
+        requirement: body.requirement,
+        draft: body.draft,
+        adjustment: body.adjustment,
+      })
+      return json(res, 200, result)
+    }
+    case 'inline-styles/test-generate': {
+      const runningBefore = findRunningInlineTestJob(store)
+      if (runningBefore) {
+        return json(res, 409, { error: '当前已有插图样图正在试生成，请等待完成后再试。', activeJobId: runningBefore.jobId })
+      }
+      const validatedDraft = validateCustomInlineStylePreviewDraft(body.draft)
+      if (validatedDraft.useStyleReference && body.styleReferenceImage) {
+        prepareInlineStyleReferenceImage(body.styleReferenceImage)
+      }
+      const testMarkdown = typeof body.testMarkdown === 'string' ? body.testMarkdown.trim() : ''
+      if (!testMarkdown) return json(res, 400, { error: '请填写一段测试正文。' })
+      if (testMarkdown.length > CUSTOM_INLINE_STYLE_LIMITS.maxTestMarkdown) {
+        return json(res, 400, { error: `测试正文不能超过 ${CUSTOM_INLINE_STYLE_LIMITS.maxTestMarkdown} 字。` })
+      }
+      const settings = await readSettings(store.root)
+      const provider = settings.coverProvider
+      const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
+      if (!meta) return json(res, 400, { error: '请选择有效的生图提供方。' })
+      if (!settings[meta.keyField]) return json(res, 400, { error: meta.missingKeyError })
+      const runningNow = findRunningInlineTestJob(store)
+      if (runningNow) {
+        return json(res, 409, { error: '当前已有插图样图正在试生成，请等待完成后再试。', activeJobId: runningNow.jobId })
+      }
+      const reg = inlineTestJobRegistry(store)
+      const jobId = randomUUID()
+      const job = { jobId, status: 'running', stage: 'analyzing', createdAt: Date.now(), finishedAt: null, result: null, error: null, consumed: false }
+      reg.jobs.set(jobId, job)
+      reg.latestId = jobId
+      void (async () => {
+        try {
+          const preview = await previewCustomInlineStyle(ctx, store.root, settings, {
+            draft: body.draft,
+            testMarkdown,
+            styleReferenceImage: body.styleReferenceImage ?? null,
+            onStage: stage => { job.stage = stage },
+          }, deps.fetchImpl)
+          job.result = {
+            draftToken: preview.draftToken,
+            previewUrl: `wechat-studio/inline-styles/draft-preview?${new URLSearchParams({ token: preview.draftToken })}`,
+            prompt: preview.prompt,
+            diagram: preview.diagram,
+            format: preview.format,
+            provider: preview.provider,
+            model: preview.model,
+          }
+          job.status = 'succeeded'
+        } catch (err) {
+          const isMinimaxTimeout = provider === 'minimax' && (err.code === 'MINIMAX_TIMEOUT' || (job.stage === 'generating' && err.name === 'TimeoutError'))
+          job.error = isMinimaxTimeout
+            ? (err.code === 'MINIMAX_TIMEOUT' ? err.message : 'MiniMax 插图样图已等待 600 秒并断开，服务端仍可能完成并计费；请避免立即重复提交。')
+            : (err.name === 'TimeoutError' ? '试生成插图样图超时，请重试。' : (err.message || '试生成插图样图失败。'))
+          job.status = 'failed'
+        } finally {
+          job.finishedAt = Date.now()
+          pruneInlineStyleTestJobs(store)
+        }
+      })()
+      return json(res, 200, publicTestJob(job))
+    }
+    case 'inline-styles/save': {
+      const saved = await saveCustomInlineStyle(store.root, body)
+      inlineTestStore.markConsumed(store, body.previewDraftToken)
+      const catalog = await readInlineStyleCatalog(join(store.root, 'skills'), { storeRoot: store.root })
+      return json(res, 200, {
+        style: withInlineStylePreviewUrl(saved.style),
+        styles: catalog.styles.map(withInlineStylePreviewUrl),
+        warnings: catalog.warnings,
+      })
+    }
+    case 'inline-styles/delete': {
+      await deleteCustomInlineStyle(store.root, body.id)
+      const catalog = await readInlineStyleCatalog(join(store.root, 'skills'), { storeRoot: store.root })
+      return json(res, 200, {
+        styles: catalog.styles.map(withInlineStylePreviewUrl),
+        warnings: catalog.warnings,
       })
     }
     case 'images/retry': {

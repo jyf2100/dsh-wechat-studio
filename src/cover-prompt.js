@@ -6,7 +6,7 @@ import { CUSTOM_COVER_STYLE_LIMITS, extractTemplateSlots } from './cover-styles.
 
 const read = file => readFile(join(COVER_SKILL_DIR, file), 'utf8')
 
-const STYLE_REFERENCE_DIRECTIVE = 'STYLE REFERENCE DIRECTIVE: Use the attached reference image ONLY for visual style, color palette, typography treatment, surface texture, lighting, and overall layout proportions. Do NOT copy, trace, or retain any original text, titles, logos, watermarks, or specific objects from the reference image. Replace ALL text and visual subjects completely with the exact content specified below.'
+export const STYLE_REFERENCE_DIRECTIVE = 'STYLE REFERENCE DIRECTIVE: Use the attached reference image ONLY for visual style, color palette, typography treatment, surface texture, lighting, and overall layout proportions. Do NOT copy, trace, or retain any original text, titles, logos, watermarks, or specific objects from the reference image. Replace ALL text and visual subjects completely with the exact content specified below.'
 
 export async function loadCoverBlocklist() {
   return (await read('references/blocklist.txt')).split(/\r?\n/).map(line => line.trim().toLowerCase()).filter(line => line && !line.startsWith('#'))

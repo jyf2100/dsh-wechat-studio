@@ -3,6 +3,8 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promise
 import { join } from 'node:path'
 import { generateCoverImage } from './cover.js'
 import { INLINE_IMAGE_SIZES } from './cover-options.js'
+import { STYLE_REFERENCE_DIRECTIVE } from './cover-prompt.js'
+import { readCustomInlineStyleReferenceDataUrl } from './custom-inline-styles.js'
 import { loadInlineStyle } from './inline-skill.js'
 
 const PNG_SIGNATURE = '89504e470d0a1a0a'
@@ -15,11 +17,12 @@ const KIND_PROMPTS = {
   architecture: 'Use a layered or grouped system diagram. Keep module responsibilities short and show the primary data or control flow from top to bottom.',
 }
 
-export async function inlineDiagramPrompt(diagram, style, { skillsDir } = {}) {
-  const selected = await loadInlineStyle(style, skillsDir)
+export function buildInlineDiagramPrompt(diagram, selected, { referenceImage = null } = {}) {
   if (!Object.hasOwn(KIND_PROMPTS, diagram?.kind)) throw Object.assign(new Error('插图类型无效。'), { status: 400 })
   return [
+    ...(referenceImage ? [STYLE_REFERENCE_DIRECTIVE] : []),
     selected.content,
+    ...(selected.guidance ? ['STYLE USAGE GUIDANCE:', selected.guidance] : []),
     'Create one 16:9 landscape explanatory diagram. Use large, short Simplified Chinese labels (2–6 characters where possible), established English technical terms only when necessary, and generous clear space around every label.',
     KIND_PROMPTS[diagram.kind],
     `Diagram title: ${String(diagram.title ?? '').replace(/[\r\n]+/g, ' ').slice(0, 60)}`,
@@ -28,13 +31,27 @@ export async function inlineDiagramPrompt(diagram, style, { skillsDir } = {}) {
   ].join('\n\n')
 }
 
-export async function generateInlineImage(diagram, { style, provider, model, apiKey, baseUrl = '', skillsDir }, fetchImpl = fetch) {
+async function resolveInlineStyle(style, { skillsDir, storeRoot } = {}) {
+  const selected = await loadInlineStyle(style, skillsDir, { storeRoot })
+  const referenceImage = storeRoot && selected.source === 'custom' && selected.useStyleReference
+    ? await readCustomInlineStyleReferenceDataUrl(storeRoot, selected.id)
+    : null
+  return { selected, referenceImage }
+}
+
+export async function inlineDiagramPrompt(diagram, style, { skillsDir, storeRoot } = {}) {
+  const { selected, referenceImage } = await resolveInlineStyle(style, { skillsDir, storeRoot })
+  return buildInlineDiagramPrompt(diagram, selected, { referenceImage })
+}
+
+export async function generateInlineImage(diagram, { style, provider, model, apiKey, baseUrl = '', skillsDir, storeRoot }, fetchImpl = fetch) {
   if (!Object.hasOwn(INLINE_IMAGE_SIZES, provider)) {
     throw Object.assign(new Error('请选择有效的生图提供方。'), { status: 400 })
   }
-  const prompt = await inlineDiagramPrompt(diagram, style, { skillsDir })
+  const { selected, referenceImage } = await resolveInlineStyle(style, { skillsDir, storeRoot })
+  const prompt = buildInlineDiagramPrompt(diagram, selected, { referenceImage })
   const options = {
-    apiKey, model, referenceImage: null, format: 'png', resolution: INLINE_IMAGE_SIZES[provider],
+    apiKey, model, referenceImage, format: 'png', resolution: INLINE_IMAGE_SIZES[provider],
     size: INLINE_IMAGE_SIZES[provider], subject: '插图',
     ...(baseUrl ? { baseUrl } : {}),
     ...(provider === 'gemini' ? { aspectRatio: '16:9' } : {}),
