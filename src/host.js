@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { COVER_PROVIDER_META, COVER_RESOLUTIONS, COVER_FORMATS, MAX_COVER_COUNT, providerFormats, providerMeta } from './cover-options.js'
 // dsh-wechat-studio host 半片：/wechat-studio/* 接口。
-import { join, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { defaultSelection, listModels, modelInfo, modelOverride, modelStatus, modelVisionSupport, setModelOverride, skillSources } from './ai.js'
 import { BANNER_CHOICES, BANNER_STYLES, DEFAULT_BANNER } from './banner.js'
@@ -48,6 +49,7 @@ import {
 } from './custom-cover-styles.js'
 import { END_MARK_STYLE_IDS, IMAGE_FRAME_STYLE_IDS, normalizeEndMark, normalizeImageFrame, STYLES, THEMES, detectionText, renderLayout, resolveLayoutPreferences } from './layout.js'
 import { applyRule, buildInsights, EXPERIMENT_RESULTS, importData, INSIGHTS_EMPTY, previewRule } from './insights.js'
+import { acquireJobLeaseSync, busyLeaseMessage, createJobOwner, disposeJobOwner, hasAnyActiveJobLeaseSync, readActiveJobLeaseSync } from './job-lease.js'
 import { Pipeline } from './pipeline.js'
 import { runPreflight } from './preflight.js'
 import {
@@ -76,6 +78,7 @@ import {
   updateNote,
 } from './prep.js'
 import { pdfToText } from './report.js'
+import { extractH2Sections, summarizeH2Subtitles } from './section-subtitles.js'
 import { MAX_BRIEF_FILE_BYTES, readBriefFile } from './brief-file.js'
 import { cacheMpHeadImg, publicSettings, readSettings, updateSettings } from './settings.js'
 import { scheduleTime as parseScheduleTime } from './schedule-time.js'
@@ -537,19 +540,108 @@ function coverJobMap(store) {
   return coverJobs.get(store)
 }
 
+function createSelectionController({ isolateSelection = false, selectionFile = null } = {}) {
+  if (!isolateSelection) return null
+  let selectedId = null
+  if (selectionFile) {
+    try {
+      const saved = JSON.parse(readFileSync(selectionFile, 'utf8'))
+      if (typeof saved?.currentId === 'string' && saved.currentId.trim()) selectedId = saved.currentId.trim()
+    } catch {}
+  }
+  const persist = () => {
+    if (!selectionFile) return
+    try {
+      mkdirSync(dirname(selectionFile), { recursive: true })
+      writeFileSync(selectionFile, JSON.stringify({ currentId: selectedId }), 'utf8')
+    } catch {}
+  }
+  return {
+    get(state) {
+      if (selectedId && state.articles.some(a => a.id === selectedId && !a.archivedAt)) return selectedId
+      return state.currentId ?? null
+    },
+    set(id) {
+      selectedId = typeof id === 'string' && id.trim() ? id.trim() : null
+      persist()
+    },
+    clearIf(id) {
+      if (selectedId === id) {
+        selectedId = null
+        persist()
+      }
+    },
+  }
+}
+
+function activeCoverJob(store, articleId, ownerId = null) {
+  const local = coverJobMap(store).get(articleId)
+  if (local) return local
+  const remote = readActiveJobLeaseSync(store?.root, articleId, 'cover', ownerId)
+  if (!remote) return null
+  return { id: remote.jobId, stage: 'generating', count: 1, index: 1, remote: true, host: remote.host }
+}
+
+function activeDiagramJob(store, articleId, ownerId = null) {
+  const local = diagramJobMap(store).get(articleId)
+  if (local) return local
+  const remote = readActiveJobLeaseSync(store?.root, articleId, 'diagram', ownerId)
+  if (!remote) return null
+  return { kind: remote.kind || 'generate', stage: 'generating', diagramId: remote.jobId, remote: true, host: remote.host }
+}
+
+function activeImageJob(store, articleId, ownerId = null) {
+  const local = imageJobMap(store).get(articleId)
+  if (local) return local
+  const remote = readActiveJobLeaseSync(store?.root, articleId, 'image', ownerId)
+  if (!remote) return null
+  return { total: 1, done: 0, remote: true, host: remote.host }
+}
+
+const COLLAB_XHS_JOB_TTL_MS = 6 * 60 * 1000
+
+function activeCollabXhsJob(article) {
+  const job = article?.xhsCollabJob
+  if (!job || typeof job !== 'object') return null
+  const updatedAt = Number(job.updatedAt) || 0
+  if (!updatedAt || Date.now() - updatedAt > COLLAB_XHS_JOB_TTL_MS) return null
+  return {
+    stage: job.stage || 'designing',
+    runId: job.runId || '',
+    totalCards: Number(job.totalCards) || 0,
+    completedCards: Array.isArray(job.completedCards) ? job.completedCards : [],
+    activeCardIndex: Number.isInteger(job.activeCardIndex) ? job.activeCardIndex : 0,
+    activeCardIndices: Array.isArray(job.activeCardIndices) ? job.activeCardIndices : [],
+    message: String(job.message || ''),
+    collab: true,
+  }
+}
+
+function activeXhsJob(store, articleId, ownerId = null) {
+  const local = xhsJobMap(store).get(articleId)
+  if (local) return local
+  const remote = readActiveJobLeaseSync(store?.root, articleId, 'xhs', ownerId)
+  if (!remote) return null
+  return { stage: 'planning', totalCards: 0, completedCards: [], activeCardIndex: 0, message: busyLeaseMessage(remote, '小红书图文生成'), remote: true, host: remote.host }
+}
+
 function startCover(deps, article, apiKey, options) {
-  const { store, ctx, fetchImpl } = deps
+  const { store, ctx, fetchImpl, ownerId = null, hostLabel = 'dsh' } = deps
   const jobs = coverJobMap(store)
   if (jobs.has(article.id)) return
   const title = article.title
   const markdown = toMarkdown(article)
-  const { customStyle = null, runtimeReferenceImage = null, referenceKind = null, baseUrl = '', ...persisted } = options
+  const { customStyle = null, runtimeReferenceImage = null, referenceKind = null, baseUrl = '', prebuiltPrompt = null, ...persisted } = options
+  const cleanPrebuilt = typeof prebuiltPrompt === 'string' && prebuiltPrompt.trim() ? prebuiltPrompt.trim() : null
   const { count, style } = persisted
   const record = {
     id: randomUUID(), title, ...persisted, createdAt: new Date().toISOString(),
     images: [], errors: [], status: 'running',
   }
-  const job = { id: record.id, stage: 'prompt', count, index: 1 }
+  const leaseHandle = store?.root
+    ? acquireJobLeaseSync(store.root, article.id, 'cover', { ownerId, host: hostLabel, label: '封面生成', kind: 'cover', jobId: record.id })
+    : null
+  const job = { id: record.id, stage: cleanPrebuilt ? 'generating' : 'prompt', count, index: 1 }
   jobs.set(article.id, job)
   const run = async () => {
     await store.update(() => {
@@ -558,7 +650,7 @@ function startCover(deps, article, apiKey, options) {
       article.coverError = null
     })
     try {
-      const prompt = await coverPrompt(ctx, title, markdown, style, persisted.persona, {
+      const prompt = cleanPrebuilt ?? await coverPrompt(ctx, title, markdown, style, persisted.persona, {
         hasReference: Boolean(persisted.referenceImage),
         referenceKind: referenceKind ?? (persisted.referenceImage ? 'portrait' : null),
         customStyle,
@@ -594,7 +686,11 @@ function startCover(deps, article, apiKey, options) {
       article.coverError = record.errors[0] ?? null
     })
   }
-  void run().catch(() => { article.coverError = '保存封面状态失败，请重试。' }).finally(() => jobs.delete(article.id))
+  const done = run().catch(() => { article.coverError = '保存封面状态失败，请重试。' }).finally(() => {
+    jobs.delete(article.id)
+    leaseHandle?.release()
+  })
+  return { record, done }
 }
 
 function diagramJobMap(store) {
@@ -618,8 +714,8 @@ function inlineAnchorOccupied(article, diagram, anchorId) {
   return article.inlineDiagrams?.some(item => item.id !== diagram.id && item.anchorId === anchorId && item.status !== 'ignored')
 }
 
-function inlineDiagramView(article, store) {
-  const job = diagramJobMap(store).get(article.id)
+function inlineDiagramView(article, store, ownerId = null) {
+  const job = activeDiagramJob(store, article.id, ownerId)
   return (article.inlineDiagrams ?? []).map(diagram => {
     const anchorIndex = article.blocks.findIndex(block => block.id === diagram.anchorId)
     const insertedIndex = article.blocks.findIndex(block => block.id === diagram.insertedBlockId && Boolean(diagram.publicUrl) && block.text.includes(diagram.publicUrl))
@@ -650,9 +746,19 @@ function inlineError(err, action, provider = null) {
 }
 
 function startInlineJob(deps, articleId, job, run) {
-  const { store } = deps
+  const { store, ownerId = null, hostLabel = 'dsh' } = deps
   const jobs = diagramJobMap(store)
   if (jobs.has(articleId)) throw Object.assign(new Error('这篇稿件已有一项插图任务进行中。'), { status: 409 })
+  const label = job.kind === 'generate' ? '插图生成' : job.kind === 'insert' ? '插图插入' : '正文插图分析'
+  const leaseHandle = store?.root
+    ? acquireJobLeaseSync(store.root, articleId, 'diagram', {
+      ownerId,
+      host: hostLabel,
+      label,
+      kind: job.kind,
+      jobId: job.diagramId || randomUUID(),
+    })
+    : null
   jobs.set(articleId, job)
   const execute = async () => {
     try {
@@ -673,6 +779,7 @@ function startInlineJob(deps, articleId, job, run) {
       }).catch(() => {})
     } finally {
       jobs.delete(articleId)
+      leaseHandle?.release()
     }
   }
   void execute()
@@ -785,9 +892,17 @@ function imageJobMap(store) {
 
 function startImageImport(deps, article, urls) {
   if (!urls.length) return
-  const { store, fetchImpl } = deps
+  const { store, fetchImpl, ownerId = null, hostLabel = 'dsh' } = deps
   const jobs = imageJobMap(store)
   if (jobs.has(article.id)) return
+  let leaseHandle = null
+  if (store?.root) {
+    try {
+      leaseHandle = acquireJobLeaseSync(store.root, article.id, 'image', { ownerId, host: hostLabel, label: '飞书图片转存', kind: 'image' })
+    } catch {
+      return
+    }
+  }
   const progress = { total: urls.length, done: 0 }
   jobs.set(article.id, progress)
   const replacements = new Map()
@@ -821,10 +936,13 @@ function startImageImport(deps, article, urls) {
   }
   void run().catch(() => {
     article.imageImport = { error: '图片转存结果保存失败，请重试。' }
-  }).finally(() => jobs.delete(article.id))
+  }).finally(() => {
+    jobs.delete(article.id)
+    leaseHandle?.release()
+  })
 }
 
-function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings = [], settings = {}, prepState = PREP_EMPTY, articles = []) {
+function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings = [], settings = {}, prepState = PREP_EMPTY, articles = [], ownerId = null) {
   if (!article) return null
   const currentText = new Map(article.blocks.map(block => [block.id, block.text]))
   const previousText = new Map()
@@ -839,6 +957,10 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
   }
   const effectiveLayoutPreferences = resolveLayoutPreferences(settings, article)
   const themeColors = THEME_COLORS[effectiveLayoutPreferences.theme] ?? THEME_COLORS.orange
+  const activeCover = activeCoverJob(store, article.id, ownerId)
+  const activeDiagram = activeDiagramJob(store, article.id, ownerId)
+  const activeImage = activeImageJob(store, article.id, ownerId)
+  const activeXhs = activeXhsJob(store, article.id, ownerId) ?? activeCollabXhsJob(article)
   return {
     id: article.id, topic: article.topic, title: article.title, titles: article.titles, summary: article.summary,
     publishedAt: article.publishedAt ?? null,
@@ -855,7 +977,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
     effectiveLayoutPreferences,
     derivatives: derivativesView(article),
     xhsRuns: xhsRunsView(article),
-    xhsJob: xhsJobMap(store).get(article.id) ?? null,
+    xhsJob: activeXhs,
     xhsError: article.xhsError ?? null,
     articleImages: extractArticleImages(article),
     xhsPalette: {
@@ -866,17 +988,19 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
       mark: themeColors.mark,
     },
     fixPlan: (({ picked, skipped }) => ({ count: picked.length, skipped }))(fixPlan(article)),
+    sectionSubtitles: summarizeH2Subtitles(article.blocks),
     chat: article.chat.slice(-40), canUndo: article.history.length > 0, zhuque: article.zhuque, notice: article.notice ?? null,
     job: pipeline.job(article.id),
-    coverRuns: coverRuns(article).map(run => run.status === 'running' && coverJobMap(store).get(article.id)?.id !== run.id
+    coverRuns: coverRuns(article).map(run => run.status === 'running' && activeCover?.id !== run.id
       ? { ...run, status: 'interrupted' } : run),
-    cover: article.cover ?? null, coverJob: coverJobMap(store).get(article.id) ?? null, coverError: article.coverError ?? null,
-    imageImport: imageJobMap(store).get(article.id) ?? article.imageImport ?? null,
-    inlineDiagrams: inlineDiagramView(article, store),
-    inlineDiagramJob: diagramJobMap(store).get(article.id) ?? null,
+    cover: article.cover ?? null, coverJob: activeCover, coverError: article.coverError ?? null,
+    imageImport: activeImage ?? article.imageImport ?? null,
+    inlineDiagrams: inlineDiagramView(article, store, ownerId),
+    inlineDiagramJob: activeDiagram,
     inlineDiagramMessage: article.inlineMessage ?? null,
     inlineDiagramStyles: inlineStyles,
     inlineDiagramStyleWarnings: inlineStyleWarnings,
+    svgCardDraft: article.svgCardDraft ?? null,
     sourceBag: buildSourceBagView(article, prepState, articles),
     preflight: runPreflight(
       { title: article.title, blocks: article.blocks },
@@ -898,9 +1022,10 @@ async function renderStylePreviewMarkdown(storeRoot, profile) {
   }
 }
 
-async function snapshotState(ctx, store, pipeline, prepStore) {
+async function snapshotState(ctx, store, pipeline, prepStore, { selection = null, ownerId = null } = {}) {
   const state = await store.read()
-  const current = state.articles.find(a => a.id === state.currentId && !a.archivedAt) ?? null
+  const activeId = selection ? selection.get(state) : state.currentId
+  const current = state.articles.find(a => a.id === activeId && !a.archivedAt) ?? null
   const info = modelInfo(ctx)
   const [settings, inlineCatalog, styleState, modelSupportsImages, prepState] = await Promise.all([
     readSettings(store.root),
@@ -918,16 +1043,18 @@ async function snapshotState(ctx, store, pipeline, prepStore) {
     hasPersonalStyle: styleState.active,
     personalStyleScopes: styleState.scopes,
     articles: state.articles.map(article => listMeta(article, { bannerReady: bannerView(article).ready })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    current: view(current, pipeline, store, inlineCatalog.styles.map(withInlineStylePreviewUrl), inlineCatalog.warnings, settings, prepStore ? prepState : PREP_EMPTY, state.articles),
+    current: view(current, pipeline, store, inlineCatalog.styles.map(withInlineStylePreviewUrl), inlineCatalog.warnings, settings, prepStore ? prepState : PREP_EMPTY, state.articles, ownerId),
     prepPlaceholders: buildPrepPlaceholders(prepState),
     model: info ? info.model : null, modelPinned: Boolean(modelOverride()), modelOk: modelStatus.ok, modelError: modelStatus.error, modelSupportsImages,
     storageProblems: [...store.problems, ...(prepStore?.problems ?? [])].map(p => p.message),
+    lastCollab: state.lastCollab ?? null,
     pendingAssetCleanupCount: mergePendingAssets(state.pendingAssetCleanup).length,
   }
 }
 
-function mustFind(state, id) {
-  const article = state.articles.find(a => a.id === (id ?? state.currentId))
+function mustFind(state, id, selection = null) {
+  const targetId = id ?? (selection ? selection.get(state) : state.currentId)
+  const article = state.articles.find(a => a.id === targetId)
   if (!article) throw Object.assign(new Error('文章不存在'), { status: 404 })
   return article
 }
@@ -939,7 +1066,11 @@ function mustBlock(article, id) {
 }
 
 function notBusy(pipeline, id) {
-  if (pipeline.job(id)) throw Object.assign(new Error('这篇文章还有任务在跑，等它结束再试。'), { status: 409 })
+  const job = pipeline.job(id)
+  if (job) {
+    if (job.remote) throw Object.assign(new Error(busyLeaseMessage(job, job.label || '后台任务')), { status: 409, code: 'CROSS_HOST_JOB_BUSY' })
+    throw Object.assign(new Error('这篇文章还有任务在跑，等它结束再试。'), { status: 409 })
+  }
 }
 
 function scheduleTime(value) {
@@ -966,7 +1097,7 @@ function assertCanReimport(deps, article) {
   mustActive(article, '归档稿件不能重新导入，请先恢复。')
   if (article.publishedAt) throw importConflict('已发布稿件不能覆盖正文。')
   notBusy(deps.pipeline, article.id)
-  if (coverJobMap(deps.store).has(article.id) || imageJobMap(deps.store).has(article.id) || diagramJobMap(deps.store).has(article.id)) {
+  if (activeCoverJob(deps.store, article.id, deps.ownerId) || activeImageJob(deps.store, article.id, deps.ownerId) || activeDiagramJob(deps.store, article.id, deps.ownerId)) {
     throw importConflict('请等封面生成、图片转存或插图任务完成后再重新导入。')
   }
 }
@@ -982,11 +1113,12 @@ function mustPastPublication(at) {
  * @param {{ctx: object, store: Store, pipeline: Pipeline}} deps - 依赖。
  */
 export async function route(deps, req, res) {
-  const { ctx, store, pipeline } = deps
+  const { ctx, store, pipeline, selection = null, ownerId = null, hostLabel = 'dsh' } = deps
   const prepStore = getPrepStore(deps)
   const url = new URL(req.url, 'http://local')
   const path = url.pathname.replace(/^.*\/wechat-studio\/?/, '')
-  const ok = async () => json(res, 200, await snapshotState(ctx, store, pipeline, prepStore))
+  const snap = () => snapshotState(ctx, store, pipeline, prepStore, { selection, ownerId })
+  const ok = async () => json(res, 200, await snap())
   const get = req.method === 'GET'
   const patch = req.method === 'PATCH'
   if (!get && req.method !== 'POST' && !patch) return json(res, 405, { error: '不支持的请求方法' })
@@ -995,6 +1127,12 @@ export async function route(deps, req, res) {
   }
 
   if (get) {
+    if (hostLabel === 'antigravity' && path === 'state/changes') {
+      // 先取版本再读快照。读取期间的新写入最迟会在下次检查时被发现。
+      const revision = await store.articleRevision() ?? ''
+      if (revision === url.searchParams.get('since')) return json(res, 200, { revision })
+      return json(res, 200, { revision, data: await snap() })
+    }
     if (path === 'state') return ok()
     if (path === 'prep') {
       if (!store.problems.length && !prepStore.problems.length) {
@@ -1306,7 +1444,7 @@ export async function route(deps, req, res) {
     case 'inline-diagrams/restore': {
       await store.update(state => {
         const article = activeInlineArticle(state, body.id)
-        if (diagramJobMap(store).has(article.id)) throw Object.assign(new Error('请等当前插图任务结束后再操作。'), { status: 409 })
+        if (activeDiagramJob(store, article.id, ownerId)) throw Object.assign(new Error('请等当前插图任务结束后再操作。'), { status: 409 })
         const diagram = inlineRecord(article, body.diagramId)
         if (path.endsWith('/ignore')) {
           if (article.blocks.some(block => block.id === diagram.insertedBlockId)) throw Object.assign(new Error('已插入的插图不能忽略，可以直接在正文中删除。'), { status: 409 })
@@ -1324,7 +1462,7 @@ export async function route(deps, req, res) {
     case 'inline-diagrams/delete': {
       const removed = await store.update(state => {
         const article = activeInlineArticle(state, body.id)
-        if (diagramJobMap(store).has(article.id)) throw Object.assign(new Error('请等当前插图任务结束后再操作。'), { status: 409 })
+        if (activeDiagramJob(store, article.id, ownerId)) throw Object.assign(new Error('请等当前插图任务结束后再操作。'), { status: 409 })
         const diagram = inlineRecord(article, body.diagramId)
         if (article.blocks.some(block => block.id === diagram.insertedBlockId)) throw Object.assign(new Error('已插入正文的插图不能直接删除，请先在正文中删除图片。'), { status: 409 })
         article.inlineDiagrams = article.inlineDiagrams.filter(item => item.id !== diagram.id)
@@ -1353,7 +1491,7 @@ export async function route(deps, req, res) {
     case 'inline-diagrams/reanchor': {
       await store.update(state => {
         const article = activeInlineArticle(state, body.id)
-        if (diagramJobMap(store).has(article.id)) throw Object.assign(new Error('请等当前插图任务结束后再操作。'), { status: 409 })
+        if (activeDiagramJob(store, article.id, ownerId)) throw Object.assign(new Error('请等当前插图任务结束后再操作。'), { status: 409 })
         const diagram = inlineRecord(article, body.diagramId)
         if (article.blocks.some(block => block.id === diagram.insertedBlockId)) throw Object.assign(new Error('已插入正文的插图不能换位置，请直接在正文中处理图片。'), { status: 409 })
         const target = mustBlock(article, body.blockId)
@@ -1459,9 +1597,9 @@ export async function route(deps, req, res) {
       const prepState = await prepStore.read()
       try {
         await store.update(async state => {
-          const source = mustFind(state, body.id)
+          const source = mustFind(state, body.id, selection)
           notBusy(pipeline, source.id)
-          if (coverJobMap(store).has(source.id) || imageJobMap(store).has(source.id) || diagramJobMap(store).has(source.id)) {
+          if (activeCoverJob(store, source.id, ownerId) || activeImageJob(store, source.id, ownerId) || activeDiagramJob(store, source.id, ownerId)) {
             throw Object.assign(new Error('请等封面生成、图片转存或插图任务完成后再创建副本。'), { status: 409 })
           }
           const latestBrief = resolveSponsoredBrief(source, prepState)
@@ -1471,10 +1609,15 @@ export async function route(deps, req, res) {
           rollback = () => {
             const index = state.articles.indexOf(duplicated.article)
             if (index !== -1) state.articles.splice(index, 1)
-            state.currentId = prevCurrentId
+            if (!selection) state.currentId = prevCurrentId
           }
           state.articles.push(duplicated.article)
-          state.currentId = duplicated.article.id
+          if (selection) {
+            selection.set(duplicated.article.id)
+            if (!state.currentId) state.currentId = duplicated.article.id
+          } else {
+            state.currentId = duplicated.article.id
+          }
         })
       } catch (err) {
         rollback?.()
@@ -1494,7 +1637,12 @@ export async function route(deps, req, res) {
         if (state.lastEndMark) article.endMark = normalizeEndMark(state.lastEndMark, 'horizon')
         if (state.lastImageFrame) article.imageFrame = normalizeImageFrame(state.lastImageFrame, 'tab')
         state.articles.push(article)
-        state.currentId = article.id
+        if (selection) {
+          selection.set(article.id)
+          if (!state.currentId) state.currentId = article.id
+        } else {
+          state.currentId = article.id
+        }
       })
       startImageImport(deps, article, urls)
       if (!hasBody) pipeline.draft(article.id)
@@ -1503,8 +1651,8 @@ export async function route(deps, req, res) {
     }
     case 'cover/select': {
       await store.update(async state => {
-        const article = mustFind(state, body.id)
-        if (coverJobMap(store).has(article.id)) {
+        const article = mustFind(state, body.id, selection)
+        if (activeCoverJob(store, article.id, ownerId)) {
           throw Object.assign(new Error('请等当前封面生成结束后再切换。'), { status: 409 })
         }
         const runs = coverRuns(article)
@@ -1529,7 +1677,10 @@ export async function route(deps, req, res) {
     case 'cover/generate': {
       const resolved = await resolveCoverStyle(store.root, body.style)
       if (!resolved) return json(res, 400, { error: '请先选择封面风格。' })
-      const article = mustFind(await store.read(), body.id)
+      const article = mustFind(await store.read(), body.id, selection)
+      mustActive(article, '归档稿件不能生成封面，请先恢复。')
+      const remoteCover = readActiveJobLeaseSync(store.root, article.id, 'cover', ownerId)
+      if (remoteCover) return json(res, 409, { error: busyLeaseMessage(remoteCover, '封面生成'), code: 'CROSS_HOST_JOB_BUSY' })
       if (!article.title?.trim() || !article.blocks.length) return json(res, 400, { error: '请先选定标题并填写正文。' })
       const { resolution = '2K', count = 1, format = 'png' } = body
       if (!COVER_RESOLUTIONS.includes(resolution) || !COVER_FORMATS.includes(format) ||
@@ -1545,7 +1696,10 @@ export async function route(deps, req, res) {
       const baseUrl = meta.baseUrlField ? settings[meta.baseUrlField] : ''
       if (!apiKey) return json(res, 400, { error: meta.missingKeyError })
       const { referenceImage: resolvedRef, referenceKind } = await resolveCoverReferenceImage(store.root, resolved, settings)
-      startCover(deps, article, apiKey, {
+      const prebuiltPrompt = hostLabel === 'antigravity' && typeof body.prompt === 'string' && body.prompt.trim()
+        ? body.prompt.trim()
+        : null
+      const started = startCover(deps, article, apiKey, {
         style: resolved.id,
         styleName: resolved.name,
         resolution,
@@ -1559,7 +1713,15 @@ export async function route(deps, req, res) {
         referenceKind,
         persona: settings.persona,
         customStyle: resolved.source === 'custom' ? resolved : null,
+        prebuiltPrompt,
       })
+      if (hostLabel === 'antigravity' && body.wait === true && started?.done) {
+        await started.done
+        return json(res, 200, {
+          ...(await snap()),
+          coverRun: started.record,
+        })
+      }
       return ok()
     }
     case 'cover-styles/analyze': {
@@ -1820,47 +1982,58 @@ export async function route(deps, req, res) {
     case 'articles/archive':
     case 'articles/restore': {
       await store.update(state => {
-        const article = mustFind(state, body.id)
+        const article = mustFind(state, body.id, selection)
         if (path === 'articles/restore') {
           delete article.archivedAt
           return
         }
         notBusy(pipeline, article.id)
         if (
-          coverJobMap(store).has(article.id)
-          || imageJobMap(store).has(article.id)
-          || diagramJobMap(store).has(article.id)
+          activeCoverJob(store, article.id, ownerId)
+          || activeImageJob(store, article.id, ownerId)
+          || activeDiagramJob(store, article.id, ownerId)
+          || activeXhsJob(store, article.id, ownerId)
           || hasDeriveJob(store, article.id)
         ) {
           throw Object.assign(new Error('请等封面生成、图片转存、插图或派生任务完成后再归档。'), { status: 409 })
         }
         article.archivedAt ??= new Date().toISOString()
+        selection?.clearIf(article.id)
         if (state.currentId === article.id) state.currentId = null
       })
       return ok()
     }
     case 'articles/select':
-      await store.update(state => {
-        const article = mustFind(state, body.id)
+      if (selection) {
+        const state = await store.read()
+        const article = mustFind(state, body.id, selection)
         if (article.archivedAt) throw Object.assign(new Error('请先恢复这篇稿件。'), { status: 409 })
-        state.currentId = article.id
-      })
+        selection.set(article.id)
+      } else {
+        await store.update(state => {
+          const article = mustFind(state, body.id)
+          if (article.archivedAt) throw Object.assign(new Error('请先恢复这篇稿件。'), { status: 409 })
+          state.currentId = article.id
+        })
+      }
       return ok()
     case 'articles/delete': {
       const queued = await store.update(state => {
-        const article = mustFind(state, body.id)
+        const article = mustFind(state, body.id, selection)
         mustArchived(article, '未归档稿件不能直接删除，请先归档后再删除。')
         notBusy(pipeline, article.id)
         if (
-          coverJobMap(store).has(article.id)
-          || imageJobMap(store).has(article.id)
-          || diagramJobMap(store).has(article.id)
+          activeCoverJob(store, article.id, ownerId)
+          || activeImageJob(store, article.id, ownerId)
+          || activeDiagramJob(store, article.id, ownerId)
+          || activeXhsJob(store, article.id, ownerId)
           || hasDeriveJob(store, article.id)
         ) {
           throw Object.assign(new Error('请等封面生成、图片转存、插图或派生任务完成后再删除这篇文章。'), { status: 409 })
         }
         const remaining = state.articles.filter(a => a.id !== article.id)
         state.articles = remaining
+        selection?.clearIf(article.id)
         if (state.currentId === article.id) state.currentId = remaining.findLast(a => !a.archivedAt)?.id ?? null
         const remainingDiagramIds = new Set(
           remaining.flatMap(a => (a.inlineDiagrams ?? []).map(item => item?.assetId).filter(Boolean)),
@@ -1886,7 +2059,7 @@ export async function route(deps, req, res) {
       const flush = await flushPendingAssetCleanup(store, prepStore)
       const queuedKeys = new Set(queued.map(pendingAssetKey))
       const failedCount = flush.remaining.filter(item => queuedKeys.has(pendingAssetKey(item))).length
-      const snapshot = await snapshotState(ctx, store, pipeline, prepStore)
+      const snapshot = await snap()
       const assetCleanup = { ok: failedCount === 0, failedCount, pendingCount: flush.remaining.length }
       return json(res, 200, {
         ...snapshot,
@@ -1896,7 +2069,7 @@ export async function route(deps, req, res) {
     }
     case 'assets/cleanup': {
       const flush = await flushPendingAssetCleanup(store, prepStore)
-      const snapshot = await snapshotState(ctx, store, pipeline, prepStore)
+      const snapshot = await snap()
       const remainingCount = flush.remaining.length
       return json(res, 200, {
         ...snapshot,
@@ -1920,6 +2093,16 @@ export async function route(deps, req, res) {
     case 'titles/regen': {
       const article = mustFind(await store.read(), body.id)
       pipeline.titles(article.id)
+      return ok()
+    }
+    case 'headings/subtitles': {
+      const article = mustFind(await store.read(), body.id)
+      mustActive(article, '归档稿件不能修改小节副标题，请先恢复。')
+      notBusy(pipeline, article.id)
+      if (!extractH2Sections(article).length) {
+        throw Object.assign(new Error('正文里还没有二级标题（##），先分好小节再生成。'), { status: 400 })
+      }
+      pipeline.sectionSubtitles(article.id)
       return ok()
     }
     case 'title/pick':
@@ -2024,7 +2207,7 @@ export async function route(deps, req, res) {
         touch(article)
       })
       return json(res, 200, {
-        ...(await snapshotState(ctx, store, pipeline, prepStore)),
+        ...(await snap()),
         replaced: { count: replacedCount, blocks: replacedBlocks },
       })
     }
@@ -2093,7 +2276,7 @@ export async function route(deps, req, res) {
         touch(target)
         return target
       })
-      if (body.style !== 'none' && !article.banners?.[body.style] && !pipeline.job(article.id)) pipeline.banner(article.id)
+      if (body.autoGenerate !== false && body.style !== 'none' && !article.banners?.[body.style] && !pipeline.job(article.id)) pipeline.banner(article.id)
       return ok()
     }
     case 'banner/generate': {
@@ -2171,8 +2354,9 @@ export async function route(deps, req, res) {
       await store.update(state => { mustFind(state, body.id).notice = null })
       return ok()
     case 'settings': {
-      const next = await updateSettings(store.root, body)
-      setModelOverride(next.model)
+      const patch = deps.isolateModel ? (({ model: _ignored, ...rest }) => rest)(body) : body
+      const next = await updateSettings(store.root, patch)
+      if (!deps.isolateModel) setModelOverride(next.model)
       return json(res, 200, { ...publicSettings(next), version: VERSION })
     }
     case 'zhuque/test': {
@@ -2211,7 +2395,7 @@ export async function route(deps, req, res) {
       }
       const result = await pushWechatDraft({ article, html: body.html, settings, cover: coverImage, fetchImpl: deps.fetchImpl })
       // 返回完整快照和其它 act 一样，warnings 让页面在推送成功后也能看到占位封面这类提醒
-      return json(res, 200, { ...(await snapshotState(ctx, store, pipeline, prepStore)), ok: true, mediaId: result.mediaId, warnings: result.warnings })
+      return json(res, 200, { ...(await snap()), ok: true, mediaId: result.mediaId, warnings: result.warnings })
     }
     case 'zhuque/detect': {
       const article = mustFind(await store.read(), body.id)
@@ -2327,6 +2511,11 @@ export async function route(deps, req, res) {
       const jobs = deriveJobSet(store)
       const lockKey = `${article.id}:${body.platform}`
       if (jobs.has(lockKey)) return json(res, 409, { error: '这个平台的派生正在生成，请稍候。' })
+      const deriveScope = body.platform === 'xhs' ? 'xhs' : `derive_${body.platform}`
+      const deriveLabel = body.platform === 'xhs' ? '小红书图文生成' : '一稿多发生成'
+      const leaseHandle = store?.root
+        ? acquireJobLeaseSync(store.root, article.id, deriveScope, { ownerId, host: hostLabel, label: deriveLabel, kind: deriveScope })
+        : null
 
       if (body.platform === 'xhs' && body.async === true) {
         jobs.add(lockKey)
@@ -2339,10 +2528,23 @@ export async function route(deps, req, res) {
           message: '正在策划整套小红书笔记文案与每页版式蓝图…',
         }
         progressMap.set(article.id, initialProgress)
-        await store.update(s => {
-          const target = s.articles.find(a => a.id === article.id)
-          if (target) target.xhsError = null
-        })
+        const releaseAsyncXhs = () => {
+          progressMap.delete(article.id)
+          jobs.delete(lockKey)
+          leaseHandle?.release()
+        }
+        try {
+          await store.update(s => {
+            const target = s.articles.find(a => a.id === article.id)
+            if (target) {
+              target.xhsError = null
+              delete target.xhsCollabJob
+            }
+          })
+        } catch (err) {
+          releaseAsyncXhs()
+          throw err
+        }
         const run = async () => {
           try {
             await generateDerivative(ctx, store, {
@@ -2359,7 +2561,10 @@ export async function route(deps, req, res) {
             })
             await store.update(s => {
               const target = s.articles.find(a => a.id === article.id)
-              if (target) target.xhsError = null
+              if (target) {
+              target.xhsError = null
+              delete target.xhsCollabJob
+            }
             })
           } catch (err) {
             await store.update(s => {
@@ -2367,8 +2572,7 @@ export async function route(deps, req, res) {
               if (target) target.xhsError = err.message || '小红书图文生成失败，请重试。'
             }).catch(() => {})
           } finally {
-            progressMap.delete(article.id)
-            jobs.delete(lockKey)
+            releaseAsyncXhs()
           }
         }
         void run()
@@ -2390,12 +2594,13 @@ export async function route(deps, req, res) {
         throw err
       } finally {
         jobs.delete(lockKey)
+        leaseHandle?.release()
       }
       return ok()
     }
     case 'derive/redesign-card': {
       const state = await store.read()
-      const article = mustFind(state, body.id)
+      const article = mustFind(state, body.id, selection)
       const cardIndex = Number(body.cardIndex)
       if (!Number.isInteger(cardIndex) || cardIndex < 0) {
         return json(res, 400, { error: '无效的卡片页码。' })
@@ -2403,6 +2608,9 @@ export async function route(deps, req, res) {
       const jobs = deriveJobSet(store)
       const lockKey = `${article.id}:xhs`
       if (jobs.has(lockKey)) return json(res, 409, { error: '小红书卡片正在生成或重设计，请稍候。' })
+      const leaseHandle = store?.root
+        ? acquireJobLeaseSync(store.root, article.id, 'xhs', { ownerId, host: hostLabel, label: '小红书卡片重设计', kind: 'xhs' })
+        : null
       jobs.add(lockKey)
       try {
         await redesignXhsCard(ctx, store, {
@@ -2417,19 +2625,20 @@ export async function route(deps, req, res) {
         throw err
       } finally {
         jobs.delete(lockKey)
+        leaseHandle?.release()
       }
       return ok()
     }
     case 'derive/update': {
       const state = await store.read()
-      const article = mustFind(state, body.id)
+      const article = mustFind(state, body.id, selection)
       await updateDerivative(store, { id: article.id, platform: body.platform, payload: body.payload })
       return ok()
     }
     case 'derive/delete': {
       const state = await store.read()
-      const article = mustFind(state, body.id)
-      if (body.platform === 'xhs' && deriveJobSet(store).has(`${article.id}:xhs`)) {
+      const article = mustFind(state, body.id, selection)
+      if (body.platform === 'xhs' && (deriveJobSet(store).has(`${article.id}:xhs`) || activeXhsJob(store, article.id, ownerId))) {
         return json(res, 409, { error: '小红书卡片正在生成或重设计，请稍候。' })
       }
       await deleteDerivative(store, { id: article.id, platform: body.platform })
@@ -2567,7 +2776,7 @@ export async function route(deps, req, res) {
         return newBlocks.map(b => b.id)
       })
 
-      const stateSnap = await snapshotState(ctx, store, pipeline, prepStore)
+      const stateSnap = await snap()
       return json(res, 200, {
         ...stateSnap,
         fallback,
@@ -2639,7 +2848,9 @@ export async function route(deps, req, res) {
         markdown: body.markdown,
         operationId: body.operationId,
         scheduleTime: body.scheduleTime,
+        preserveCurrentId: Boolean(selection),
       })
+      selection?.set(promoted.articleId)
 
       let imageTransfer = null
       let warnings = []
@@ -2661,13 +2872,13 @@ export async function route(deps, req, res) {
           pipeline.titles?.(promoted.articleId)
         }
       } else if (promoted.mode === 'ai') {
-        if (article && article.blocks.length === 0 && !pipeline.job(promoted.articleId)) {
+        if (body.skipPipeline !== true && article && article.blocks.length === 0 && !pipeline.job(promoted.articleId)) {
           pipeline.draft?.(promoted.articleId)
         }
       }
 
       const [stateSnap, prepSnap] = await Promise.all([
-        snapshotState(ctx, store, pipeline, prepStore),
+        snap(),
         prepView(prepStore, store),
       ])
       return json(res, 200, {
@@ -2771,11 +2982,22 @@ export function requestRejection(ctx, req) {
   return 403
 }
 
-export function createHandler(ctx, { store = new Store(), prepStore = new JsonStore(store.root, { file: 'prep.json', empty: PREP_EMPTY }), fetchImpl, getAuthCtx } = {}) {
-  const pipeline = new Pipeline({ ctx, store, skillsDir: join(store.root, 'skills'), fetchImpl })
+export function createHandler(ctx, {
+  store = new Store(),
+  prepStore = new JsonStore(store.root, { file: 'prep.json', empty: PREP_EMPTY }),
+  fetchImpl,
+  getAuthCtx,
+  isolateSelection = false,
+  selectionFile = null,
+  isolateModel = false,
+  hostLabel = 'dsh',
+} = {}) {
+  const ownerId = createJobOwner()
+  const selection = createSelectionController({ isolateSelection, selectionFile })
+  const pipeline = new Pipeline({ ctx, store, skillsDir: join(store.root, 'skills'), fetchImpl, hostLabel, ownerId })
   const insightsStore = new JsonStore(store.root, { file: 'insights.json', empty: INSIGHTS_EMPTY })
   const versionChecker = createVersionChecker({ currentVersion: VERSION, fetchImpl })
-  const deps = { ctx, store, prepStore, pipeline, insightsStore, versionChecker, fetchImpl }
+  const deps = { ctx, store, prepStore, pipeline, insightsStore, versionChecker, fetchImpl, selection, ownerId, hostLabel, isolateModel }
   const startupReady = (async () => {
     const [state] = await Promise.all([store.read(), prepStore.read()])
     for (const problem of [...store.problems, ...prepStore.problems]) {
@@ -2783,6 +3005,8 @@ export function createHandler(ctx, { store = new Store(), prepStore = new JsonSt
       if (typeof warn === 'function') warn(problem.message)
       else console.warn(problem.message)
     }
+    // 其他宿主正在执行后台任务时，跳过启动期孤儿清理，避免误删进行中的素材。
+    if (hasAnyActiveJobLeaseSync(store.root)) return
     // 有稿件没加载出来时，无法判断哪些插图是孤儿，宁可不清。
     if (!store.problems.length) {
       await removeOrphanInlineImages(store.root, state.articles)
@@ -2794,9 +3018,11 @@ export function createHandler(ctx, { store = new Store(), prepStore = new JsonSt
       await removeOrphanPrepAssets(store.root, latestPrep, state.articles)
     }
   })().catch(() => {})
-  // 启动时恢复用户在插件里选过的模型
-  readSettings(store.root).then(saved => setModelOverride(saved.model)).catch(() => {})
-  return async (req, res) => {
+  // 启动时恢复用户在插件里选过的模型（独立模型宿主如 Antigravity 不读取共享 settings.json.model）
+  if (!isolateModel) {
+    readSettings(store.root).then(saved => setModelOverride(saved.model)).catch(() => {})
+  }
+  const handler = async (req, res) => {
     await startupReady
     try {
       const rejection = requestRejection(getAuthCtx ? getAuthCtx() : ctx, req)
@@ -2807,6 +3033,8 @@ export function createHandler(ctx, { store = new Store(), prepStore = new JsonSt
       json(res, err.status || 500, { error: err.message, ...(err.code ? { code: err.code } : {}) })
     }
   }
+  handler.dispose = () => disposeJobOwner(ownerId)
+  return handler
 }
 
 export const name = 'dsh-wechat-studio'

@@ -12,7 +12,8 @@ import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, resolveCoverStyleName } from '
 // 稿面：左边对话改稿，中间是稿子和纸边批注，右边是标题、朱雀质检和导出。
 import React from 'react'
 import { cardMarkdown, emphasisFormats, formatSelection, insertFormats } from './editor-format.js'
-import { act, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, getState, loadCoverStyles, loadLayout, loadModels, loadRevisions, loadSettings, loadSkills, loadStyleProfile, loadVersion, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, saveSettings, setQuickCaptureOpen, setState, testWechat, testZhuque, toast, uploadImage, uploadPortrait, uploadReport, useStudio } from './state.js'
+import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadModels, loadRevisions, loadSettings, loadSkills, loadStyleProfile, loadVersion, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, saveSettings, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, testWechat, testZhuque, toast, uploadImage, uploadPortrait, uploadReport, useStudio } from './state.js'
+import { apiUrl, getHostBridge, getHostKind } from './runtime.js'
 import { deriveDigest, MAX_DIGEST } from '../src/wechat-meta.js'
 import { diffInline } from './text-diff.js'
 import { CustomCoverStyleCard, CustomCoverStyleWizard, CustomCoverTestBanner } from './custom-cover-style.jsx'
@@ -1234,10 +1235,34 @@ function BannerBar({ article }) {
   )
 }
 
+function sectionSubtitleStats(article) {
+  if (article?.sectionSubtitles && typeof article.sectionSubtitles.total === 'number') {
+    return article.sectionSubtitles
+  }
+  let total = 0
+  let withSubtitle = 0
+  for (const block of article?.blocks ?? []) {
+    const line = String(block?.text ?? '').trim()
+    if (!line || line.includes('\n') || !/^##[ \t]+\S/.test(line)) continue
+    total += 1
+    const rest = line.replace(/^##[ \t]+/, '')
+    const pipe = rest.indexOf('|')
+    if (pipe !== -1 && rest.slice(pipe + 1).trim()) withSubtitle += 1
+  }
+  return { total, withSubtitle, missing: total - withSubtitle }
+}
+
+async function runSectionSubtitles(article) {
+  await act('headings/subtitles', { id: article.id })
+}
+
 function LayoutView({ article, brand, mp }) {
   const pending = useStudio(s => s.pending)
   const layout = useStudio(s => s.layout)
   const tried = useStudio(s => s.bannerTried)
+  const hasDirectModel = useStudio(s => Boolean(s.data?.model))
+  const h2Stats = sectionSubtitleStats(article)
+  const generatingSubtitles = article.job?.kind === 'subtitles' || pending === 'headings/subtitles'
   const [previewMode, setPreviewMode] = React.useState('article')
   const frame = React.useRef(null)
   React.useEffect(() => { setPreviewMode('article') }, [article.id])
@@ -1350,6 +1375,27 @@ function LayoutView({ article, brand, mp }) {
                 })}
               </SlidingTabs>
             </div>
+            {h2Stats.total > 0 ? (
+              <div className="ws-endmark-picker">
+                <span className="ws-endmark-label">小节副标题</span>
+                <button
+                  type="button"
+                  className="ws-btn ws-subtitles-btn"
+                  disabled={Boolean(article.job) || generatingSubtitles}
+                  title="按各小节正文内容，用 AI 自动生成或更新 ## 后的英文副标题（替代固定的 PART 01）"
+                  onClick={() => void runSectionSubtitles(article, hasDirectModel)}
+                >
+                  <Icon name="spark" size={13} />
+                  {generatingSubtitles
+                    ? '正在生成…'
+                    : h2Stats.withSubtitle === h2Stats.total
+                      ? `重生成英文副标题（${h2Stats.total}）`
+                      : h2Stats.withSubtitle > 0
+                        ? `补全英文副标题（${h2Stats.withSubtitle}/${h2Stats.total}）`
+                        : `生成英文副标题（${h2Stats.total}）`}
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -1412,9 +1458,26 @@ const CHAT_QUICK_PROMPTS = [
 function ChatPane({ article }) {
   const [text, setText] = React.useState('')
   const seed = useStudio(s => s.chatDraftSeed)
+  const hasDirectModel = useStudio(s => Boolean(s.data?.model))
   const listRef = React.useRef(null)
   const inputRef = React.useRef(null)
   const busy = Boolean(article.job)
+  const isAntigravity = getHostKind() === 'antigravity'
+  const hostBridge = getHostBridge()
+  const useHeadlessAgy = isAntigravity && !hasDirectModel && !hostBridge?.canSendMessage?.() && Boolean(hostBridge?.canRunHeadless?.())
+  const sendToAntigravity = async rawMessage => {
+    const message = String(rawMessage ?? '').trim()
+    if (!message) return false
+    const res = await dispatchAntigravityCollab({
+      task: 'chat',
+      label: '对话改稿',
+      articleId: article.id,
+      params: { message },
+      summary: `把本次改稿要求交给 Antigravity 对话执行（免费使用你的订阅套餐模型），改完后自动写回正文并支持撤销。`,
+    })
+    if (res?.ok) setText('')
+    return Boolean(res?.ok)
+  }
   React.useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: scrollBehavior() }) }, [article.chat.length, busy])
   React.useEffect(() => {
     if (!seed?.text) return
@@ -1431,6 +1494,10 @@ function ChatPane({ article }) {
     event.preventDefault()
     const message = text.trim()
     if (!message || busy) return
+    if (isAntigravity && !hasDirectModel) {
+      await sendToAntigravity(message)
+      return
+    }
     setText('')
     if (!(await act('chat', { message }))) setText(message)
   }
@@ -1440,7 +1507,13 @@ function ChatPane({ article }) {
       <h2 className="ws-pane-title">改稿</h2>
       <div className="ws-chat-list" ref={listRef}>
         {article.chat.length ? null : (
-          <p className="ws-muted">说一句，改一段。比如「第 3 段太啰嗦，砍一半」「开头直接一点」「标题别超过 20 个字」。</p>
+          <p className="ws-muted">
+            {isAntigravity && !hasDirectModel
+              ? (useHeadlessAgy
+                  ? '当前已连接本机 agy 订阅模型（免 Key）：输入修改意见后将直接后台改稿并自动写回，支持撤销。'
+                  : '当前为 Antigravity 对话协作模式：输入修改意见后会发送到 Antigravity 对话，由你当前选中的账户模型改稿并写回。')
+              : '说一句，改一段。比如「第 3 段太啰嗦，砍一半」「开头直接一点」「标题别超过 20 个字」。'}
+          </p>
         )}
         {article.chat.map((turn, index) => turn.role === 'user' ? <p className="ws-bubble" key={index}>{turn.text}</p> : (
           <div className={`ws-reply ${turn.error ? 'is-error' : ''}`} key={index}>
@@ -1464,12 +1537,19 @@ function ChatPane({ article }) {
                 requestAnimationFrame(() => inputRef.current?.focus())
               }}>{item.label}</button>
           ))}
+          {isAntigravity && hasDirectModel && hostBridge?.sendMessage ? (
+            <button type="button" className="ws-chat-chip" disabled={busy || !text.trim()}
+              title="改用 Antigravity 当前对话里的账户模型执行本次修改"
+              onClick={() => void sendToAntigravity(text)}>发给 Antigravity</button>
+          ) : null}
         </div>
       ) : null}
       <form className="ws-composer" onSubmit={send}>
         <label className="ws-sr" htmlFor="ws-chat-input">改稿指令</label>
-        <input ref={inputRef} id="ws-chat-input" type="text" value={text} placeholder="说一句，改一段" autoComplete="off" onChange={e => setText(e.target.value)} />
-        <button type="submit" className="ws-send" aria-label="发送" disabled={busy || !text.trim()}><Icon name="send" size={17} /></button>
+        <input ref={inputRef} id="ws-chat-input" type="text" value={text}
+          placeholder={isAntigravity && !hasDirectModel ? (useHeadlessAgy ? '输入改稿意见，直接用 Antigravity 订阅模型改稿' : '输入改稿意见，发给 Antigravity 对话执行') : '说一句，改一段'}
+          autoComplete="off" onChange={e => setText(e.target.value)} />
+        <button type="submit" className="ws-send" aria-label={isAntigravity && !hasDirectModel ? '发给 Antigravity 对话' : '发送'} disabled={busy || !text.trim()}><Icon name="send" size={17} /></button>
       </form>
     </section>
   )
@@ -1568,7 +1648,7 @@ function CoverStyleDialog({ article }) {
     event.preventDefault()
     event.stopPropagation()
     if (busy || deletingId) return
-    if (!window.confirm(`确定删除自定义封面风格「${item.name}」吗？\n删除后不影响已生成的文章封面，但后续无法再用此风格。`)) return
+    if (!(await confirmAction(`确定删除自定义封面风格「${item.name}」吗？\n删除后不影响已生成的文章封面，但后续无法再用此风格。`, { title: '删除自定义封面风格', confirmText: '删除', danger: true }))) return
     setDeletingId(item.id)
     setZoom(null)
     try {
@@ -1705,7 +1785,7 @@ function CoverHistoryDialog({ article }) {
     month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
   })
   const { closing, requestClose: close } = useDialogClose(() => setState({ dialog: null }))
-  const imageUrl = id => `wechat-studio/cover/image?${new URLSearchParams({ id: article.id, asset: id })}`
+  const imageUrl = id => apiUrl(`cover/image?${new URLSearchParams({ id: article.id, asset: id })}`)
   return (
     <div className={`ws-scrim${closing ? ' is-closing' : ''}`} ref={scrimRef} onMouseDown={event => { if (event.target === event.currentTarget) close() }}
       onKeyDown={event => { if (event.key === 'Escape') close() }}>
@@ -1775,7 +1855,7 @@ function CoverHistoryDialog({ article }) {
 function CoverPane({ article }) {
   const pending = useStudio(s => s.pending)
   const { cover, coverJob, coverError } = article
-  const imageUrl = id => `wechat-studio/cover/image?${new URLSearchParams({ id: article.id, asset: id })}`
+  const imageUrl = id => apiUrl(`cover/image?${new URLSearchParams({ id: article.id, asset: id })}`)
   const src = cover && imageUrl(cover.id)
   return (
     <section className="ws-sec">
@@ -1917,7 +1997,11 @@ function ArticleSummaryEditor({ article, busy }) {
 
 function ArticleInfoPane({ article, cloudinaryReady }) {
   const busy = Boolean(article.job)
+  const hasDirectModel = useStudio(s => Boolean(s.data?.model))
+  const pending = useStudio(s => s.pending)
   const generating = article.job?.kind === 'titles'
+  const generatingSubtitles = article.job?.kind === 'subtitles' || pending === 'headings/subtitles'
+  const h2Stats = sectionSubtitleStats(article)
   const [showTitles, setShowTitles] = React.useState(false)
   const reimportReason = article.publishedAt ? '已发布稿件不能覆盖正文。'
     : article.job || article.coverJob || article.inlineDiagramJob || article.imageImport?.total
@@ -1956,6 +2040,22 @@ function ArticleInfoPane({ article, cloudinaryReady }) {
             {item.recommended && item.reason ? <small>{item.reason}</small> : null}
           </button>
         ))}
+      </div> : null}
+      {h2Stats.total > 0 ? <div className="ws-sec ws-side-subtitles">
+        <div className="ws-sec-head">
+          <h3 className="ws-pane-title">小节英文副标题</h3>
+          <button type="button" className="ws-link" disabled={busy || generatingSubtitles}
+            onClick={() => void runSectionSubtitles(article, hasDirectModel)}>
+            {generatingSubtitles ? '生成中…' : h2Stats.withSubtitle === h2Stats.total ? '重新生成' : h2Stats.withSubtitle > 0 ? '补全 / 刷新' : 'AI 生成'}
+          </button>
+        </div>
+        <p className="ws-muted ws-small">
+          {generatingSubtitles
+            ? <span className="ws-shimmer">正在按各节正文提炼英文关键词…</span>
+            : h2Stats.withSubtitle === h2Stats.total
+              ? `全部 ${h2Stats.total} 个大标题已带英文副标题（替代默认 PART 编号）。`
+              : `已填 ${h2Stats.withSubtitle}/${h2Stats.total} 个大标题，未填的小节会回退显示 PART 编号。`}
+        </p>
       </div> : null}
       <details className="ws-manual">
         <summary>更多操作</summary>
@@ -2199,6 +2299,7 @@ function Steps({ article, flagged, retest, onQuality }) {
 
 export function NewDialog() {
   const hasPersonalWriterStyle = useStudio(s => s.data?.personalStyleScopes?.writer ?? s.data?.hasPersonalStyle)
+  const hasDirectModel = useStudio(s => Boolean(s.data?.model))
   const savedDraft = React.useMemo(() => getState().newDialogDraft, [])
   const [tab, setTab] = React.useState(savedDraft?.tab ?? 'paste')
   const [topic, setTopic] = React.useState(savedDraft?.topic ?? '')
@@ -2209,6 +2310,8 @@ export function NewDialog() {
   const readingRef = React.useRef(false)
   const handleReadingChange = value => { readingRef.current = value; setReading(value) }
   const locked = busy || reading
+  const isAntigravity = getHostKind() === 'antigravity'
+  const useAntigravityWrite = tab === 'write' && isAntigravity && !hasDirectModel
   const { closing, requestClose } = useDialogClose(() => setState({ dialog: null, newDialogDraft: null }))
   const close = () => { if (!locked) requestClose() }
   const openStyleFromNew = () => {
@@ -2218,8 +2321,25 @@ export function NewDialog() {
   const submit = async event => {
     event.preventDefault()
     if (busy || readingRef.current) return
+    if (useAntigravityWrite) {
+      setBusy(true)
+      const res = await dispatchAntigravityCollab({
+        task: 'draft',
+        label: '起草新文章',
+        params: { title: topic.trim(), brief: material.trim() },
+        summary: '使用你的 Antigravity 订阅模型按当前写作风格起草完整 Markdown，并自动写入工作台。',
+      })
+      setBusy(false)
+      if (res?.ok) setState({ dialog: null, newDialogDraft: null })
+      return
+    }
     setBusy(true)
-    const ok = await act('articles/new', { id: undefined, ...(tab === 'paste' ? { markdown } : { topic, material }) })
+    const ok = await act('articles/new', {
+      id: undefined,
+      ...(tab === 'paste'
+        ? { markdown, ...(isAntigravity && !hasDirectModel ? { titles: false } : {}) }
+        : { topic, material }),
+    })
     setBusy(false)
     if (ok) setState({ dialog: null, newDialogDraft: null, module: 'paper', paperHome: false, view: 'paper', editing: null })
   }
@@ -2252,7 +2372,11 @@ export function NewDialog() {
         )}
         <div className="ws-dialog-foot">
           <button type="button" className="ws-btn" onClick={close}>取消</button>
-          <button type="submit" className="ws-btn is-primary" disabled={locked || (tab === 'paste' && !markdown.trim())}>{busy ? (tab === 'paste' ? '正在导入…' : '正在创建…') : (tab === 'paste' ? '放上稿面' : '开始写')}</button>
+          <button type="submit" className="ws-btn is-primary" disabled={locked || (tab === 'paste' && !markdown.trim())}>
+            {busy
+              ? (tab === 'paste' ? '正在导入…' : useAntigravityWrite ? '正在发送…' : '正在创建…')
+              : (tab === 'paste' ? '放上稿面' : useAntigravityWrite ? '发给 Antigravity 写稿' : '开始写')}
+          </button>
         </div>
       </form>
     </div>
@@ -2426,6 +2550,26 @@ function ReimportDialog({ article }) {
 }
 
 function ModelButton({ data }) {
+  const isAntigravity = getHostKind() === 'antigravity'
+  if (isAntigravity) {
+    const hostBridge = getHostBridge()
+    const canSend = Boolean(hostBridge?.canSendMessage?.())
+    const canHeadless = Boolean(hostBridge?.canRunHeadless?.())
+    const agyModel = hostBridge?.getAgyModel?.() || ''
+    const label = data.model || (!canSend && canHeadless ? (agyModel || 'Antigravity 订阅') : 'Antigravity 对话')
+    const title = data.modelError
+      ? `上次直连调用失败：${data.modelError}`
+      : data.model
+        ? `当前已启用面板直连 API（${data.model}），点击切换或改用 Antigravity 订阅模型`
+        : !canSend && canHeadless
+          ? `当前已检测到本机 agy CLI，全屏自动用 Antigravity 订阅模型后台执行${agyModel ? `（${agyModel}）` : ''}（免 Key，点击切换模型或配置直连 API）`
+          : '当前使用 Antigravity 对话协作模式（零额外 Key，点击可配置面板直连 API）'
+    return (
+      <button type="button" className={`ws-model ${data.modelOk === false ? 'is-warn' : ''}`} title={title} onClick={() => setState({ dialog: 'model' })}>
+        <Icon name="spark" size={13} />{label}
+      </button>
+    )
+  }
   const title = data.modelError ? `上次调用失败：${data.modelError}` : data.modelPinned ? '插件指定的模型，点击切换' : '跟随 DeepSeek Harness 默认模型，点击切换'
   return (
     <button type="button" className={`ws-model ${data.model ? '' : 'is-off'} ${data.modelOk === false ? 'is-warn' : ''}`} title={title} onClick={() => setState({ dialog: 'model' })}>
@@ -2434,7 +2578,211 @@ function ModelButton({ data }) {
   )
 }
 
-function ModelDialog() {
+const ANTIGRAVITY_API_PRESETS = [
+  { label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-pro' },
+  { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-sonnet-4' },
+  { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o' },
+]
+
+function AntigravityModelDialog() {
+  const hostBridge = getHostBridge()
+  const [cfg, setCfg] = React.useState(null)
+  const [baseUrl, setBaseUrl] = React.useState('https://api.deepseek.com/v1')
+  const [model, setModel] = React.useState('deepseek-chat')
+  const [apiKey, setApiKey] = React.useState('')
+  const [agyModel, setAgyModel] = React.useState('')
+  const [agyModels, setAgyModels] = React.useState(null)
+  const [agyModelsError, setAgyModelsError] = React.useState('')
+  const [agyBusy, setAgyBusy] = React.useState(false)
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState('')
+  const { closing, requestClose: close } = useDialogClose(() => setState({ dialog: null }))
+
+  React.useEffect(() => {
+    let active = true
+    hostBridge?.loadLlmConfig?.()
+      .then(data => {
+        if (!active || !data) return
+        setCfg(data)
+        if (data.baseUrl) setBaseUrl(data.baseUrl)
+        if (data.model) setModel(data.model)
+        setAgyModel(data.agyModel || '')
+        if (data.agyAvailable && hostBridge?.listAgyModels) {
+          hostBridge.listAgyModels()
+            .then(list => {
+              if (!active || !list) return
+              setAgyModels(Array.isArray(list.models) ? list.models : [])
+            })
+            .catch(err => {
+              if (active) setAgyModelsError(err?.message || '读取订阅模型列表失败')
+            })
+        }
+      })
+      .catch(err => { if (active) setError(err?.message || '读取模型配置失败') })
+    return () => { active = false }
+  }, [hostBridge])
+
+  const pickAgyModel = async nextModel => {
+    if (agyBusy || !hostBridge?.saveAgyModel) return
+    setAgyBusy(true)
+    try {
+      const next = await hostBridge.saveAgyModel(nextModel)
+      setCfg(next)
+      setAgyModel(next?.agyModel || '')
+      await refresh()
+      toast(next?.agyModel ? `后台直跑已切换为 ${next.agyModel}` : '后台直跑已设为跟随 agy 默认模型')
+    } catch (err) {
+      toast(err?.message || '保存订阅模型失败', true)
+    } finally {
+      setAgyBusy(false)
+    }
+  }
+
+  const saveDirect = async event => {
+    event.preventDefault()
+    if (busy || !hostBridge?.saveLlmConfig) return
+    setBusy(true)
+    setError('')
+    try {
+      const next = await hostBridge.saveLlmConfig({ baseUrl, model, apiKey })
+      setCfg(next)
+      setApiKey('')
+      await refresh()
+      toast(`已启用面板直连 API（${next.model}）`)
+      close()
+    } catch (err) {
+      setError(err?.message || '保存失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const clearDirect = async () => {
+    if (busy || !hostBridge?.clearLlmConfig) return
+    setBusy(true)
+    setError('')
+    try {
+      const next = await hostBridge.clearLlmConfig()
+      setCfg(next)
+      setApiKey('')
+      await refresh()
+      toast(next.configured ? '已清除本地保存配置（当前仍检测到环境变量 Key）' : '已切换为 Antigravity 免 Key 模式')
+    } catch (err) {
+      setError(err?.message || '清除失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const canSend = Boolean(hostBridge?.canSendMessage?.())
+  const agyAvailable = cfg ? Boolean(cfg.agyAvailable) : Boolean(hostBridge?.canRunHeadless?.())
+
+  return (
+    <div className={`ws-scrim${closing ? ' is-closing' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
+      <div className="ws-dialog" role="dialog" aria-modal="true" aria-label="模型与协作模式">
+        <div className="ws-dialog-head">
+          <h2 className="ws-dialog-title">模型与协作模式（Antigravity）</h2>
+          <button type="button" className="ws-icon-btn" aria-label="关闭" onClick={close}><Icon name="close" /></button>
+        </div>
+
+        <div className="ws-model-group">
+          <h3>模式 1 · Antigravity 订阅模型（默认 · 零额外 Key）</h3>
+          <p className="ws-muted ws-small">
+            直接使用你 Antigravity 订阅账号里的模型（Gemini / Claude 等）完成写稿、改段、标题、横幅、副标题、去 AI 味、串推、小红书自由设计画布、封面提示词、正文插图分析与动画卡片，生成后自动写回工作区并刷新画布。
+            {canSend
+              ? ' 当前侧边栏已连接对话，点按钮会一键直发当前对话。'
+              : agyAvailable
+                ? ' 已检测到本机 agy CLI：当前全屏视图点按钮将自动拉起官方 agy -p 后台执行（免复制、实时进度、自动刷新）。'
+                : ' 当前为全屏视图且未检测到本机 agy CLI，将回退为复制协作指令；安装官方 agy CLI 或在对话右侧栏打开即可免复制一键直跑。'}
+          </p>
+          {cfg && !cfg.configured ? (
+            <p className="ws-ok ws-small" style={{ marginTop: 6 }}>
+              {canSend
+                ? '✓ 当前正在使用侧边栏对话直发模式（免 Key）'
+                : agyAvailable
+                  ? '✓ 当前正在使用本机 agy CLI 一键后台直跑模式（免 Key）'
+                  : '✓ 当前正在使用协作指令同步模式（免 Key）'}
+            </p>
+          ) : null}
+          {agyAvailable ? (
+            <div style={{ marginTop: 10 }}>
+              <div className="ws-muted ws-small" style={{ marginBottom: 6 }}>
+                全屏后台直跑模型（可选，默认跟随 agy 当前模型）：
+              </div>
+              <div className="ws-chips">
+                <button
+                  type="button"
+                  disabled={agyBusy}
+                  className={!agyModel ? 'is-on' : ''}
+                  aria-pressed={!agyModel}
+                  onClick={() => void pickAgyModel('')}
+                >
+                  跟随 agy 默认
+                </button>
+                {(agyModels ?? []).map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={agyBusy}
+                    className={agyModel === item.id ? 'is-on' : ''}
+                    aria-pressed={agyModel === item.id}
+                    onClick={() => void pickAgyModel(item.id)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              {agyModels === null && !agyModelsError ? <p className="ws-shimmer ws-small" style={{ marginTop: 4 }}>正在读取 agy 订阅模型列表…</p> : null}
+              {agyModelsError ? <p className="ws-muted ws-small" style={{ marginTop: 4 }}>{agyModelsError}</p> : null}
+            </div>
+          ) : null}
+        </div>
+
+        <form className="ws-model-group" onSubmit={saveDirect}>
+          <h3>模式 2 · 面板内直连 API（可选 · 自有 API Key）</h3>
+          <p className="ws-muted ws-small">
+            如需在全屏画布里原地静默流式生成全部 18 项后台 AI 能力，可填写你自己的 OpenAI 兼容 API（仅保存在 Antigravity 专属目录，不影响 DSH 的模型配置）。
+          </p>
+          <div className="ws-chips" style={{ marginTop: 8, marginBottom: 4 }}>
+            {ANTIGRAVITY_API_PRESETS.map(preset => (
+              <button
+                key={preset.label}
+                type="button"
+                disabled={busy}
+                className={baseUrl.replace(/\/+$/, '') === preset.baseUrl ? 'is-on' : ''}
+                onClick={() => { setBaseUrl(preset.baseUrl); setModel(preset.model) }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          <label className="ws-field" style={{ marginTop: 6 }}>
+            <span>接口地址（Base URL）</span>
+            <input type="text" value={baseUrl} placeholder="https://api.deepseek.com/v1" onChange={e => setBaseUrl(e.target.value)} disabled={busy} />
+          </label>
+          <label className="ws-field">
+            <span>模型名（Model）</span>
+            <input type="text" value={model} placeholder="deepseek-chat / gpt-4o / gemini-2.5-pro" onChange={e => setModel(e.target.value)} disabled={busy} />
+          </label>
+          <label className="ws-field">
+            <span>API Key{cfg?.hasApiKey ? `（已配置：${cfg.apiKeyHint}，留空保持不变）` : ''}</span>
+            <input type="password" value={apiKey} placeholder={cfg?.hasApiKey ? '留空保持当前密钥' : 'sk-...'} autoComplete="off" onChange={e => setApiKey(e.target.value)} disabled={busy} />
+          </label>
+          {error ? <p className="ws-warn">{error}</p> : null}
+          <div className="ws-dialog-foot" style={{ marginTop: 10 }}>
+            {cfg?.hasSavedKey ? (
+              <button type="button" className="ws-btn" disabled={busy} onClick={clearDirect}>清除直连配置</button>
+            ) : <span />}
+            <button type="submit" className="ws-btn is-primary" disabled={busy}>{busy ? '正在保存…' : '保存并启用直连'}</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+function DshModelDialog() {
   const [list, setList] = React.useState(null)
   const [busy, setBusy] = React.useState(false)
   React.useEffect(() => {
@@ -2478,6 +2826,149 @@ function ModelDialog() {
         ))}
         {list && !list.error && !list.providers.length ? <p className="ws-muted">DeepSeek Harness 里还没有接入模型提供方，先到那边的设置里接一个。</p> : null}
       </div>
+    </div>
+  )
+}
+
+function ModelDialog() {
+  return getHostKind() === 'antigravity' ? <AntigravityModelDialog /> : <DshModelDialog />
+}
+
+function AntigravityCollabDialog({ req }) {
+  const { closing, requestClose: close } = useDialogClose(() => setState({ collabDialog: null }))
+  const [copying, setCopying] = React.useState(false)
+  const copyAndWatch = async () => {
+    if (copying) return
+    setCopying(true)
+    const ok = await copyText(
+      req.prompt,
+      '已复制协作指令，请粘贴到任意 Antigravity 对话中发送；完成后本页面会自动同步',
+    )
+    setCopying(false)
+    if (ok) {
+      startCollabWatch(req.label, { task: req.task, articleId: req.articleId })
+      setState({ collabDialog: null })
+    }
+  }
+  const openDirectConfig = () => {
+    setState({ collabDialog: null, dialog: 'model' })
+  }
+  return (
+    <div className={`ws-scrim${closing ? ' is-closing' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
+      <div className="ws-dialog" role="dialog" aria-modal="true" aria-label={req.label || 'Antigravity 协作'}>
+        <div className="ws-dialog-head">
+          <h2 className="ws-dialog-title">{req.label || 'Antigravity 协作'}（零 Key / 直连二选一）</h2>
+          <button type="button" className="ws-icon-btn" aria-label="关闭" onClick={close}><Icon name="close" /></button>
+        </div>
+        <p className="ws-muted ws-small" style={{ marginBottom: 12 }}>
+          {req.summary}
+        </p>
+        {req.headlessError ? (
+          <p className="ws-warn ws-small" style={{ marginBottom: 12 }}>
+            后台 agy 直跑未能完成：{req.headlessError}（仍可复制下方指令粘贴到对话执行）
+          </p>
+        ) : null}
+        <div className="ws-model-group" style={{ background: 'var(--paper-2, rgba(37, 99, 235, 0.05))', padding: 12, borderRadius: 10, border: '1px solid var(--line)' }}>
+          <h3>方式 1 · 交给 Antigravity 对话执行（免费用你的订阅套餐）</h3>
+          <p className="ws-muted ws-small" style={{ marginTop: 4 }}>
+            当前处于全屏视图{req.canRunHeadless ? '，可复制协作指令粘贴到任意 Antigravity 对话执行。' : '且未检测到本机 agy CLI。点击复制协作指令，粘贴到任意 Antigravity 对话即可用你账户里的 Gemini / Claude 执行并自动写回；安装官方 agy CLI 或在对话右侧栏打开「公众号成稿台」可免复制一键直跑。'}
+          </p>
+          <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
+            <button type="button" className="ws-btn is-primary" disabled={copying} onClick={copyAndWatch}>
+              {copying ? '正在复制…' : '复制协作指令并等待同步'}
+            </button>
+          </div>
+        </div>
+        <div className="ws-model-group" style={{ padding: 12, borderRadius: 10, border: '1px solid var(--line)' }}>
+          <h3>方式 2 · 配置自有 API Key（全屏原地流式直出）</h3>
+          <p className="ws-muted ws-small" style={{ marginTop: 4 }}>
+            填入你自己的 Google Gemini / DeepSeek / OpenRouter / OpenAI API Key（仅存 Antigravity 专属目录，不影响 DSH），即可在全屏画布里一键原地流式运行全部 18 项后台 AI 能力。
+          </p>
+          <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
+            <button type="button" className="ws-btn" onClick={openDirectConfig}>去配置直连 Key</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ConfirmDialog({ req }) {
+  React.useEffect(() => {
+    const onKey = event => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault()
+        event.stopPropagation()
+        req.resolve(false)
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [req])
+  return (
+    <div
+      className="ws-scrim"
+      style={{ zIndex: 90 }}
+      onMouseDown={e => { if (e.target === e.currentTarget) req.resolve(false) }}
+    >
+      <div className="ws-dialog" role="alertdialog" aria-modal="true" aria-label={req.title || '请确认'} style={{ maxWidth: 420 }}>
+        <div className="ws-dialog-head">
+          <h2 className="ws-dialog-title">{req.title || '请确认'}</h2>
+          <button type="button" className="ws-icon-btn" aria-label="关闭" onClick={() => req.resolve(false)}><Icon name="close" /></button>
+        </div>
+        <p style={{ margin: '6px 0 18px', whiteSpace: 'pre-line', lineHeight: 1.6, fontSize: 13.5 }}>{req.message}</p>
+        <div className="ws-dialog-foot">
+          <button type="button" className="ws-btn" onClick={() => req.resolve(false)}>{req.cancelText || '取消'}</button>
+          <button
+            type="button"
+            className={`ws-btn ${req.danger ? 'is-danger' : 'is-primary'}`}
+            autoFocus
+            onClick={() => req.resolve(true)}
+          >
+            {req.confirmText || '确定'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function CollabWatchBar({ watch }) {
+  const isHeadless = Boolean(watch.jobId)
+  const elapsedSec = Math.max(0, Math.floor((Date.now() - (watch.startedAt || Date.now())) / 1000))
+  const elapsedLabel = elapsedSec >= 60
+    ? `${Math.floor(elapsedSec / 60)}分${elapsedSec % 60}秒`
+    : `${elapsedSec}秒`
+  const statusText = isHeadless
+    ? `「${watch.label}」· ${watch.phase || '正在用 Antigravity 订阅模型执行…'}`
+    : `正在等待 Antigravity 完成「${watch.label}」…`
+  return (
+    <div
+      role="status"
+      style={{
+        position: 'fixed',
+        right: 16,
+        top: 14,
+        zIndex: 48,
+        maxWidth: 500,
+        padding: '8px 12px',
+        borderRadius: 'var(--r-md, 10px)',
+        border: '1px solid var(--line)',
+        background: 'var(--card)',
+        color: 'var(--ink)',
+        boxShadow: 'var(--shadow-pop)',
+        fontSize: 12,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 10,
+      }}
+    >
+      <span className="ws-shimmer" style={{ flex: 1 }}>
+        {statusText}
+        {isHeadless && watch.model ? <span className="ws-muted">（{watch.model} · {elapsedLabel}）</span> : (isHeadless ? <span className="ws-muted">（{elapsedLabel}）</span> : null)}
+      </span>
+      <button type="button" className="ws-link" onClick={() => void refresh()}>立即刷新</button>
+      <button type="button" className="ws-icon-btn" aria-label={isHeadless ? '取消后台执行' : '停止等待'} onClick={() => stopCollabWatch()}>×</button>
     </div>
   )
 }
@@ -2812,7 +3303,11 @@ function Empty({ model }) {
       <div className="ws-empty-actions">
         <button type="button" className="ws-btn is-primary is-big" onClick={() => setState({ dialog: 'new' })}><Icon name="plus" />新建文章</button>
       </div>
-      {model ? null : <p className="ws-warn">还没有可用的模型。先在 DeepSeek Harness 里配置好模型，写稿和改稿才能用。</p>}
+      {model ? null : (
+        getHostKind() === 'antigravity'
+          ? <p className="ws-muted ws-small">当前使用 Antigravity 对话协作模式（零额外 Key）；如需面板内直连流式生成，可在右上角「Antigravity 对话」中配置自有 API Key。</p>
+          : <p className="ws-warn">还没有可用的模型。先在 DeepSeek Harness 里配置好模型，写稿和改稿才能用。</p>
+      )}
     </div>
   )
 }
@@ -3312,7 +3807,7 @@ function DraftArtwork({ draft }) {
   return (
     <div className="ws-draft-art">
       {draft.coverId && !failed ? (
-        <img src={`wechat-studio/cover/image?${new URLSearchParams({ id: draft.id, asset: draft.coverId })}`}
+        <img src={apiUrl(`cover/image?${new URLSearchParams({ id: draft.id, asset: draft.coverId })}`)}
           alt="" loading="lazy" onError={() => setFailed(true)} />
       ) : (
         <div className={`ws-draft-typo ${tone}`} aria-hidden="true">
@@ -3637,6 +4132,9 @@ export function Studio({ onOpenPlugin }) {
   const module = useStudio(s => s.module)
   const paperHome = useStudio(s => s.paperHome)
   const dialog = useStudio(s => s.dialog)
+  const confirmDialog = useStudio(s => s.confirmDialog)
+  const collabDialog = useStudio(s => s.collabDialog)
+  const collabWatch = useStudio(s => s.collabWatch)
   const customCoverWizard = useStudio(s => s.customCoverWizard)
   const customInlineWizard = useStudio(s => s.customInlineWizard)
   const videoCardModal = useStudio(s => s.videoCardModal)
@@ -3690,6 +4188,9 @@ export function Studio({ onOpenPlugin }) {
       {videoCardModal ? <VideoCardInsert {...videoCardModal} Icon={Icon} /> : null}
       {dialog === 'settings' ? <SettingsDialog onOpenPlugin={onOpenPlugin} /> : null}
       {dialog === 'model' ? <ModelDialog /> : null}
+      {collabDialog ? <AntigravityCollabDialog req={collabDialog} /> : null}
+      {collabWatch ? <CollabWatchBar watch={collabWatch} /> : null}
+      {confirmDialog ? <ConfirmDialog req={confirmDialog} /> : null}
       <QuickCaptureModal />
       {toastMounted && toastItem ? (
         <div key={toastItem.at} className={`ws-toast ${toastItem.error ? 'is-error' : ''}${toastClosing ? ' is-closing' : ''}`} role="status">
