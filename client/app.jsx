@@ -58,6 +58,8 @@ const ICONS = {
   quickNote: 'M10.8 2.4l2.8 2.8-7.4 7.4-3.2.5.5-3.2zM2.5 13.8h11',
   arrowUp: 'M8 12.5V3.5M4.5 7L8 3.5 11.5 7',
   arrowDown: 'M8 3.5v9M4.5 9L8 12.5 11.5 9',
+  info: 'M8 14a6 6 0 100-12 6 6 0 000 12zM8 7.5v3.5M8 5.2h.01',
+  globe: 'M8 14a6 6 0 100-12 6 6 0 000 12zM2.2 8h11.6M8 2a9 9 0 010 12M8 2a9 9 0 000 12',
 }
 
 export function Icon({ name, size = 16 }) {
@@ -3017,7 +3019,17 @@ function SettingsDialog({ onOpenPlugin }) {
   const [mp, setMp] = React.useState(null)
   const [mpTest, setMpTest] = React.useState(null)
   const [busy, setBusy] = React.useState(false)
+  const [copiedContact, setCopiedContact] = React.useState(null)
+  const copyTimerRef = React.useRef(null)
   React.useEffect(() => { loadSettings() }, [])
+  React.useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current) }, [])
+  const copyContact = async (id, text, message) => {
+    const ok = await copyText(text, message)
+    if (!ok) return
+    setCopiedContact(id)
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopiedContact(prev => (prev === id ? null : prev)), 1600)
+  }
   const { closing, requestClose: close } = useDialogClose(() => setState({ dialog: null, settingsPage: null }))
   const { containerRef: navRef, hasThumb: navHasThumb, thumbProps: navThumb } = useSlidingIndicator(settings ? page : '', { selector: 'button[aria-current="page"]' })
   if (!settings) return <div className={`ws-scrim${closing ? ' is-closing' : ''}`}><div className="ws-dialog"><span className="ws-shimmer">正在读取设置…</span></div></div>
@@ -3032,6 +3044,7 @@ function SettingsDialog({ onOpenPlugin }) {
     { id: 'quality', group: '质检与发布', title: '朱雀质检', icon: 'scan', description: '管理检测凭证和需要排除的固定文案。', ready: settings.zhuqueKeySet, link: 'https://console.cloud.tencent.com/edgeone', linkLabel: 'EdgeOne 控制台' },
     { id: 'preflight', group: '质检与发布', title: '发布体检', icon: 'check', description: '配置本地发布防踩坑体检的自定义提醒词（仅提醒，不阻断发布）。' },
     { id: 'mp', group: '质检与发布', title: '公众号凭证', icon: 'key', description: '配置公众号的 AppID 和 AppSecret，用于一键推送排版好的内容到草稿箱。', ready: settings.mp?.appSecretSet, link: 'https://developers.weixin.qq.com/platform', linkLabel: '微信开发者平台' },
+    { id: 'about', group: '其他', title: '关于', icon: 'info', description: '公众号成稿台的作者信息与版本说明。' },
   ]
   const selected = pages.find(item => item.id === page)
   const endpointValue = endpoint ?? (settings.zhuqueEndpointDefault ? '' : settings.zhuqueEndpoint)
@@ -3097,15 +3110,13 @@ function SettingsDialog({ onOpenPlugin }) {
                 {index === 0 || pages[index - 1].group !== item.group
                   ? <span className="ws-settings-nav-group">{item.group}</span> : null}
                 <button type="button" aria-current={page === item.id ? 'page' : undefined}
-                  onClick={() => setPage(item.id)}><Icon name={item.icon} /><span>{item.title}</span></button>
+                  onClick={() => setPage(item.id)}>
+                  <Icon name={item.icon} />
+                  <span>{item.title}</span>
+                  {item.id === 'about' && update ? <span className="ws-settings-nav-badge" aria-label={`发现新版本 v${update.latest}`}>新版本</span> : null}
+                </button>
               </React.Fragment>
             ))}
-            {settings.version ? <div className="ws-settings-version">
-              <span>v{settings.version}</span>
-              {update ? <a className="ws-settings-update" href="https://github.com/lqshow/dsh-wechat-studio/releases/latest" target="_blank" rel="noreferrer"
-                aria-label={`新版本 v${update.latest}，前往更新`}
-                onClick={event => { if (onOpenPlugin?.()) { event.preventDefault(); close() } }}>新版本 <strong>↑ v{update.latest}</strong></a> : null}
-            </div> : null}
           </nav>
           <div className="ws-settings-content">
             <div key={page} className="ws-view-enter">
@@ -3301,6 +3312,54 @@ function SettingsDialog({ onOpenPlugin }) {
               </div>
               {mpTest?.error ? <p className="ws-warn">{mpTest.error}</p> : null}
             </fieldset>
+
+            <div className="ws-settings-about" hidden={page !== 'about'}>
+              <section className="ws-about-section" aria-label="作者">
+                <h4 className="ws-about-label">作者</h4>
+                <div className="ws-about-author">林月半子</div>
+                <div className="ws-about-pills">
+                  <button
+                    type="button"
+                    className={`ws-about-pill${copiedContact === 'wechat' ? ' is-copied' : ''}`}
+                    onClick={() => copyContact('wechat', 'cloud-native-101', '已复制微信号：cloud-native-101')}
+                    title="点击复制微信号"
+                  >
+                    <Icon name={copiedContact === 'wechat' ? 'check' : 'chat'} size={14} />
+                    <span>微信 cloud-native-101</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`ws-about-pill${copiedContact === 'official' ? ' is-copied' : ''}`}
+                    onClick={() => copyContact('official', '林月半子的AI笔记', '已复制公众号：林月半子的AI笔记')}
+                    title="点击复制公众号名称"
+                  >
+                    <Icon name={copiedContact === 'official' ? 'check' : 'doc'} size={14} />
+                    <span>公众号 林月半子的AI笔记</span>
+                  </button>
+                  <a
+                    className="ws-about-pill"
+                    href="https://github.com/lqshow/dsh-wechat-studio"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <Icon name="globe" size={14} />
+                    <span>GitHub</span>
+                  </a>
+                </div>
+                <p className="ws-muted ws-small ws-about-note">点击微信号或公众号可直接复制，加好友请备注「成稿台」。使用中有建议或问题，也欢迎去 GitHub 提 Issue。</p>
+              </section>
+              {settings.version ? (
+                <section className="ws-about-section" aria-label="版本">
+                  <h4 className="ws-about-label">版本</h4>
+                  <div className="ws-about-version-row">
+                    <span>公众号成稿台 v{settings.version}</span>
+                    {update ? <a className="ws-settings-update" href="https://github.com/lqshow/dsh-wechat-studio/releases/latest" target="_blank" rel="noreferrer"
+                      aria-label={`新版本 v${update.latest}，前往更新`}
+                      onClick={event => { if (onOpenPlugin?.()) { event.preventDefault(); close() } }}>新版本 <strong>↑ v{update.latest}</strong></a> : null}
+                  </div>
+                </section>
+              ) : null}
+            </div>
 
           </div>
         </div>

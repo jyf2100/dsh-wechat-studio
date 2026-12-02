@@ -593,12 +593,12 @@ body[data-ds-dark-theme] .ws-root {
 .ws-settings-dialog > .ws-dialog-foot { border-top: 1px solid var(--line); }
 .ws-settings-body { display: grid; grid-template-columns: 174px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; height: min(520px, 70vh); }
 .ws-settings-nav { background: var(--panel); border-right: 1px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 3px; overflow: auto; }
-.ws-settings-nav-group { padding: 10px 10px 4px; font-size: 11px; line-height: 16px; font-weight: 600; color: var(--ink2); letter-spacing: .02em; }
+.ws-settings-nav-group { padding: 8px 10px 3px; font-size: 11px; line-height: 16px; font-weight: 600; color: var(--ink2); letter-spacing: .02em; }
 .ws-settings-nav-group:first-child { padding-top: 2px; }
-.ws-settings-nav button { display: flex; align-items: center; gap: 8px; text-align: left; white-space: nowrap; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; }
+.ws-settings-nav button { display: flex; align-items: center; gap: 8px; text-align: left; white-space: nowrap; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; }
 .ws-settings-nav button:hover { background: var(--hover); }
 .ws-settings-nav button[aria-current] { color: var(--accent); background: var(--accent-soft); font-weight: 650; }
-.ws-settings-version { margin-top: auto; padding: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 12px; color: var(--ink2); white-space: nowrap; }
+.ws-settings-nav-badge { margin-left: auto; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--update) 14%, var(--card)); color: var(--update); font-size: 10.5px; line-height: 16px; font-weight: 600; }
 .ws-settings-update { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 999px; background: color-mix(in srgb, var(--update) 12%, var(--card)); color: var(--update); font-size: 11px; line-height: 16px; text-decoration: none; }
 .ws-settings-update:hover { text-decoration: underline; }
 .ws-settings-content { min-width: 0; min-height: 0; overflow: auto; padding: 20px 24px; }
@@ -611,6 +611,27 @@ body[data-ds-dark-theme] .ws-root {
 .ws-settings-fields[hidden] { display: none; }
 .ws-settings-fields legend { padding: 0; margin-bottom: 6px; }
 .ws-settings-fields select { width: 100%; min-height: 36px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--ink); }
+.ws-settings-about { display: flex; flex-direction: column; gap: 22px; margin-top: 20px; }
+.ws-settings-about[hidden] { display: none; }
+.ws-about-section { display: flex; flex-direction: column; gap: 12px; }
+.ws-about-label { margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 12px; line-height: 16px; font-weight: 500; color: var(--ink2); }
+.ws-about-author { font-size: 16px; line-height: 22px; font-weight: 650; color: var(--ink); }
+.ws-about-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.ws-about-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 32px; padding: 5px 12px;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--card); color: var(--ink);
+  font-size: 13px; line-height: 20px; text-decoration: none;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-instant) var(--ease-press);
+}
+.ws-about-pill svg { color: var(--ink2); flex: none; }
+.ws-about-pill:hover { background: var(--hover); border-color: color-mix(in srgb, var(--line) 70%, var(--ink2)); }
+.ws-about-pill:active { transform: scale(.98); }
+.ws-about-pill.is-copied { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); color: var(--ok); }
+.ws-about-pill.is-copied svg { color: var(--ok); }
+.ws-about-note { margin-top: 2px; }
+.ws-about-version-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--ink); }
 .ws-provider-cards {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
   padding: 5px; border-radius: 12px;
@@ -641,7 +662,6 @@ body[data-ds-dark-theme] .ws-root {
 @media (max-width: 600px) {
   .ws-settings-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .ws-settings-nav { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--line); }
-  .ws-settings-version { margin: auto 0 auto auto; flex-direction: row; align-items: center; }
   .ws-settings-content { padding: 16px; }
 }
 
