@@ -152,6 +152,7 @@ function GenerateDialog({ article, diagram, onClose }) {
   const customCount = styles.filter(item => item.source === 'custom').length
   const atLimit = customCount >= CUSTOM_INLINE_STYLE_LIMITS.maxStyles
   const [style, setStyle] = React.useState(selectedInlineStyleId ?? (styles.some(item => item.id === diagram.style) ? diagram.style : styles[0]?.id))
+  const [filter, setFilter] = React.useState('all')
   const [busy, setBusy] = React.useState(false)
   React.useEffect(() => { loadSettings() }, [])
   React.useEffect(() => {
@@ -163,6 +164,12 @@ function GenerateDialog({ article, diagram, onClose }) {
   React.useEffect(() => {
     if (style && !styles.some(item => item.id === style)) setStyle(styles[0]?.id)
   }, [styles, style])
+  const builtinCount = styles.length - customCount
+  const visibleStyles = filter === 'custom'
+    ? styles.filter(item => item.source === 'custom')
+    : filter === 'builtin'
+      ? styles.filter(item => item.source !== 'custom')
+      : styles
   const provider = settings?.coverProvider
   const meta = provider ? providerMeta(provider) : null
   const keyReady = meta ? settings?.[meta.keySetField] : false
@@ -177,44 +184,82 @@ function GenerateDialog({ article, diagram, onClose }) {
     if (ok) onClose()
   }
   return <InlineModal label="生成正文插图" onClose={onClose} className="ws-inline-generate-dialog">
-    {requestClose => <form onSubmit={submit}>
-      <div className="ws-dialog-head"><h2 className="ws-dialog-title">生成插图</h2><CloseButton onClose={requestClose} /></div>
-      <CustomInlineTestBanner returnTo="inline-generate" diagramId={diagram.id} />
-      <p>{diagram.title}</p>
-      <fieldset className="ws-inline-style-gallery" disabled={busy}>
-        <legend>插图风格</legend>
-        <div className="ws-inline-style-grid">
-          {styles.map(item => {
-            const isCustom = item.source === 'custom'
-            const preview = INLINE_STYLE_PREVIEWS[item.id] || item.previewUrl
-            return <label key={item.id} className={`ws-inline-style-choice ${style === item.id ? 'is-on' : ''} ${isCustom ? 'is-custom' : ''}`}>
-              <input type="radio" name="inline-diagram-style" value={item.id} checked={style === item.id} onChange={() => setStyle(item.id)} />
-              <span className="ws-inline-style-body">
-                <span className="ws-inline-style-media">
-                  {preview ? <img src={preview} alt={`${item.name}预览`} loading="lazy" />
-                    : <span className="ws-inline-style-fallback"><strong>{item.name}</strong><small>{isCustom ? '自定义 · 无预览图' : '扩展风格 · 无预览图'}</small></span>}
-                  {isCustom ? <span className="ws-cover-badge">自定义</span> : null}
-                </span>
-                <strong>{item.name}</strong>
-              </span>
-            </label>
-          })}
-          <button
-            type="button"
-            className="ws-inline-style-add"
-            disabled={busy || atLimit}
-            title={atLimit ? `已达 ${CUSTOM_INLINE_STYLE_LIMITS.maxStyles} 套自定义插图风格上限` : '上传参考图或写诉求，新建自定义插图风格'}
-            onClick={() => openCustomInlineStyleWizard({ mode: 'create', returnTo: 'inline-generate', diagramId: diagram.id })}
-          >
-            <span className="ws-inline-style-add-plus">+</span>
-            <strong>{atLimit ? `已达 ${CUSTOM_INLINE_STYLE_LIMITS.maxStyles} 套上限` : '自定义风格'}</strong>
-          </button>
+    {requestClose => <form className="ws-inline-generate-form" onSubmit={submit}>
+      <div className="ws-dialog-head ws-inline-generate-head">
+        <div className="ws-inline-generate-title">
+          <h2 className="ws-dialog-title">生成插图</h2>
+          {diagram.title ? <span className="ws-inline-generate-subject" title={diagram.title}>{diagram.title}</span> : null}
         </div>
-      </fieldset>
-      {settings ? <p className="ws-muted ws-small">本次提供方：{IMAGE_PROVIDERS[provider]} · {modelName} · 16:9 PNG</p> : <p className="ws-shimmer">正在读取生图设置…</p>}
-      {settings && !keyReady ? <p className="ws-warn">当前提供方还没有 API Key。<button type="button" className="ws-link" onClick={() => openSettings('cover')}>去设置</button></p> : null}
-      <p className="ws-muted ws-small">点击生成才会调用生图接口；只生成一张，不上传图床，也不修改正文。</p>
-      <div className="ws-dialog-foot"><button type="button" className="ws-btn" disabled={busy} onClick={requestClose}>取消</button><button type="submit" className="ws-btn is-primary" disabled={!style || !keyReady || busy}>{busy ? '正在提交…' : '生成插图'}</button></div>
+        <CloseButton onClose={requestClose} />
+      </div>
+      <div className="ws-inline-generate-body">
+        <CustomInlineTestBanner returnTo="inline-generate" diagramId={diagram.id} />
+        <fieldset className="ws-inline-style-gallery" disabled={busy}>
+          <div className="ws-inline-style-bar">
+            <legend>插图风格</legend>
+            {customCount > 0 ? (
+              <div className="ws-inline-style-filters" role="tablist" aria-label="按风格来源筛选">
+                {[
+                  { id: 'all', label: `全部 ${styles.length}` },
+                  { id: 'builtin', label: `内置 ${builtinCount}` },
+                  { id: 'custom', label: `自定义 ${customCount}` },
+                ].map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={filter === tab.id}
+                    className={filter === tab.id ? 'is-on' : ''}
+                    onClick={() => setFilter(tab.id)}
+                  >{tab.label}</button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <div className="ws-inline-style-grid">
+            {visibleStyles.map(item => {
+              const isCustom = item.source === 'custom'
+              const preview = INLINE_STYLE_PREVIEWS[item.id] || item.previewUrl
+              return <label key={item.id} className={`ws-inline-style-choice ${style === item.id ? 'is-on' : ''} ${isCustom ? 'is-custom' : ''}`}>
+                <input type="radio" name="inline-diagram-style" value={item.id} checked={style === item.id} onChange={() => setStyle(item.id)} />
+                <span className="ws-inline-style-body">
+                  <span className="ws-inline-style-media">
+                    {preview ? <img src={preview} alt={`${item.name}预览`} loading="lazy" />
+                      : <span className="ws-inline-style-fallback"><strong>{item.name}</strong><small>{isCustom ? '自定义 · 无预览图' : '扩展风格 · 无预览图'}</small></span>}
+                    {isCustom ? <span className="ws-cover-badge">自定义</span> : null}
+                  </span>
+                  <strong title={item.name}>{item.name}</strong>
+                </span>
+              </label>
+            })}
+            {filter !== 'builtin' ? (
+              <button
+                type="button"
+                className="ws-inline-style-add"
+                disabled={busy || atLimit}
+                title={atLimit ? `已达 ${CUSTOM_INLINE_STYLE_LIMITS.maxStyles} 套自定义插图风格上限` : '上传参考图或写诉求，新建自定义插图风格'}
+                onClick={() => openCustomInlineStyleWizard({ mode: 'create', returnTo: 'inline-generate', diagramId: diagram.id })}
+              >
+                <span className="ws-inline-style-add-plus">+</span>
+                <strong>{atLimit ? `已达 ${CUSTOM_INLINE_STYLE_LIMITS.maxStyles} 套上限` : '自定义风格'}</strong>
+              </button>
+            ) : null}
+          </div>
+        </fieldset>
+      </div>
+      <div className="ws-dialog-foot ws-inline-generate-foot">
+        <div className="ws-inline-generate-meta">
+          {settings && !keyReady
+            ? <p className="ws-warn">当前提供方还没有 API Key。<button type="button" className="ws-link" onClick={() => openSettings('cover')}>去设置</button></p>
+            : settings
+              ? <p className="ws-muted ws-small">{IMAGE_PROVIDERS[provider]} · {modelName} · 16:9 PNG · 仅生成一张，不修改正文</p>
+              : <p className="ws-shimmer ws-small">正在读取生图设置…</p>}
+        </div>
+        <div className="ws-inline-generate-actions">
+          <button type="button" className="ws-btn" disabled={busy} onClick={requestClose}>取消</button>
+          <button type="submit" className="ws-btn is-primary" disabled={!style || !keyReady || busy}>{busy ? '正在提交…' : '生成插图'}</button>
+        </div>
+      </div>
     </form>}
   </InlineModal>
 }

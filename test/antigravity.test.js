@@ -3730,3 +3730,90 @@ test('Antigravity 零文本 Key 补齐 4 处漏点：备稿箱送去成稿原地
   assert.equal(pastedOk, true)
   assert.equal(getState().data.current.notice, null)
 })
+
+test('Antigravity 模式切换：启用自有 API 直连后选择订阅模型或切回免 Key 模式应立即生效且保留已保存 Key', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'ws-ag-mode-switch-'))
+  const pluginDataDir = await mkdtemp(join(tmpdir(), 'ws-ag-mode-plugin-'))
+  const runtime = await createMcpRuntime({ dataDir, env: { PLUGIN_DATA: pluginDataDir } })
+  t.after(async () => {
+    await runtime.close()
+    await rm(dataDir, { recursive: true, force: true })
+    await rm(pluginDataDir, { recursive: true, force: true })
+  })
+
+  // 1. 启用自有 API 直连（deepseek-chat）
+  const setDirect = await runtime.handleRequest({
+    method: 'tools/call',
+    params: {
+      name: 'studio_llm_config',
+      arguments: {
+        action: 'set',
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        apiKey: 'sk-test-direct-key-1234',
+      },
+    },
+  })
+  assert.equal(setDirect.structuredContent.configured, true)
+  assert.equal(setDirect.structuredContent.mode, 'direct')
+  const stateDirect = await runtime.handleRequest({
+    method: 'tools/call',
+    params: { name: 'studio_api', arguments: { method: 'GET', path: 'state' } },
+  })
+  assert.equal(stateDirect.structuredContent.body.model, 'deepseek-chat')
+
+  // 2. 在订阅模型页点击选择一个 agy 订阅模型 -> 必须立即切回免 Key 订阅模式（state.model === null），同时保留已存 Key
+  const pickedSub = await runtime.handleRequest({
+    method: 'tools/call',
+    params: {
+      name: 'studio_llm_config',
+      arguments: { action: 'set_agy_model', agyModel: 'gemini-4-neon-medium' },
+    },
+  })
+  assert.equal(pickedSub.structuredContent.configured, false)
+  assert.equal(pickedSub.structuredContent.mode, 'subscription')
+  assert.equal(pickedSub.structuredContent.agyModel, 'gemini-4-neon-medium')
+  assert.equal(pickedSub.structuredContent.hasSavedKey, true)
+  assert.equal(pickedSub.structuredContent.hasApiKey, true)
+
+  const stateSub = await runtime.handleRequest({
+    method: 'tools/call',
+    params: { name: 'studio_api', arguments: { method: 'GET', path: 'state' } },
+  })
+  assert.equal(stateSub.structuredContent.body.model, null)
+
+  // 3. 留空 apiKey 重新点「保存并启用直连」或 set_mode("direct")，无需重填 Key 即可恢复直连
+  const backToDirect = await runtime.handleRequest({
+    method: 'tools/call',
+    params: {
+      name: 'studio_llm_config',
+      arguments: { action: 'set', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: '' },
+    },
+  })
+  assert.equal(backToDirect.structuredContent.configured, true)
+  assert.equal(backToDirect.structuredContent.mode, 'direct')
+  assert.equal(backToDirect.structuredContent.agyModel, 'gemini-4-neon-medium')
+
+  // 4. 点「切回免 Key 订阅模式」（set_mode: subscription）切回免 Key 且仍保留 Key
+  const backToSub = await runtime.handleRequest({
+    method: 'tools/call',
+    params: { name: 'studio_llm_config', arguments: { action: 'set_mode', mode: 'subscription' } },
+  })
+  assert.equal(backToSub.structuredContent.configured, false)
+  assert.equal(backToSub.structuredContent.mode, 'subscription')
+  assert.equal(backToSub.structuredContent.hasSavedKey, true)
+  const stateSub2 = await runtime.handleRequest({
+    method: 'tools/call',
+    params: { name: 'studio_api', arguments: { method: 'GET', path: 'state' } },
+  })
+  assert.equal(stateSub2.structuredContent.body.model, null)
+
+  // 5. 清除直连配置后，彻底移除已存 Key 但保留 agyModel
+  const cleared = await runtime.handleRequest({
+    method: 'tools/call',
+    params: { name: 'studio_llm_config', arguments: { action: 'clear' } },
+  })
+  assert.equal(cleared.structuredContent.configured, false)
+  assert.equal(cleared.structuredContent.hasSavedKey, false)
+  assert.equal(cleared.structuredContent.agyModel, 'gemini-4-neon-medium')
+})

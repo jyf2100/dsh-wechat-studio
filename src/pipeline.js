@@ -15,6 +15,7 @@ import {
   extractSubtitleMap,
 } from './section-subtitles.js'
 import { detect, mapSegments } from './zhuque.js'
+import { MAX_DIGEST, sliceUtf16Safe } from './wechat-meta.js'
 
 const DRAFT_RULES = `# 本次输出要求
 - 只输出文章本身的 Markdown，不要任何解释、前言或结语说明。
@@ -23,9 +24,11 @@ const DRAFT_RULES = `# 本次输出要求
 - 需要截图的地方写 \`[截图：内容]\` 占位。`
 
 const TITLE_RULES = `# 本次输出要求
-为文章写 5 个候选标题和一条摘要。选出最准确、具体且有吸引力的一条放在第一位，给出一句具体的主推理由（40 字以内）。
-每个标题标注它用的钩子：A 自我打脸、B 反转、C 被求助、D 技术发现；都不像就填 other。只输出 JSON：
-{"titles":[{"text":"标题一","hook":"C"},{"text":"标题二","hook":"A"},{"text":"标题三","hook":"B"},{"text":"标题四","hook":"D"},{"text":"标题五","hook":"other"}],"summary":"摘要","recommendationReason":"主推第一条的理由"}`
+为文章写 5 个候选标题和一条精简摘要。
+- 摘要严格控制在 50 字以内（建议 25～45 字），用 1 句话直击核心看点、反差或结果，短小精悍，不要复述标题、不要展开细节、不要写成内容提要。
+- 从 5 个标题中选出最准确、具体且有吸引力的一条放在第一位，给出一句具体的主推理由（40 字以内）。
+- 每个标题标注它用的钩子：A 自我打脸、B 反转、C 被求助、D 技术发现；都不像就填 other。只输出 JSON：
+{"titles":[{"text":"标题一","hook":"C"},{"text":"标题二","hook":"A"},{"text":"标题三","hook":"B"},{"text":"标题四","hook":"D"},{"text":"标题五","hook":"other"}],"summary":"50字以内精简摘要","recommendationReason":"主推第一条的理由"}`
 
 const CHAT_RULES = `# 你现在的工作：按作者的一句话改稿
 作者会给你一篇分好段、带段号的文章，和一句修改意见。你只输出 JSON，不要解释：
@@ -209,7 +212,7 @@ export class Pipeline {
         hook: v.hook,
         ...(index === 0 && reason ? { recommended: true, reason } : {}),
       }))
-      if (typeof parsed.summary === 'string') target.summary = parsed.summary.trim().slice(0, 300)
+      if (typeof parsed.summary === 'string') target.summary = sliceUtf16Safe(parsed.summary.replace(/\s+/g, ' ').trim(), MAX_DIGEST)
       if (!target.title) {
         target.title = list[0].text
         target.hook = list[0].hook

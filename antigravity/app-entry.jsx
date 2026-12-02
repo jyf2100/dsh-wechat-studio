@@ -263,6 +263,14 @@ function AntigravityShell({ app }) {
             return data
           },
           saveLlmConfig: patch => callLlmConfig({ action: 'set', ...patch }),
+          setLlmMode: async mode => {
+            const data = await callLlmConfig({ action: 'set_mode', mode })
+            if (data) {
+              if (typeof data.agyAvailable === 'boolean') agyState.available = data.agyAvailable
+              if (typeof data.agyModel === 'string') agyState.model = data.agyModel
+            }
+            return data
+          },
           clearLlmConfig: () => callLlmConfig({ action: 'clear' }),
           saveAgyModel: async agyModel => {
             const data = await callLlmConfig({ action: 'set_agy_model', agyModel: String(agyModel ?? '').trim() })

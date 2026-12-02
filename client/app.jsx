@@ -1854,11 +1854,55 @@ function CoverHistoryDialog({ article }) {
   )
 }
 
+function CoverPromptDialog({ article }) {
+  const prompt = article?.cover?.prompt ?? ''
+  const [copied, setCopied] = React.useState(false)
+  const timerRef = React.useRef(null)
+  React.useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
+  const { closing, requestClose: close } = useDialogClose(() => setState({ dialog: null }))
+  const copy = async () => {
+    if (!prompt) return
+    const ok = await copyText(prompt, '已复制提示词')
+    if (!ok) return
+    setCopied(true)
+    if (timerRef.current) clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => setCopied(false), 1600)
+  }
+  return (
+    <div className={`ws-scrim${closing ? ' is-closing' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
+      <section className="ws-dialog ws-cover-prompt-dialog" role="dialog" aria-modal="true" aria-label="封面生成提示词">
+        <div className="ws-dialog-head">
+          <h2 className="ws-dialog-title">封面生成提示词</h2>
+          <button type="button" className="ws-icon-btn" aria-label="关闭" onClick={close}><Icon name="close" /></button>
+        </div>
+        <pre className="ws-cover-prompt-full" tabIndex={0} aria-label="提示词正文">{prompt}</pre>
+        <div className="ws-dialog-foot">
+          <button type="button" className="ws-btn" onClick={close}>关闭</button>
+          <button type="button" className="ws-btn is-primary" onClick={copy}>{copied ? '已复制 ✓' : '复制提示词'}</button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
 function CoverPane({ article }) {
   const pending = useStudio(s => s.pending)
   const { cover, coverJob, coverError } = article
+  const [promptOpen, setPromptOpen] = React.useState(false)
+  const [copied, setCopied] = React.useState(false)
+  const copyTimerRef = React.useRef(null)
+  React.useEffect(() => { setPromptOpen(false); setCopied(false) }, [cover?.id])
+  React.useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current) }, [])
   const imageUrl = id => apiUrl(`cover/image?${new URLSearchParams({ id: article.id, asset: id })}`)
   const src = cover && imageUrl(cover.id)
+  const copyPrompt = async () => {
+    if (!cover?.prompt) return
+    const ok = await copyText(cover.prompt, '已复制提示词')
+    if (!ok) return
+    setCopied(true)
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopied(false), 1600)
+  }
   return (
     <section className="ws-sec">
       <div className="ws-sec-head">
@@ -1876,10 +1920,29 @@ function CoverPane({ article }) {
       </div>
       <CoverJobProgress job={coverJob} />
       {!coverJob && coverError ? <p className="ws-warn" role="status">{coverError}</p> : null}
-      {cover ? <>
-        <a className="ws-link" href={src + '&download=1'} download>下载封面</a>
-        <details className="ws-manual"><summary>查看提示词</summary><p>{cover.prompt}</p></details>
-      </> : null}
+      {cover ? (
+        <div className="ws-cover-bar">
+          <a className="ws-link" href={src + '&download=1'} download>下载封面</a>
+          {cover.prompt ? (
+            <button type="button" className="ws-cover-prompt-toggle" aria-expanded={promptOpen} onClick={() => setPromptOpen(open => !open)}>
+              <span>{promptOpen ? '收起提示词' : '查看提示词'}</span>
+              <Icon name="down" size={13} />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {cover?.prompt && promptOpen ? (
+        <div className="ws-cover-prompt-card">
+          <div className="ws-cover-prompt-head">
+            <span className="ws-muted ws-small">生成提示词</span>
+            <div className="ws-cover-prompt-tools">
+              <button type="button" className="ws-link" onClick={() => setState({ dialog: 'cover-prompt' })}>大窗查看</button>
+              <button type="button" className={`ws-link${copied ? ' is-copied' : ''}`} onClick={copyPrompt}>{copied ? '已复制 ✓' : '复制'}</button>
+            </div>
+          </div>
+          <pre className="ws-cover-prompt-body" tabIndex={0} aria-label="封面生成提示词">{cover.prompt}</pre>
+        </div>
+      ) : null}
     </section>
   )
 }
@@ -1978,7 +2041,7 @@ function ArticleSummaryEditor({ article, busy }) {
           if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); void save() }
         }}>
           <textarea ref={ref} rows={3} maxLength={MAX_DIGEST} value={draft} readOnly={saving}
-            aria-label="文章摘要" placeholder="用于转发给好友卡片与推送公众号草稿箱（最多 120 字）"
+            aria-label="文章摘要" placeholder="用于转发给好友卡片与推送公众号草稿箱（建议 50 字以内，上限 120 字）"
             onChange={e => setDraft(e.target.value.replace(/\r?\n/g, ' '))} />
           <div className="ws-summary-foot">
             <span className="ws-muted ws-small">{normalized.length} / {MAX_DIGEST} 字</span>
@@ -2629,17 +2692,39 @@ function AntigravityModelDialog() {
 
   const pickAgyModel = async nextModel => {
     if (agyBusy || !hostBridge?.saveAgyModel) return
+    const wasDirect = Boolean(cfg?.configured)
     setAgyBusy(true)
     try {
       const next = await hostBridge.saveAgyModel(nextModel)
       setCfg(next)
       setAgyModel(next?.agyModel || '')
       await refresh()
-      toast(next?.agyModel ? `后台直跑已切换为 ${next.agyModel}` : '后台直跑已设为跟随 agy 默认模型')
+      const label = next?.agyModel || '跟随 agy 默认模型'
+      toast(wasDirect
+        ? `已切回免 Key 订阅模式（${label}）`
+        : (next?.agyModel ? `后台直跑已切换为 ${next.agyModel}` : '后台直跑已设为跟随 agy 默认模型'))
     } catch (err) {
       toast(err?.message || '保存订阅模型失败', true)
     } finally {
       setAgyBusy(false)
+    }
+  }
+
+  const switchToSubscription = async () => {
+    if (busy || agyBusy) return
+    setBusy(true)
+    setError('')
+    try {
+      const next = hostBridge?.setLlmMode
+        ? await hostBridge.setLlmMode('subscription')
+        : await hostBridge?.clearLlmConfig?.()
+      if (next) setCfg(next)
+      await refresh()
+      toast(next?.hasSavedKey ? '已切回 Antigravity 免 Key 订阅模式（自有 API Key 已保留）' : '已切回 Antigravity 免 Key 订阅模式')
+    } catch (err) {
+      setError(err?.message || '切换失败')
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -2720,9 +2805,7 @@ function AntigravityModelDialog() {
             ) : cfg?.configured ? (
               <div className="ws-row-actions" style={{ marginTop: 4 }}>
                 <span className="ws-muted ws-small">当前正在使用自有 API 直连（{cfg.model}）。</span>
-                {cfg.hasSavedKey ? (
-                  <button type="button" className="ws-link ws-small" disabled={busy} onClick={clearDirect}>切回免 Key 订阅模式</button>
-                ) : null}
+                <button type="button" className="ws-link ws-small" disabled={busy || agyBusy} onClick={switchToSubscription}>切回免 Key 订阅模式</button>
               </div>
             ) : null}
             {agyAvailable ? (
@@ -4255,6 +4338,7 @@ export function Studio({ onOpenPlugin }) {
       {dialog === 'revisions' && data?.current ? <RevisionDialog key={data.current.id} article={data.current} /> : null}
       {dialog === 'block-revision' && data?.current ? <RevisionDialog key={revisionBlockId} article={data.current} blockId={revisionBlockId} /> : null}
       {dialog === 'cover-history' && data?.current ? <CoverHistoryDialog key={data.current.id} article={data.current} /> : null}
+      {dialog === 'cover-prompt' && data?.current?.cover?.prompt ? <CoverPromptDialog key={data.current.cover.id} article={data.current} /> : null}
       {dialog === 'cover' && data?.current ? <CoverStyleDialog key={data.current.id} article={data.current} /> : null}
       {dialog?.type === 'inline-diagram' && data?.current ? <InlineDiagramDialog key={`${data.current.id}:${dialog.mode}:${dialog.diagramId ?? 'blocks'}`} article={data.current} cloudinaryReady={data.cloudinaryReady} /> : null}
       {dialog === 'reimport' && data?.current?.id === reimportArticleId ? <ReimportDialog key={reimportArticleId} article={data.current} /> : null}

@@ -41,6 +41,7 @@ function readSavedConfig(configFile) {
     const parsed = JSON.parse(readFileSync(configFile, 'utf8'))
     if (!parsed || typeof parsed !== 'object') return null
     return {
+      mode: parsed.mode === 'subscription' || parsed.mode === 'direct' ? parsed.mode : '',
       baseUrl: trimSlash(parsed.baseUrl || ''),
       model: String(parsed.model ?? '').trim(),
       apiKey: String(parsed.apiKey ?? '').trim(),
@@ -54,38 +55,63 @@ function readSavedConfig(configFile) {
 export function resolveAntigravityLlmState(configFile, env = process.env) {
   const saved = readSavedConfig(configFile)
   const envCfg = resolveStandaloneLlmConfig(env)
+  const savedKey = saved?.apiKey || ''
+  const envKey = envCfg.apiKey || ''
+  const baseUrl = saved?.baseUrl || envCfg.baseUrl || DEFAULT_BASE_URL
+  const model = saved?.model || envCfg.model || DEFAULT_MODEL
+  const agyModel = saved?.agyModel || ''
 
-  if (saved?.apiKey) {
+  if (saved?.mode === 'subscription') {
     return {
-      configured: true,
-      source: 'saved',
-      baseUrl: saved.baseUrl || envCfg.baseUrl || DEFAULT_BASE_URL,
-      model: saved.model || envCfg.model || DEFAULT_MODEL,
-      apiKey: saved.apiKey,
-      agyModel: saved.agyModel || '',
-      hasSavedKey: true,
-      hasEnvKey: Boolean(envCfg.apiKey),
+      configured: false,
+      mode: 'subscription',
+      source: 'none',
+      baseUrl,
+      model,
+      apiKey: '',
+      storedKey: savedKey || envKey,
+      agyModel,
+      hasSavedKey: Boolean(savedKey),
+      hasEnvKey: Boolean(envKey),
     }
   }
-  if (envCfg.apiKey) {
+  if (savedKey) {
     return {
       configured: true,
+      mode: 'direct',
+      source: 'saved',
+      baseUrl,
+      model,
+      apiKey: savedKey,
+      storedKey: savedKey,
+      agyModel,
+      hasSavedKey: true,
+      hasEnvKey: Boolean(envKey),
+    }
+  }
+  if (envKey) {
+    return {
+      configured: true,
+      mode: 'direct',
       source: 'env',
-      baseUrl: saved?.baseUrl || envCfg.baseUrl || DEFAULT_BASE_URL,
-      model: saved?.model || envCfg.model || DEFAULT_MODEL,
-      apiKey: envCfg.apiKey,
-      agyModel: saved?.agyModel || '',
+      baseUrl,
+      model,
+      apiKey: envKey,
+      storedKey: envKey,
+      agyModel,
       hasSavedKey: false,
       hasEnvKey: true,
     }
   }
   return {
     configured: false,
+    mode: 'subscription',
     source: 'none',
-    baseUrl: saved?.baseUrl || envCfg.baseUrl || DEFAULT_BASE_URL,
-    model: saved?.model || envCfg.model || DEFAULT_MODEL,
+    baseUrl,
+    model,
     apiKey: '',
-    agyModel: saved?.agyModel || '',
+    storedKey: '',
+    agyModel,
     hasSavedKey: false,
     hasEnvKey: false,
   }
@@ -93,16 +119,18 @@ export function resolveAntigravityLlmState(configFile, env = process.env) {
 
 export function publicAntigravityLlmState(configFile, env = process.env) {
   const state = resolveAntigravityLlmState(configFile, env)
+  const keyForHint = state.apiKey || state.storedKey || ''
   return {
     configured: state.configured,
+    mode: state.mode,
     source: state.source,
     baseUrl: state.baseUrl,
     model: state.model,
     agyModel: state.agyModel,
-    hasApiKey: Boolean(state.apiKey),
+    hasApiKey: Boolean(keyForHint),
     hasSavedKey: state.hasSavedKey,
     hasEnvKey: state.hasEnvKey,
-    apiKeyHint: maskKey(state.apiKey),
+    apiKeyHint: maskKey(keyForHint),
   }
 }
 
@@ -122,20 +150,45 @@ function writeSavedConfig(configFile, data) {
 export function saveAntigravityAgyModel(configFile, agyModel = '', env = process.env) {
   if (!configFile) throw Object.assign(new Error('未指定 Antigravity 模型配置文件路径。'), { status: 500 })
   const prev = readSavedConfig(configFile)
+  const envCfg = resolveStandaloneLlmConfig(env)
   const cleanAgyModel = String(agyModel ?? '').trim()
   if (cleanAgyModel && !/^[A-Za-z0-9._:/-]{1,120}$/.test(cleanAgyModel)) {
     throw Object.assign(new Error('无效的 Antigravity 模型标识。'), { status: 400 })
   }
   const hasDirect = Boolean(prev?.apiKey)
-  if (!hasDirect && !cleanAgyModel) {
+  if (!hasDirect && !envCfg.apiKey && !cleanAgyModel) {
     if (existsSync(configFile)) {
       try { unlinkSync(configFile) } catch {}
     }
     return publicAntigravityLlmState(configFile, env)
   }
   writeSavedConfig(configFile, {
+    mode: 'subscription',
     ...(hasDirect ? { baseUrl: prev.baseUrl, model: prev.model, apiKey: prev.apiKey } : {}),
     ...(cleanAgyModel ? { agyModel: cleanAgyModel } : {}),
+  })
+  return publicAntigravityLlmState(configFile, env)
+}
+
+export function setAntigravityLlmMode(configFile, mode = 'subscription', env = process.env) {
+  if (!configFile) throw Object.assign(new Error('未指定 Antigravity 模型配置文件路径。'), { status: 500 })
+  const nextMode = mode === 'direct' ? 'direct' : 'subscription'
+  const prev = readSavedConfig(configFile)
+  const envCfg = resolveStandaloneLlmConfig(env)
+  const hasDirect = Boolean(prev?.apiKey)
+  if (nextMode === 'direct' && !hasDirect && !envCfg.apiKey) {
+    throw Object.assign(new Error('尚未保存自有 API Key，请先填写并保存直连配置。'), { status: 400 })
+  }
+  if (nextMode === 'subscription' && !hasDirect && !envCfg.apiKey && !prev?.agyModel) {
+    if (existsSync(configFile)) {
+      try { unlinkSync(configFile) } catch {}
+    }
+    return publicAntigravityLlmState(configFile, env)
+  }
+  writeSavedConfig(configFile, {
+    mode: nextMode,
+    ...(hasDirect ? { baseUrl: prev.baseUrl, model: prev.model, apiKey: prev.apiKey } : {}),
+    ...(prev?.agyModel ? { agyModel: prev.agyModel } : {}),
   })
   return publicAntigravityLlmState(configFile, env)
 }
@@ -155,6 +208,7 @@ export function saveAntigravityLlmConfig(configFile, patch = {}, env = process.e
   }
 
   writeSavedConfig(configFile, {
+    mode: 'direct',
     baseUrl,
     model,
     apiKey: nextKey,

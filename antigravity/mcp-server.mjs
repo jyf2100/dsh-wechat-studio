@@ -30,6 +30,7 @@ import {
   publicAntigravityLlmState,
   saveAntigravityAgyModel,
   saveAntigravityLlmConfig,
+  setAntigravityLlmMode,
 } from './llm-config.mjs'
 import { createAgyRunner } from './agy-runner.mjs'
 import {
@@ -162,11 +163,12 @@ const TOOL_DEFINITIONS = [
       additionalProperties: false,
       required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['get', 'set', 'clear', 'set_agy_model', 'list_agy_models'] },
+        action: { type: 'string', enum: ['get', 'set', 'clear', 'set_agy_model', 'set_mode', 'list_agy_models'] },
         baseUrl: { type: 'string' },
         model: { type: 'string' },
         apiKey: { type: 'string' },
         agyModel: { type: 'string' },
+        mode: { type: 'string', enum: ['subscription', 'direct'] },
         force: { type: 'boolean' },
       },
     },
@@ -813,6 +815,7 @@ export async function createMcpRuntime({ dataDir, cliDataDir, downloadsDir, fetc
       else if (action === 'set') state = saveAntigravityLlmConfig(llmConfigFile, args, env)
       else if (action === 'clear') state = clearAntigravityLlmConfig(llmConfigFile, env)
       else if (action === 'set_agy_model') state = saveAntigravityAgyModel(llmConfigFile, args.agyModel || '', env)
+      else if (action === 'set_mode') state = setAntigravityLlmMode(llmConfigFile, args.mode, env)
       else throw new Error(`未知 action：${action}`)
       const agy = agyRunner.detect()
       const enriched = { ...state, agyAvailable: Boolean(agy.available) }
