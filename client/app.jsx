@@ -31,6 +31,7 @@ import { PrepView, QuickCaptureModal, SourceBagCard } from './prep.jsx'
 import { ScheduleView } from './schedule.jsx'
 import { isSvgCardText, SvgCardBlock, SvgCardsPane } from './svg-cards.jsx'
 import { isVideoCardText, VideoCardBlock, VideoCardInsert } from './video-card.jsx'
+import { TodayStrip } from './today.jsx'
 import { END_MARK_STYLES } from '../src/end-mark.js'
 import { IMAGE_FRAME_STYLES } from '../src/image-frame.js'
 import { WritingStyleCard, WritingStyleWizard } from './writing-style.jsx'
@@ -3777,7 +3778,9 @@ function PaperModule({ data }) {
   const [review, setReview] = React.useState(null)
   const [reviewPulse, setReviewPulse] = React.useState(null)
   const pulseTimer = React.useRef(null)
-  const [side, setSide] = React.useState(null)
+  const [side, setSide] = React.useState(() => getState().sideTabSeed ?? null)
+  // 今日台留下的一次性信标：读进初始值后立即清空，不影响之后打开的稿件。
+  React.useEffect(() => { if (getState().sideTabSeed) setState({ sideTabSeed: null }) }, [])
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [searchQuery, setSearchQuery] = React.useState('')
   const [searchCase, setSearchCase] = React.useState(false)
@@ -4201,6 +4204,8 @@ function DraftHome({ data }) {
             </aside>
           </section>
         ) : null}
+
+        {filter === 'all' && !hasQuery ? <TodayStrip data={data} /> : null}
 
         <section className="ws-draft-shelf" aria-label={DRAFT_HOME_TABS.find(([id]) => id === filter)?.[1] ?? '全部稿件'}>
           <div className="ws-dh-shelf-head">
