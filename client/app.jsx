@@ -2588,6 +2588,7 @@ const ANTIGRAVITY_API_PRESETS = [
 function AntigravityModelDialog() {
   const hostBridge = getHostBridge()
   const [cfg, setCfg] = React.useState(null)
+  const [modeTab, setModeTab] = React.useState('subscription')
   const [baseUrl, setBaseUrl] = React.useState('https://api.deepseek.com/v1')
   const [model, setModel] = React.useState('deepseek-chat')
   const [apiKey, setApiKey] = React.useState('')
@@ -2605,6 +2606,7 @@ function AntigravityModelDialog() {
       .then(data => {
         if (!active || !data) return
         setCfg(data)
+        setModeTab(data.configured ? 'direct' : 'subscription')
         if (data.baseUrl) setBaseUrl(data.baseUrl)
         if (data.model) setModel(data.model)
         setAgyModel(data.agyModel || '')
@@ -2680,103 +2682,119 @@ function AntigravityModelDialog() {
 
   return (
     <div className={`ws-scrim${closing ? ' is-closing' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
-      <div className="ws-dialog" role="dialog" aria-modal="true" aria-label="模型与协作模式">
+      <div className="ws-dialog ws-agy-model-dialog" role="dialog" aria-modal="true" aria-label="模型与协作模式">
         <div className="ws-dialog-head">
           <h2 className="ws-dialog-title">模型与协作模式（Antigravity）</h2>
           <button type="button" className="ws-icon-btn" aria-label="关闭" onClick={close}><Icon name="close" /></button>
         </div>
 
-        <div className="ws-model-group">
-          <h3>模式 1 · Antigravity 订阅模型（默认 · 零额外 Key）</h3>
-          <p className="ws-muted ws-small">
-            直接使用你 Antigravity 订阅账号里的模型（Gemini / Claude 等）完成写稿、改段、标题、横幅、副标题、去 AI 味、串推、小红书自由设计画布、封面提示词、正文插图分析与动画卡片，生成后自动写回工作区并刷新画布。
-            {canSend
-              ? ' 当前侧边栏已连接对话，点按钮会一键直发当前对话。'
-              : agyAvailable
-                ? ' 已检测到本机 agy CLI：当前全屏视图点按钮将自动拉起官方 agy -p 后台执行（免复制、实时进度、自动刷新）。'
-                : ' 当前为全屏视图且未检测到本机 agy CLI，将回退为复制协作指令；安装官方 agy CLI 或在对话右侧栏打开即可免复制一键直跑。'}
-          </p>
-          {cfg && !cfg.configured ? (
-            <p className="ws-ok ws-small" style={{ marginTop: 6 }}>
+        <SlidingTabs activeKey={modeTab} className="ws-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={modeTab === 'subscription'} className={modeTab === 'subscription' ? 'is-on' : ''} onClick={() => setModeTab('subscription')}>
+            订阅模型（免 Key）
+          </button>
+          <button type="button" role="tab" aria-selected={modeTab === 'direct'} className={modeTab === 'direct' ? 'is-on' : ''} onClick={() => setModeTab('direct')}>
+            自有 API 直连{cfg?.configured ? ' · 已启用' : ''}
+          </button>
+        </SlidingTabs>
+
+        {modeTab === 'subscription' ? (
+          <div className="ws-model-group">
+            <p className="ws-muted ws-small">
+              直接复用 Antigravity 订阅账号模型完成全流程 AI 写作、风格拆解与小红书出图，生成后自动写回画布。
               {canSend
-                ? '✓ 当前正在使用侧边栏对话直发模式（免 Key）'
+                ? '当前侧边栏已连接对话，点按钮一键直发。'
                 : agyAvailable
-                  ? '✓ 当前正在使用本机 agy CLI 一键后台直跑模式（免 Key）'
-                  : '✓ 当前正在使用协作指令同步模式（免 Key）'}
+                  ? '已检测到本机 agy CLI：全屏视图自动后台直跑（免复制、实时进度）。'
+                  : '当前全屏视图未检测到本机 agy CLI，将回退为复制协作指令。'}
             </p>
-          ) : null}
-          {agyAvailable ? (
-            <div style={{ marginTop: 10 }}>
-              <div className="ws-muted ws-small" style={{ marginBottom: 6 }}>
-                全屏后台直跑模型（可选，默认跟随 agy 当前模型）：
+            {cfg && !cfg.configured ? (
+              <p className="ws-ok ws-small" style={{ marginTop: 4 }}>
+                {canSend
+                  ? '✓ 当前生效：侧边栏对话直发模式（免 Key）'
+                  : agyAvailable
+                    ? '✓ 当前生效：本机 agy CLI 一键后台直跑（免 Key）'
+                    : '✓ 当前生效：协作指令同步模式（免 Key）'}
+              </p>
+            ) : cfg?.configured ? (
+              <div className="ws-row-actions" style={{ marginTop: 4 }}>
+                <span className="ws-muted ws-small">当前正在使用自有 API 直连（{cfg.model}）。</span>
+                {cfg.hasSavedKey ? (
+                  <button type="button" className="ws-link ws-small" disabled={busy} onClick={clearDirect}>切回免 Key 订阅模式</button>
+                ) : null}
               </div>
-              <div className="ws-chips">
-                <button
-                  type="button"
-                  disabled={agyBusy}
-                  className={!agyModel ? 'is-on' : ''}
-                  aria-pressed={!agyModel}
-                  onClick={() => void pickAgyModel('')}
-                >
-                  跟随 agy 默认
-                </button>
-                {(agyModels ?? []).map(item => (
+            ) : null}
+            {agyAvailable ? (
+              <div style={{ marginTop: 8 }}>
+                <div className="ws-muted ws-small" style={{ marginBottom: 6 }}>
+                  全屏后台直跑模型（可选，默认跟随 agy 当前模型）：
+                </div>
+                <div className="ws-chips ws-agy-model-chips">
                   <button
-                    key={item.id}
                     type="button"
                     disabled={agyBusy}
-                    className={agyModel === item.id ? 'is-on' : ''}
-                    aria-pressed={agyModel === item.id}
-                    onClick={() => void pickAgyModel(item.id)}
+                    className={!agyModel ? 'is-on' : ''}
+                    aria-pressed={!agyModel}
+                    onClick={() => void pickAgyModel('')}
                   >
-                    {item.label}
+                    跟随 agy 默认
                   </button>
-                ))}
+                  {(agyModels ?? []).map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={agyBusy}
+                      className={agyModel === item.id ? 'is-on' : ''}
+                      aria-pressed={agyModel === item.id}
+                      onClick={() => void pickAgyModel(item.id)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                {agyModels === null && !agyModelsError ? <p className="ws-shimmer ws-small" style={{ marginTop: 4 }}>正在读取 agy 订阅模型列表…</p> : null}
+                {agyModelsError ? <p className="ws-muted ws-small" style={{ marginTop: 4 }}>{agyModelsError}</p> : null}
               </div>
-              {agyModels === null && !agyModelsError ? <p className="ws-shimmer ws-small" style={{ marginTop: 4 }}>正在读取 agy 订阅模型列表…</p> : null}
-              {agyModelsError ? <p className="ws-muted ws-small" style={{ marginTop: 4 }}>{agyModelsError}</p> : null}
+            ) : null}
+          </div>
+        ) : (
+          <form className="ws-model-group" onSubmit={saveDirect}>
+            <p className="ws-muted ws-small">
+              填写你自己的 OpenAI 兼容 API 可在画布内原地静默流式生成（仅保存在 Antigravity 专属目录，不影响 DSH 配置）。
+            </p>
+            <div className="ws-chips" style={{ marginTop: 6, marginBottom: 4 }}>
+              {ANTIGRAVITY_API_PRESETS.map(preset => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  disabled={busy}
+                  className={baseUrl.replace(/\/+$/, '') === preset.baseUrl ? 'is-on' : ''}
+                  onClick={() => { setBaseUrl(preset.baseUrl); setModel(preset.model) }}
+                >
+                  {preset.label}
+                </button>
+              ))}
             </div>
-          ) : null}
-        </div>
-
-        <form className="ws-model-group" onSubmit={saveDirect}>
-          <h3>模式 2 · 面板内直连 API（可选 · 自有 API Key）</h3>
-          <p className="ws-muted ws-small">
-            如需在全屏画布里原地静默流式生成全部 18 项后台 AI 能力，可填写你自己的 OpenAI 兼容 API（仅保存在 Antigravity 专属目录，不影响 DSH 的模型配置）。
-          </p>
-          <div className="ws-chips" style={{ marginTop: 8, marginBottom: 4 }}>
-            {ANTIGRAVITY_API_PRESETS.map(preset => (
-              <button
-                key={preset.label}
-                type="button"
-                disabled={busy}
-                className={baseUrl.replace(/\/+$/, '') === preset.baseUrl ? 'is-on' : ''}
-                onClick={() => { setBaseUrl(preset.baseUrl); setModel(preset.model) }}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-          <label className="ws-field" style={{ marginTop: 6 }}>
-            <span>接口地址（Base URL）</span>
-            <input type="text" value={baseUrl} placeholder="https://api.deepseek.com/v1" onChange={e => setBaseUrl(e.target.value)} disabled={busy} />
-          </label>
-          <label className="ws-field">
-            <span>模型名（Model）</span>
-            <input type="text" value={model} placeholder="deepseek-chat / gpt-4o / gemini-2.5-pro" onChange={e => setModel(e.target.value)} disabled={busy} />
-          </label>
-          <label className="ws-field">
-            <span>API Key{cfg?.hasApiKey ? `（已配置：${cfg.apiKeyHint}，留空保持不变）` : ''}</span>
-            <input type="password" value={apiKey} placeholder={cfg?.hasApiKey ? '留空保持当前密钥' : 'sk-...'} autoComplete="off" onChange={e => setApiKey(e.target.value)} disabled={busy} />
-          </label>
-          {error ? <p className="ws-warn">{error}</p> : null}
-          <div className="ws-dialog-foot" style={{ marginTop: 10 }}>
-            {cfg?.hasSavedKey ? (
-              <button type="button" className="ws-btn" disabled={busy} onClick={clearDirect}>清除直连配置</button>
-            ) : <span />}
-            <button type="submit" className="ws-btn is-primary" disabled={busy}>{busy ? '正在保存…' : '保存并启用直连'}</button>
-          </div>
-        </form>
+            <label className="ws-field" style={{ marginTop: 4 }}>
+              <span>接口地址（Base URL）</span>
+              <input type="text" value={baseUrl} placeholder="https://api.deepseek.com/v1" onChange={e => setBaseUrl(e.target.value)} disabled={busy} />
+            </label>
+            <label className="ws-field">
+              <span>模型名（Model）</span>
+              <input type="text" value={model} placeholder="deepseek-chat / gpt-4o / gemini-2.5-pro" onChange={e => setModel(e.target.value)} disabled={busy} />
+            </label>
+            <label className="ws-field">
+              <span>API Key{cfg?.hasApiKey ? `（已配置：${cfg.apiKeyHint}，留空保持不变）` : ''}</span>
+              <input type="password" value={apiKey} placeholder={cfg?.hasApiKey ? '留空保持当前密钥' : 'sk-...'} autoComplete="off" onChange={e => setApiKey(e.target.value)} disabled={busy} />
+            </label>
+            {error ? <p className="ws-warn">{error}</p> : null}
+            <div className="ws-dialog-foot" style={{ marginTop: 8 }}>
+              {cfg?.hasSavedKey ? (
+                <button type="button" className="ws-btn" disabled={busy} onClick={clearDirect}>清除直连配置</button>
+              ) : <span />}
+              <button type="submit" className="ws-btn is-primary" disabled={busy}>{busy ? '正在保存…' : '保存并启用直连'}</button>
+            </div>
+          </form>
+        )}
       </div>
     </div>
   )

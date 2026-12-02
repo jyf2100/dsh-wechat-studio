@@ -22,7 +22,7 @@ npm run smoke:package
 
 ```sh
 npm version patch
-# 确认 package.json、package-lock.json 和 v 标签的版本一致
+# 生命周期钩子会自动同步 .antigravity-plugin/plugin.json 并重建 antigravity/studio-app.html
 # npm version 默认创建版本提交和标签；请先确保工作区干净
 git push origin main --follow-tags
 ```

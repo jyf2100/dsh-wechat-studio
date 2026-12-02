@@ -366,6 +366,8 @@ body[data-ds-dark-theme] .ws-root {
 /* 弹窗和提示 */
 .ws-scrim { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: calc(20px + min(var(--dsh-frame-leading-clearance, 0px), 1px) * 36) 20px 20px; background: rgb(0 0 0 / .32); -webkit-app-region: no-drag; }
 .ws-dialog { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 620px; max-height: 100%; overflow: auto; padding: 18px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 24px 60px rgb(0 0 0 / .22); -webkit-app-region: no-drag; }
+.ws-agy-model-dialog { max-height: min(76dvh, 560px); }
+.ws-agy-model-chips { max-height: 210px; overflow-y: auto; padding-right: 4px; align-content: flex-start; }
 .ws-dialog-head, .ws-dialog-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .ws-dialog-foot { justify-content: flex-end; }
 .ws-card-insert { width: min(480px, calc(100% - 24px)); max-height: 85dvh; margin: auto; color: var(--ink); color-scheme: inherit; }

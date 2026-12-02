@@ -4,9 +4,11 @@ import { execFileSync } from 'node:child_process'
 
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
 const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'))
+const agyPlugin = JSON.parse(readFileSync('.antigravity-plugin/plugin.json', 'utf8'))
 assert.equal(lock.name, pkg.name)
 assert.equal(lock.version, pkg.version)
 assert.equal(lock.packages[''].version, pkg.version)
+assert.equal(agyPlugin.version, pkg.version, '.antigravity-plugin/plugin.json version must match package.json')
 for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
   assert.equal(Object.keys(pkg[field] || {}).length, 0, `${field} breaks the zero-dependency contract`)
 }
