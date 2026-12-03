@@ -1,10 +1,12 @@
-// 排期页：左边待排坞，右边周历，拖拽即排期。公众号发布是手动的，这里只管排哪天、够不够格发、发完标记。
+// 排期页：左边周清单，右边待排坞，拖拽即排期。公众号发布是手动的，这里只管排哪天、够不够格发、发完标记。
 import React from 'react'
-import { act, openPrepBag, prepAct, setState, toast, useStudio } from './state.js'
-import { addDays, atOn, dayKey, isOverdue, mondayOf, parseDay } from '../src/schedule-time.js'
-import { AnimatedNumber, scrollBehavior, SlidingTabs, useDialogClose, useDirection, usePresence } from './motion.jsx'
-import { ScheduleAgenda } from './schedule-agenda.jsx'
-import { CoverThumb, dateLabel, Icon, inputTime, openDraft, pad, pubSlot, ReadinessRing, timeLabel, weekdayName } from './schedule-shared.jsx'
+import { act, openPrepBag, prepAct, setState, toast, useAllTimeReads, useStudio } from './state.js'
+import { addDays, atOn, dayKey, mondayOf, parseDay } from '../src/schedule-time.js'
+import { AnimatedNumber, scrollBehavior, useDialogClose, useDirection, usePresence } from './motion.jsx'
+import { WeekList } from './schedule-week.jsx'
+import { buildWeek, firstOpenDay, overdueElsewhere, safeDayKey } from './schedule-week-model.js'
+import { Dock } from './schedule-dock.jsx'
+import { dateLabel, Icon, inputTime, pad, pubSlot, timeLabel, weekdayName } from './schedule-shared.jsx'
 
 const SLOTS = [
   { id: 'morning', label: '早 8 点', hour: 8 },
@@ -19,135 +21,6 @@ const zoneLabel = date => {
   return `${Intl.DateTimeFormat().resolvedOptions().timeZone}（UTC${sign}${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}）`
 }
 const slotOf = iso => { const d = new Date(iso); return SLOTS.find(s => s.hour === d.getHours() && d.getMinutes() === 0) ?? SLOTS[3] }
-function DockCard({ draft, dragging, onPick, onDragStart, onDragEnd }) {
-  const missing = draft.readiness.total - draft.readiness.done
-  return (
-    <article className={`ws-sched-card${dragging ? ' is-dragging' : ''}`} draggable onDragStart={e => onDragStart(e, draft)} onDragEnd={onDragEnd}>
-      <div className="ws-sched-card-top">
-        <CoverThumb draft={draft} />
-        <div className="ws-sched-card-copy">
-          <button type="button" className="ws-sched-card-title" onClick={() => openDraft(draft)}>{draft.title}</button>
-          <span className="ws-muted ws-small">{draft.chars} 字</span>
-        </div>
-        <ReadinessRing readiness={draft.readiness} />
-      </div>
-      <div className="ws-sched-card-foot">
-        <span className="ws-muted ws-small">{missing ? `还差 ${missing} 项` : '就绪'}</span>
-        <button type="button" className="ws-link" onClick={() => onPick(draft)}>排期</button>
-      </div>
-    </article>
-  )
-}
-
-function ReadinessDetails({ readiness }) {
-  return (
-    <details className="ws-sched-readiness">
-      <summary aria-label={`查看就绪项目，已完成 ${readiness.done}/${readiness.total}`}><ReadinessRing readiness={readiness} size={18} /></summary>
-      <div className="ws-sched-readiness-list">
-        <strong>就绪 {readiness.done}/{readiness.total}</strong>
-        {readiness.items.map(item => <span key={item.id} className={item.done ? '' : 'is-missing'}>{item.label} · {item.done ? '已完成' : '未完成'}</span>)}
-      </div>
-    </details>
-  )
-}
-
-function CardMenu({ children }) {
-  return <details className="ws-sched-card-menu"><summary>更多</summary><div>{children}</div></details>
-}
-
-function ScheduledCard({ draft, now, dragging, located, onPick, onUnschedule, onPublish, onDragStart, onDragEnd }) {
-  const missing = draft.readiness.items.filter(i => !i.done)
-  const overdue = isOverdue(draft.scheduledFor, now)
-  return (
-    <article id={`ws-sched-entry-${draft.id}`} tabIndex={-1} className={`ws-sched-entry ${overdue ? 'is-overdue' : ''} ${missing.length ? 'is-notready' : ''} ${dragging ? 'is-dragging' : ''} ${located ? 'is-locate-pulse' : ''}`} draggable onDragStart={e => onDragStart(e, draft)} onDragEnd={onDragEnd}>
-      <div className="ws-sched-entry-head">
-        <span className="ws-sched-time">{timeLabel(draft.scheduledFor)}</span>
-        <div className="ws-sched-entry-status">{overdue ? <span className="ws-sched-overdue">过点</span> : null}<ReadinessDetails readiness={draft.readiness} /></div>
-      </div>
-      <button type="button" className="ws-sched-entry-title" onClick={() => openDraft(draft)}>{draft.title}</button>
-      <div className="ws-sched-entry-actions">
-        <button type="button" className="ws-link" onClick={() => onPublish(draft)}>标记已发</button>
-        <CardMenu><button type="button" className="ws-link" onClick={() => onPick(draft)}>改期</button><button type="button" className="ws-link" onClick={() => onUnschedule(draft)}>取消排期</button></CardMenu>
-      </div>
-    </article>
-  )
-}
-
-function PublishedCard({ draft, located, onCorrect, onUnpublish }) {
-  const planned = draft.scheduledFor
-  const actual = draft.publishedAt
-  const crossDay = planned && dayKey(new Date(planned)) !== dayKey(new Date(actual))
-  return (
-    <article id={`ws-sched-entry-${draft.id}`} tabIndex={-1} className={`ws-sched-entry is-published${located ? ' is-locate-pulse' : ''}`}>
-      <div className="ws-sched-entry-head">
-        <span className="ws-sched-time">{planned ? `${crossDay ? `${dateLabel(planned)} ` : ''}${timeLabel(planned)}` : timeLabel(actual)}</span>
-        <span className="ws-sched-published-tag" role="img" aria-label="已发" title="已发"><Icon name="check" size={11} /></span>
-      </div>
-      <button type="button" className="ws-sched-entry-title" onClick={() => openDraft(draft)}>{draft.title}</button>
-      {draft.publishMarkedAt ? <>
-        <span className="ws-sched-published-at">实际发表 {crossDay || !planned ? `${dateLabel(actual)} ` : ''}{timeLabel(actual)}</span>
-        <span className="ws-sched-marked-at">记录于 {dateLabel(draft.publishMarkedAt)} {timeLabel(draft.publishMarkedAt)}</span>
-      </> : <span className="ws-sched-marked-at">实际发表时间未确认 · 标记于 {dateLabel(actual)} {timeLabel(actual)}</span>}
-      <div className="ws-sched-entry-actions">
-        <button type="button" className="ws-link" onClick={() => onCorrect(draft)}>更正发表时间</button>
-        <CardMenu><button type="button" className="ws-link" onClick={() => onUnpublish(draft)}>撤销标记</button></CardMenu>
-      </div>
-    </article>
-  )
-}
-
-function PlaceholderCard({ placeholder, pending, onOpen, onReschedule, onClear }) {
-  const isSponsored = placeholder.type === 'sponsored'
-  const closeMenu = event => {
-    event.stopPropagation()
-    event.currentTarget.closest('details')?.removeAttribute('open')
-  }
-  return (
-    <article
-      id={`ws-sched-entry-${placeholder.id}`}
-      tabIndex={-1}
-      className={`ws-sched-entry ws-sched-placeholder ${isSponsored ? 'is-sponsored' : 'is-topic'}`}
-      onClick={event => {
-        if (event.target.closest('details, button')) return
-        onOpen(placeholder.id)
-      }}
-    >
-      <div className="ws-sched-entry-head">
-        <span className={`ws-sched-placeholder-tag ${isSponsored ? 'is-sponsored' : 'is-topic'}`}>
-          {isSponsored ? '商单占位 · 待开写' : '选题占位 · 待开写'}
-        </span>
-      </div>
-      <button type="button" className="ws-sched-entry-title" onClick={() => onOpen(placeholder.id)}>
-        {placeholder.title}
-      </button>
-      {isSponsored && placeholder.partner ? (
-        <span className="ws-sched-placeholder-partner">{placeholder.partner}</span>
-      ) : null}
-      <div className="ws-sched-entry-actions" onClick={event => event.stopPropagation()}>
-        <span className="ws-sched-placeholder-meta">已攒 {placeholder.noteCount} 条想法</span>
-        <CardMenu>
-          <button
-            type="button"
-            className="ws-link"
-            disabled={Boolean(pending)}
-            onClick={event => { closeMenu(event); onReschedule(placeholder) }}
-          >
-            改期
-          </button>
-          <button
-            type="button"
-            className="ws-link"
-            disabled={Boolean(pending)}
-            onClick={event => { closeMenu(event); onClear(placeholder) }}
-          >
-            取消占位
-          </button>
-        </CardMenu>
-      </div>
-    </article>
-  )
-}
-
 function PlaceholderDateDialog({ placeholder, onClose, onSave }) {
   const [day, setDay] = React.useState(placeholder.targetDate || dayKey(new Date()))
   const pending = useStudio(s => s.pending)
@@ -397,14 +270,18 @@ export function ScheduleView({ data }) {
   const [dockExpanded, setDockExpanded] = React.useState(false)
   const [dockQuery, setDockQuery] = React.useState('')
   const [dockFilter, setDockFilter] = React.useState('all')
+  const [touch] = React.useState(() => window.matchMedia('(pointer: coarse)').matches)
   const [scheduleNotice, setScheduleNotice] = React.useState(null)
   const [locateId, setLocateId] = React.useState(null)
   const [pulseId, setPulseId] = React.useState(null)
+  const [flipDir, setFlipDir] = React.useState(0)
+  const flipTimer = React.useRef(null)
   const weekDir = useDirection(weekKey)
   const weekSlideClass = weekDir > 0 ? 'ws-slide-next' : weekDir < 0 ? 'ws-slide-prev' : ''
   const cardLocks = React.useRef(new Set())
   const pending = useStudio(s => s.pending)
   const scheduleLocateId = useStudio(s => s.scheduleLocateId)
+  const reads = useAllTimeReads()
   React.useEffect(() => {
     const update = () => setNow(Date.now())
     const visible = () => { if (document.visibilityState === 'visible') update() }
@@ -427,24 +304,20 @@ export function ScheduleView({ data }) {
     return () => clearTimeout(timer)
   }, [pulseId])
   const today = new Date(now)
+  const todayKey = dayKey(today)
   const currentWeekKey = dayKey(mondayOf(today))
   const monday = parseDay(weekKey)
-  const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i))
+  const sunday = addDays(monday, 6)
   const active = data.articles.filter(a => !a.archivedAt)
   const dock = active.filter(a => !a.scheduledFor && !a.publishedAt)
-  const readyDock = dock.filter(a => a.readiness.done === a.readiness.total)
-  const normalizedDockQuery = dockQuery.trim().toLocaleLowerCase()
-  const visibleDock = dock.filter(a => (dockFilter === 'all' || a.readiness.done === a.readiness.total) && (!normalizedDockQuery || a.title.toLocaleLowerCase().includes(normalizedDockQuery)))
   const scheduled = active.filter(a => a.scheduledFor && !a.publishedAt)
-  const published = active.filter(a => a.publishedAt)
   const placeholders = Array.isArray(data.prepPlaceholders) ? data.prepPlaceholders : []
-  const weekStart = dayKey(days[0])
-  const weekEnd = dayKey(days[6])
-  const weekPublished = published.filter(a => { const k = dayKey(new Date(pubSlot(a))); return k >= weekStart && k <= weekEnd }).length
-  const byDay = key => [...scheduled, ...published]
-    .filter(a => dayKey(new Date(pubSlot(a))) === key)
-    .sort((a, b) => new Date(pubSlot(a)) - new Date(pubSlot(b)) || a.id.localeCompare(b.id))
-  const placeholdersByDay = key => placeholders.filter(p => p.targetDate === key)
+  const week = buildWeek({ articles: data.articles, placeholders, weekKey, now })
+  // 提示文案说的是「之前的周」：看过去的周时别处的过点稿可能在之后，就不提示。
+  const elsewhere = week.isPast ? null : overdueElsewhere({ articles: data.articles, placeholders, weekKey, now })
+  const relation = week.isCurrent ? '本周' : weekKey === dayKey(addDays(parseDay(currentWeekKey), 7)) ? '下周' : weekKey === dayKey(addDays(parseDay(currentWeekKey), -7)) ? '上周' : null
+  const weekWord = week.isCurrent ? '这周' : relation === '下周' ? '下周' : '那周'
+  const { counts } = week
   const withCardLock = async (id, action) => {
     if (cardLocks.current.has(id)) return false
     cardLocks.current.add(id)
@@ -496,11 +369,54 @@ export function ScheduleView({ data }) {
     e.dataTransfer.effectAllowed = 'move'
     setDraggingId(draft.id)
   }
-  const dragEnd = () => { setOverDay(null); setDockOver(false); setDraggingId(null) }
+  const stopFlip = () => { clearTimeout(flipTimer.current); flipTimer.current = null; setFlipDir(0) }
+  const dragEnd = () => { stopFlip(); setOverDay(null); setDockOver(false); setDraggingId(null) }
+  // 拖到箭头上停 500ms 翻一周，继续停每 700ms 再翻一周；离开箭头、松手或拖拽结束就停。
+  const startFlip = dir => {
+    if (flipDir === dir) return
+    clearTimeout(flipTimer.current)
+    setFlipDir(dir)
+    const tick = delay => {
+      flipTimer.current = setTimeout(() => { setWeekKey(key => dayKey(addDays(parseDay(key), 7 * dir))); tick(700) }, delay)
+    }
+    tick(500)
+  }
+  const flipZone = dir => draggingId ? {
+    onDragEnter: () => startFlip(dir),
+    onDragOver: event => { event.preventDefault(); startFlip(dir) },
+    onDragLeave: event => { if (!event.currentTarget.contains(event.relatedTarget)) stopFlip() },
+    onDrop: event => { event.preventDefault(); dragEnd() },
+  } : {}
+  React.useEffect(() => () => clearTimeout(flipTimer.current), [])
+  // 翻周后被拖的那行可能已卸载，它的 dragend 不一定还会触发，所以在 document 上兜底清理。
+  React.useEffect(() => {
+    if (draggingId == null) return undefined
+    document.addEventListener('dragend', dragEnd)
+    document.addEventListener('drop', dragEnd)
+    // 被拖的行卸载后，Esc 或在非落点松手时 dragend 到不了 document。原生拖拽进行中浏览器不发指针事件，
+    // 所以见过 dragover（拖拽已在进行）之后的第一次 pointermove / pointerdown，就说明拖拽已经结束。
+    let live = false
+    const seen = () => { live = true }
+    const ended = () => { if (live) dragEnd() }
+    const escape = event => { if (event.key === 'Escape') dragEnd() }
+    document.addEventListener('dragover', seen, true)
+    document.addEventListener('pointermove', ended)
+    document.addEventListener('pointerdown', ended)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('dragend', dragEnd)
+      document.removeEventListener('drop', dragEnd)
+      document.removeEventListener('dragover', seen, true)
+      document.removeEventListener('pointermove', ended)
+      document.removeEventListener('pointerdown', ended)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [draggingId])
+  const draggingDraft = draggingId ? active.find(a => a.id === draggingId) : null
+  const dropTime = draggingDraft?.scheduledFor ? timeLabel(draggingDraft.scheduledFor) : '20:00'
+  const dragOrigin = draggingDraft?.scheduledFor ? safeDayKey(draggingDraft.scheduledFor) : null
   const dropOnDay = async (id, key) => {
-    setOverDay(null)
-    setDockOver(false)
-    setDraggingId(null)
+    dragEnd()
     const draft = active.find(a => a.id === id)
     if (!draft || draft.publishedAt || pending) return
     if (draft.scheduledFor && dayKey(new Date(draft.scheduledFor)) === key) return
@@ -514,120 +430,54 @@ export function ScheduleView({ data }) {
     if (await saveSchedule(id, at)) notifySchedule(id, at)
   }
   const dropOnDock = async id => {
-    setOverDay(null)
-    setDockOver(false)
-    setDraggingId(null)
+    dragEnd()
     const draft = active.find(a => a.id === id)
     if (!draft?.scheduledFor || pending) return
     if (await withCardLock(id, () => act('schedule/clear', { id }))) toast('已移回待排')
   }
   const unschedule = draft => withCardLock(draft.id, async () => { if (await act('schedule/clear', { id: draft.id })) toast('已取消排期，回到待排') })
   const unpublishDraft = draft => withCardLock(draft.id, async () => { if (await act('articles/unpublish', { id: draft.id })) toast('已撤销发布标记') })
-  const pickFor = draft => setPicker({ id: draft.id, day: draft.scheduledFor ? dayKey(new Date(draft.scheduledFor)) : dayKey(today) })
+  const pickFor = draft => setPicker({ id: draft.id, day: draft.scheduledFor ? dayKey(new Date(draft.scheduledFor)) : todayKey })
   const publish = draft => setPublishDraft(draft)
   return (
     <main className="ws-sched">
-      <div className="ws-dh-shell">
-        <header className="ws-dh-masthead">
-          <div className="ws-dh-masthead-left">
-            <span className="ws-dh-kicker">PUBLISH SCHEDULE · 发布日历</span>
-            <div className="ws-dh-title-row">
-              <h1>排期</h1>
-              <p className="ws-dh-dateline">
-                <span><b><AnimatedNumber value={dock.length} /></b> 篇待排</span>
-                {placeholders.length ? <>
-                  <span aria-hidden="true">·</span>
-                  <span><b><AnimatedNumber value={placeholders.length} /></b> 个备稿占位</span>
-                </> : null}
-                <span aria-hidden="true">·</span>
-                <span>所选周已发 <b><AnimatedNumber value={weekPublished} /></b> 篇</span>
-                <span aria-hidden="true">·</span>
-                <span>{zoneLabel(today)}</span>
-              </p>
-            </div>
-          </div>
-          <div className="ws-sched-weeknav">
-            <button type="button" className="ws-btn" onClick={() => setWeekKey(dayKey(addDays(monday, -7)))}>上一周</button>
-            <button type="button" className="ws-btn" disabled={weekKey === currentWeekKey} onClick={() => setWeekKey(dayKey(mondayOf(new Date(now))))}>回到本周</button>
-            <button type="button" className="ws-btn" onClick={() => setWeekKey(dayKey(addDays(monday, 7)))}>下一周</button>
-            <span className="ws-muted ws-small">{days[0].getMonth() + 1} 月 {days[0].getDate()} 日 – {days[6].getMonth() + 1} 月 {days[6].getDate()} 日</span>
-          </div>
+      <div className="ws-sched-shell">
+        <header className="ws-sched-bar">
+          <span className="ws-sched-wordmark">排期</span>
+          <nav className="ws-sched-weeknav" aria-label="切换周">
+            <button type="button" className={`ws-sched-navbtn${flipDir < 0 ? ' is-drag-hover' : ''}`} aria-label="上一周" onClick={() => setWeekKey(dayKey(addDays(monday, -7)))} {...flipZone(-1)}><Icon name="chevronLeft" /></button>
+            <button type="button" className="ws-sched-navbtn is-label" aria-current={week.isCurrent ? 'true' : undefined} onClick={() => setWeekKey(currentWeekKey)}>{week.isCurrent ? '本周' : '回到本周'}</button>
+            <button type="button" className={`ws-sched-navbtn${flipDir > 0 ? ' is-drag-hover' : ''}`} aria-label="下一周" onClick={() => setWeekKey(dayKey(addDays(monday, 7)))} {...flipZone(1)}><Icon name="chevronRight" /></button>
+            {flipDir ? <span className={`ws-sched-flip-hint${flipDir > 0 ? ' is-next' : ''}`} role="status">{flipDir > 0 ? '停一下翻到下周' : '停一下翻到上周'}</span> : null}
+          </nav>
         </header>
+        <section className="ws-sched-summary" aria-label="周概况">
+          <span className="ws-sched-dateline">{monday.getMonth() + 1} 月 {monday.getDate()} 日 – {sunday.getMonth() + 1} 月 {sunday.getDate()} 日{relation ? ` · ${relation}` : ''} · {zoneLabel(today)}</span>
+          <h1 className="ws-sched-headline">{week.isPast
+            ? <>{weekWord}发了 <AnimatedNumber value={counts.published} /> 篇{counts.overdue ? <>，还有 <AnimatedNumber value={counts.overdue} /> 篇没确认。</> : '。'}</>
+            : <>{weekWord}排了 <AnimatedNumber value={counts.scheduled} /> 篇，已发 <AnimatedNumber value={counts.published} /> 篇，<br />
+              <span>{counts.emptyAhead ? <>还有 <AnimatedNumber value={counts.emptyAhead} /> 天空着。</> : '每天都排上了。'}</span></>}
+          </h1>
+          {elsewhere ? <p className="ws-sched-elsewhere">另有 {elsewhere.count} 篇过点稿在之前的周 · <button type="button" onClick={() => { setScheduleNotice(null); setWeekKey(elsewhere.targetWeekKey); setLocateId(elsewhere.firstId) }}>去看看</button></p> : null}
+        </section>
         <div className="ws-sched-body">
-          <aside className={`ws-sched-dock ${dockExpanded ? 'is-expanded' : ''} ${dockOver ? 'is-over' : ''}`} aria-label="待排稿件"
-            onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDockOver(true) }}
-            onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setDockOver(false) }}
-            onDrop={e => { e.preventDefault(); dropOnDock(e.dataTransfer.getData('text/plain')) }}>
-            <h2 className="ws-pane-title">待排 <span><AnimatedNumber value={dock.length} /></span><small>就绪 {readyDock.length}</small></h2>
-            <button type="button" className="ws-sched-dock-toggle" aria-expanded={dockExpanded} aria-controls="ws-sched-dock-content" onClick={() => setDockExpanded(value => !value)}>待排 {dock.length} 篇 · 就绪 {readyDock.length} 篇<Icon name="chevron" size={14} /></button>
-            <div className="ws-sched-dock-collapse">
-              <div className="ws-sched-dock-content" id="ws-sched-dock-content">
-                {dock.length ? <div className="ws-sched-dock-tools">
-                  <input type="search" aria-label="搜索待排稿件" placeholder="搜索稿件" value={dockQuery} onChange={event => setDockQuery(event.target.value)} />
-                  <SlidingTabs activeKey={dockFilter} className="ws-sched-dock-filters" role="group" aria-label="待排就绪筛选">
-                    <button type="button" aria-pressed={dockFilter === 'all'} className={dockFilter === 'all' ? 'is-on' : ''} onClick={() => setDockFilter('all')}>全部</button>
-                    <button type="button" aria-pressed={dockFilter === 'ready'} className={dockFilter === 'ready' ? 'is-on' : ''} onClick={() => setDockFilter('ready')}>就绪</button>
-                  </SlidingTabs>
-                  <span className="ws-muted ws-small" role="status">显示 {visibleDock.length} / {dock.length} 篇</span>
-                </div> : null}
-                {visibleDock.map(d => <DockCard key={d.id} draft={d} dragging={draggingId === d.id} onPick={pickFor} onDragStart={dragStart} onDragEnd={dragEnd} />)}
-                {dock.length && !visibleDock.length ? <div className="ws-muted ws-small"><p>没有匹配的待排稿件。</p><button type="button" className="ws-link" onClick={() => { setDockQuery(''); setDockFilter('all') }}>清空搜索与筛选</button></div> : null}
-                {!dock.length ? <div className="ws-muted ws-small">
-                  <p>{!active.length ? '还没有稿件，先写一篇再来排期。' : scheduled.length ? '没有待排稿件，可从日历改期或取消。' : '当前没有待排稿件。'}</p>
-                  {!active.length ? <button type="button" className="ws-link" onClick={() => setState({ module: 'paper', paperHome: true })}>去写第一篇</button> : null}
-                </div> : null}
-                <p className="ws-muted ws-small ws-sched-dock-hint">拖到某天默认排到晚 20:00；已排稿件改期保留原时分。</p>
-              </div>
-            </div>
-          </aside>
-          <section className="ws-sched-main" aria-label="排期议程与周日历">
-            <ScheduleAgenda
-              scheduled={scheduled}
-              placeholders={placeholders}
-              now={now}
-              pending={pending}
-              onPublish={publish}
-              onReschedule={pickFor}
-              onUnschedule={unschedule}
-              onLocate={locate}
-              onOpenPlaceholder={openPrepBag}
-              onReschedulePlaceholder={setPlaceholderPicker}
-              onClearPlaceholder={clearPlaceholderDate}
-            />
+          <section className="ws-sched-main" aria-label="周日程">
             {scheduleNotice ? <div className="ws-sched-notice" role="status">{scheduleNotice.text}<button type="button" className="ws-link" onClick={() => { setWeekKey(scheduleNotice.targetWeek); setScheduleNotice(null) }}>查看当周</button></div> : null}
-            {!scheduled.length && !published.length && !placeholders.length ? <p className="ws-muted ws-small">还没有排期，从待排稿件选一篇，或点某日的「＋」。</p> : null}
-            <div key={weekKey} className={`ws-sched-week ${weekSlideClass}`}>
-              {days.map(date => {
-                const key = dayKey(date)
-                const rows = byDay(key)
-                const dayPlaceholders = placeholdersByDay(key)
-                return (
-                  <div key={key} className={`ws-sched-day ${key === dayKey(today) ? 'is-today' : ''} ${overDay === key ? 'is-over' : ''}`}
-                    onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOverDay(key) }}
-                    onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOverDay(current => current === key ? null : current) }}
-                    onDrop={e => { e.preventDefault(); dropOnDay(e.dataTransfer.getData('text/plain'), key) }}>
-                    <header className="ws-sched-day-head"><span>{weekdayName(date)} <b>{date.getMonth() + 1}/{date.getDate()}</b></span><button type="button" className="ws-icon-btn" aria-label={`在 ${key} 排一篇`} title="排一篇" onClick={() => setPicker({ id: null, day: key })}><Icon name="plus" size={14} /></button></header>
-                    <div className="ws-sched-day-list">
-                      {rows.map(d => d.publishedAt
-                        ? <PublishedCard key={d.id} draft={d} located={pulseId === d.id} onCorrect={publish} onUnpublish={unpublishDraft} />
-                        : <ScheduledCard key={d.id} draft={d} now={now} dragging={draggingId === d.id} located={pulseId === d.id} onPick={pickFor} onUnschedule={unschedule} onPublish={publish} onDragStart={dragStart} onDragEnd={dragEnd} />)}
-                      {dayPlaceholders.map(p => (
-                        <PlaceholderCard
-                          key={p.id}
-                          placeholder={p}
-                          pending={pending}
-                          onOpen={openPrepBag}
-                          onReschedule={setPlaceholderPicker}
-                          onClear={clearPlaceholderDate}
-                        />
-                      ))}
-                      {!rows.length && !dayPlaceholders.length ? <span className="ws-sched-empty">暂无安排</span> : null}
-                    </div>
-                  </div>
-                )
-              })}
+            <div key={weekKey} className={weekSlideClass}>
+              <WeekList week={week} now={now} reads={reads} draggingId={draggingId} overDay={overDay} dropTime={dropTime}
+                onDayDragOver={key => setOverDay(key === dragOrigin ? null : key)} onDayDragLeave={key => setOverDay(current => current === key ? null : current)}
+                onDayDrop={(key, id) => dropOnDay(id, key)} onPickDay={key => setPicker({ id: null, day: key })}
+                onPublish={publish} onCorrect={publish} onUnpublish={unpublishDraft} onPick={pickFor} onUnschedule={unschedule}
+                onOpenPlaceholder={openPrepBag} onReschedulePlaceholder={setPlaceholderPicker} onClearPlaceholder={clearPlaceholderDate}
+                onDragStart={dragStart} onDragEnd={dragEnd} pulseId={pulseId} pending={pending} touch={touch} />
             </div>
           </section>
+          <Dock dock={dock} readyCount={dock.filter(a => a.readiness.done === a.readiness.total).length}
+            query={dockQuery} setQuery={setDockQuery} filter={dockFilter} setFilter={setDockFilter}
+            expanded={dockExpanded} setExpanded={setDockExpanded} draggingId={draggingId} over={dockOver}
+            onDragOver={() => setDockOver(true)} onDragLeave={() => setDockOver(false)} onDrop={dropOnDock}
+            onPick={draft => setPicker({ id: draft.id, day: firstOpenDay(week, todayKey) })}
+            onDragStart={dragStart} onDragEnd={dragEnd} touch={touch} hasDrafts={active.length > 0} hasScheduled={scheduled.length > 0} />
         </div>
       </div>
       {picker ? <SchedulePicker data={data} picker={picker} onClose={() => setPicker(null)} onSave={saveSchedule} onSaved={notifySchedule} /> : null}
