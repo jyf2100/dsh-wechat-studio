@@ -12,7 +12,7 @@ import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, resolveCoverStyleName } from '
 // 稿面：左边对话改稿，中间是稿子和纸边批注，右边是标题、朱雀质检和导出。
 import React from 'react'
 import { cardMarkdown, emphasisFormats, formatSelection, insertFormats } from './editor-format.js'
-import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadModels, loadRevisions, loadSettings, loadSkills, loadStyleProfile, loadVersion, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, saveSettings, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, testWechat, testZhuque, toast, uploadImage, uploadPortrait, uploadReport, useStudio } from './state.js'
+import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, fetchInsights, getState, loadCoverStyles, loadLayout, loadModels, loadRevisions, loadSettings, loadSkills, loadStyleProfile, loadVersion, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, saveSettings, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, testWechat, testZhuque, toast, uploadImage, uploadPortrait, uploadReport, useStudio } from './state.js'
 import { apiUrl, getHostBridge, getHostKind } from './runtime.js'
 import { deriveDigest, MAX_DIGEST } from '../src/wechat-meta.js'
 import { diffInline } from './text-diff.js'
@@ -20,7 +20,7 @@ import { CustomCoverStyleCard, CustomCoverStyleWizard, CustomCoverTestBanner } f
 import { CustomInlineStyleCard, CustomInlineStyleWizard } from './custom-inline-style.jsx'
 import { hasUnsavedDeriveDrafts } from './derive-draft-model.js'
 import { DeriveView } from './derive.jsx'
-import { canDeleteDraft, isDraftReady, readMinutes, summarizeDraftHome } from './draft-home-model.js'
+import { buildDraftHome, canDeleteDraft, HOME_TABS, homeInsightsSource, readinessHint, readMinutes, readsByDraft } from './draft-home-model.js'
 import { FeedCardPreview } from './feed-preview.jsx'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
@@ -31,7 +31,7 @@ import { PrepView, QuickCaptureModal, SourceBagCard } from './prep.jsx'
 import { ScheduleView } from './schedule.jsx'
 import { isSvgCardText, SvgCardBlock, SvgCardsPane } from './svg-cards.jsx'
 import { isVideoCardText, VideoCardBlock, VideoCardInsert } from './video-card.jsx'
-import { TodayStrip } from './today.jsx'
+import { TodayStrip, useMinuteNow } from './today.jsx'
 import { InsightsContextCard } from './insights-context.jsx'
 import { END_MARK_STYLES } from '../src/end-mark.js'
 import { IMAGE_FRAME_STYLES } from '../src/image-frame.js'
@@ -3944,86 +3944,52 @@ const shortScheduleDate = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
 })
 
-const mastheadWeekday = new Intl.DateTimeFormat('zh-CN', { weekday: 'short' })
-
 function formatShortDate(value) {
   if (!value) return ''
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? '' : shortScheduleDate.format(date)
 }
 
-function formatMastheadDateline(now = new Date()) {
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  const d = String(now.getDate()).padStart(2, '0')
-  return `${y}.${m}.${d} · ${mastheadWeekday.format(now)}`
-}
-
-function DraftArtwork({ draft }) {
-  const [failed, setFailed] = React.useState(false)
-  const issueNo = draft.issueNo ?? '01'
-  const stamp = draft.archivedAt ? '已归档'
-    : draft.publishedAt ? '已发表'
-      : (draft.review ?? 0) > 0 ? '改稿打磨中'
-        : '待配封面'
-  const tone = draft.archivedAt ? 'is-archived'
-    : (draft.review ?? 0) > 0 ? 'is-review'
-      : 'is-pending'
+/** 发车就绪度圆环：按 done/total 画弧，全部完成时整圆实心；label 为真时中间写 done/total 并带读屏标签，否则只是装饰。 */
+function ReadyRing({ done = 0, total = 0, size = 18, label = false }) {
+  const p = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0
   return (
-    <div className="ws-draft-art">
-      {draft.coverId && !failed ? (
-        <img src={apiUrl(`cover/image?${new URLSearchParams({ id: draft.id, asset: draft.coverId })}`)}
-          alt="" loading="lazy" onError={() => setFailed(true)} />
-      ) : (
-        <div className={`ws-draft-typo ${tone}`} aria-hidden="true">
-          <div className="ws-draft-typo-top">
-            <span>{draft.archivedAt ? 'ARCHIVED' : 'DRAFT'} · NO.{issueNo}</span>
-            <span>约 {readMinutes(draft.chars)} MIN</span>
-          </div>
-          <div className="ws-draft-typo-mid">
-            <span className="ws-draft-typo-num">{issueNo}</span>
-            <span className="ws-draft-typo-stamp">{stamp}</span>
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function DraftStatusBadge({ draft }) {
-  if (draft.archivedAt) return <span className="ws-dh-badge is-muted">已归档</span>
-  if (draft.publishedAt) return <span className="ws-dh-badge is-ready">已发表</span>
-  if ((draft.review ?? 0) > 0) return <span className="ws-dh-badge is-review">{draft.review} 段待检查</span>
-  if (draft.scheduledFor) return <span className="ws-dh-badge is-sched">排期 · {formatShortDate(draft.scheduledFor)}</span>
-  if (isDraftReady(draft)) return <span className="ws-dh-badge is-ready">已就绪</span>
-  const items = draft.readiness?.items
-  if (!items?.length) return null
-  return (
-    <span className="ws-dh-dots" title={`发车就绪度 ${draft.readiness.done}/${draft.readiness.total}`}>
-      {items.map(item => <i key={item.id} className={`ws-dh-dot ${item.done ? 'is-done' : ''}`} title={item.label} />)}
+    <span className={`ws-home-ring${label ? '' : ' is-small'}${p === 100 ? ' is-full' : ''}`}
+      {...(label ? { role: 'img', 'aria-label': `发车就绪 ${done}/${total}` } : { 'aria-hidden': 'true' })}
+      style={{ '--p': p, width: size, height: size }}>
+      <span>{label ? <>{done}<small>/{total}</small></> : null}</span>
     </span>
   )
 }
 
-const DRAFT_HOME_TABS = [
-  ['all', '全部稿件'],
-  ['review', '待质检'],
-  ['ready', '已就绪'],
-  ['archived', '已归档'],
-]
-
 function DraftHome({ data }) {
   const [query, setQuery] = React.useState('')
-  const [filter, setFilter] = React.useState('all')
+  const [tab, setTab] = React.useState('active')
+  const [openMonths, setOpenMonths] = React.useState({})
+  const [olderOpen, setOlderOpen] = React.useState(null)
+  const [openFamilies, setOpenFamilies] = React.useState({})
   const [deleteTarget, setDeleteTarget] = React.useState(null)
   const pending = useStudio(s => s.pending)
+  const insights = useStudio(s => s.insights)
+  const insightsRange = useStudio(s => s.insightsRange)
+  const [allInsights, setAllInsights] = React.useState(null)
+  const now = useMinuteNow()
   const deleting = pending === 'articles/delete'
   const { mounted: deleteMounted, closing: deleteClosing, value: activeDeleteTarget } = usePresenceValue(deleteTarget)
-  const { stats, filterCounts, nextScheduled, featured, items: matches, hasQuery } = React.useMemo(
-    () => summarizeDraftHome(data.articles, { currentId: data.current?.id, filter, query }),
-    [data.articles, data.current?.id, filter, query],
+  // 阅读数始终按全时段：复盘页选了近 7/30 天时，首页自己另取一份 all，不动共享状态；取不到就不显示阅读数。
+  const insightsSource = homeInsightsSource(insights, insightsRange)
+  React.useEffect(() => {
+    if (insightsSource !== 'fetch') return
+    let live = true
+    fetchInsights('all').then(next => { if (live) setAllInsights(next) }, () => { if (live) setAllInsights(null) })
+    return () => { live = false }
+  }, [insightsSource, insights])
+  const reads = React.useMemo(() => readsByDraft(insightsSource === 'store' ? insights : allInsights), [insightsSource, insights, allInsights])
+  const home = React.useMemo(
+    () => buildDraftHome(data.articles, { currentId: data.current?.id, tab, query, reads, now }),
+    [data.articles, data.current?.id, tab, query, reads, now],
   )
-  const showArchived = filter === 'archived'
+  const { featured } = home
   React.useEffect(() => {
     if (!deleteTarget) return
     const latest = data.articles.find(item => item.id === deleteTarget.id)
@@ -4047,7 +4013,7 @@ function DraftHome({ data }) {
     if (pending) return
     const restore = Boolean(draft.archivedAt)
     if (await act(restore ? 'articles/restore' : 'articles/archive', { id: draft.id })) {
-      toast(restore ? '已恢复到全部稿件' : '已归档，可在「已归档」中恢复或删除')
+      toast(restore ? '已恢复' : '已归档，可在「已归档」中恢复或删除')
     }
   }
   const duplicate = async draft => {
@@ -4083,146 +4049,93 @@ function DraftHome({ data }) {
     const date = new Date(draft.updatedAt)
     return Number.isNaN(date.getTime()) ? '' : draftDate.format(date)
   }
-  const emptyText = hasQuery
+  const emptyText = home.hasQuery
     ? '没有找到匹配的稿件。'
-    : filter === 'archived'
-      ? '还没有归档稿件。'
-      : filter === 'review'
-        ? '目前没有待质检处理的稿件。'
-        : filter === 'ready'
-          ? '还没有 5 项全就绪的待发稿件。'
-          : '还没有在写的稿件。可以新建文章，或从「已归档」恢复旧稿。'
+    : tab === 'published'
+      ? '还没有发布过的稿件。在排期里把稿件标记为已发，它就会出现在这里。'
+      : tab === 'archived'
+        ? '还没有归档稿件。'
+        : '还没有在写的稿件。可以新建文章，或从「已归档」恢复旧稿。'
+  // 有搜索词时全部展开；否则用户切换过的按切换结果，其余只展开第一个月。
+  const monthOpen = (id, index) => home.hasQuery || (id in openMonths ? openMonths[id] : index === 0)
+  const rowActions = draft => (
+    <span className="ws-home-row-actions">
+      <button type="button" disabled={Boolean(pending)} onClick={() => duplicate(draft)} aria-label={`创建副本：${draft.title}`}>创建副本</button>
+      <button type="button" disabled={Boolean(pending)} onClick={() => move(draft)}
+        aria-label={`${draft.archivedAt ? '恢复' : '归档'}：${draft.title}`}>{draft.archivedAt ? '恢复' : '归档'}</button>
+      {canDeleteDraft(draft) ? (
+        <button type="button" className="is-danger" disabled={Boolean(pending)} onClick={() => setDeleteTarget(draft)}
+          aria-label={`删除：${draft.title}`}>删除</button>
+      ) : null}
+    </span>
+  )
+  const activeRow = ({ draft, status }, toggle = null) => (
+    <li className="ws-home-row ws-calm-row" key={draft.id}>
+      <button type="button" className="ws-home-open" disabled={Boolean(pending)} onClick={() => open(draft)}>
+        <ReadyRing done={draft.readiness?.done ?? 0} total={draft.readiness?.total ?? 0} size={18} />
+        <span className="ws-home-title">{draft.title}</span>
+        <span className="ws-home-meta">
+          <span className={`ws-home-status is-${status.tone}`}>
+            {status.tone !== 'none' ? <i className={`ws-home-dot is-${status.tone}`} aria-hidden="true" /> : null}{status.text}
+          </span>
+          <span className="ws-home-when">{formatShortDate(draft.updatedAt)}</span>
+        </span>
+      </button>
+      {toggle}
+      {rowActions(draft)}
+    </li>
+  )
+  const ready = featured?.readiness
   return (
     <main className="ws-draft-home">
-      <div className="ws-dh-shell">
-        <header className="ws-dh-masthead">
-          <div className="ws-dh-masthead-left">
-            <span className="ws-dh-kicker">EDITORIAL DESK · 公众号成稿台</span>
-            <div className="ws-dh-title-row">
-              <h1>稿面</h1>
-              <p className="ws-dh-dateline">
-                <b>VOL.<AnimatedNumber value={stats.activeCount} format={v => String(Math.round(v)).padStart(2, '0')} /></b>
-                <span aria-hidden="true">/</span>
-                <span>{formatMastheadDateline()}</span>
-              </p>
-            </div>
-          </div>
-          <div className="ws-draft-home-tools">
+      <div className="ws-home">
+        <header className="ws-home-bar">
+          <span className="ws-home-wordmark">稿面</span>
+          <div className="ws-home-tools">
             <label className="ws-dh-search">
               <Icon name="search" size={14} />
-              <input type="search" aria-label="搜索稿件标题" placeholder="搜索稿件标题…" value={query} onChange={e => setQuery(e.target.value)} />
+              <input type="search" aria-label="搜索稿件标题" placeholder="搜索稿件" value={query} onChange={e => setQuery(e.target.value)} />
             </label>
             <button type="button" className="ws-btn is-primary" onClick={() => setState({ dialog: 'new' })}><Icon name="plus" />新建文章</button>
           </div>
         </header>
 
-        {filter === 'all' && !hasQuery && featured ? (
-          <section className="ws-dh-top" aria-label="头版稿件与创作概览">
-            <article className="ws-dh-hero">
-              <div className="ws-dh-hero-copy">
-                <div className="ws-dh-hero-eyebrow">
-                  <span className="ws-dh-issue-tag">ISSUE NO.{featured.issueNo}</span>
-                  <span>{featured.id === data.current?.id ? '上次打开' : '最近编辑'} · {featured.lastView === 'layout' ? '停在排版预览' : '停在稿面改稿'}</span>
-                  {featured.scheduledFor && !featured.publishedAt ? <span>· 排期 {formatShortDate(featured.scheduledFor)}</span> : null}
-                </div>
-                <h2>{featured.title}</h2>
-                <p className="ws-dh-hero-meta">
-                  {[edited(featured), `${featured.chars.toLocaleString()} 字（约 ${readMinutes(featured.chars)} 分钟阅读）`].filter(Boolean).join(' · ')}
-                </p>
-                {featured.readiness?.items?.length ? (
-                  <div className="ws-dh-ready-pills" aria-label={`发车就绪度 ${featured.readiness.done}/${featured.readiness.total}`}>
-                    {featured.readiness.items.map(step => (
-                      <span key={step.id} className={`ws-dh-ready-pill ${step.done ? 'is-done' : ''}`}>
-                        <i aria-hidden="true" />{step.label}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-                <div className="ws-dh-hero-actions">
-                  <button type="button" className="ws-btn is-primary" disabled={Boolean(pending)} onClick={() => open(featured)}>
-                    {featured.lastView === 'layout' ? '继续排版' : '继续改稿'} <span aria-hidden="true">→</span>
-                  </button>
-                  <button type="button" className="ws-btn" disabled={Boolean(pending)}
-                    onClick={() => open(featured, featured.lastView === 'layout' ? 'paper' : 'layout')}>
-                    {featured.lastView === 'layout' ? '回到稿面改稿' : '打开排版预览'}
-                  </button>
-                </div>
-              </div>
-              <div className="ws-dh-hero-art">
-                <DraftArtwork key={featured.coverId || featured.id} draft={featured} />
-              </div>
-            </article>
+        {!home.hasQuery ? <TodayStrip data={data} /> : null}
 
-            <aside className="ws-dh-stats" aria-label="创作概览">
-              <div className="ws-dh-stats-head">
-                <span>创作概览</span>
-                <span className={`ws-dh-stats-note ${stats.readyCount > 0 ? 'is-ok' : ''}`}>
-                  {stats.readyCount > 0 ? `${stats.readyCount} 篇可发车` : '打磨中'}
-                </span>
-              </div>
-              <div className="ws-dh-kpi-grid">
-                <button type="button" className="ws-dh-kpi" onClick={() => setFilter('all')}>
-                  <b><AnimatedNumber value={stats.activeCount} /></b>
-                  <span>在写稿件</span>
+        {!home.hasQuery && featured ? (
+          <section className="ws-home-continue" aria-label="继续写">
+            <div className="ws-home-continue-copy">
+              <span className="ws-home-continue-meta">继续写{edited(featured) ? ` · ${edited(featured)} 改过` : ''}</span>
+              <h2>{featured.title}</h2>
+              <span className="ws-home-continue-sub">{(featured.chars ?? 0).toLocaleString()} 字 · 约 {readMinutes(featured.chars)} 分钟读完</span>
+              <div className="ws-home-continue-actions">
+                <button type="button" className="ws-btn is-primary" disabled={Boolean(pending)} onClick={() => open(featured)}>
+                  {featured.lastView === 'layout' ? '继续排版' : '继续改稿'} <span aria-hidden="true">→</span>
                 </button>
-                <button type="button" className="ws-dh-kpi is-ok" onClick={() => setFilter('ready')}>
-                  <b><AnimatedNumber value={stats.readyCount} /></b>
-                  <span>已就绪可发</span>
-                </button>
-                <button type="button" className="ws-dh-kpi is-warn" onClick={() => setFilter('review')}>
-                  <b><AnimatedNumber value={stats.reviewCount} /></b>
-                  <span>待处理质检</span>
-                </button>
-                <button type="button" className="ws-dh-kpi is-accent" onClick={() => setState({ module: 'schedule' })}>
-                  <b><AnimatedNumber value={stats.scheduledCount} /></b>
-                  <span>已排期</span>
+                <button type="button" className="ws-btn" disabled={Boolean(pending)}
+                  onClick={() => open(featured, featured.lastView === 'layout' ? 'paper' : 'layout')}>
+                  {featured.lastView === 'layout' ? '回到稿面改稿' : '打开排版预览'}
                 </button>
               </div>
-              <div className="ws-dh-upnext">
-                <div className="ws-dh-upnext-head">
-                  <small className={nextScheduled?.overdue ? 'is-overdue' : ''}>
-                    {nextScheduled
-                      ? `${nextScheduled.overdue ? '已过点待确认' : '下一班排期'} · ${formatShortDate(nextScheduled.draft.scheduledFor)}`
-                      : '下一班排期发车'}
-                  </small>
-                  {nextScheduled ? (
-                    <button type="button" className="ws-dh-upnext-link" disabled={Boolean(pending)} onClick={() => open(nextScheduled.draft)}>
-                      打开 →
-                    </button>
-                  ) : (
-                    <button type="button" className="ws-dh-upnext-link" onClick={() => setState({ module: 'schedule' })}>
-                      去排期 →
-                    </button>
-                  )}
-                </div>
-                {nextScheduled ? (
-                  <button type="button" className="ws-dh-upnext-title" title={nextScheduled.draft.title} disabled={Boolean(pending)} onClick={() => open(nextScheduled.draft)}>
-                    {nextScheduled.draft.title}
-                  </button>
-                ) : (
-                  <p className="ws-dh-upnext-empty ws-muted">暂无排期稿件</p>
-                )}
+            </div>
+            {ready?.total > 0 ? (
+              <div className="ws-home-continue-ready">
+                <ReadyRing done={ready.done} total={ready.total} size={76} label />
+                <div><strong>发车就绪</strong><span>{readinessHint(featured)}</span></div>
               </div>
-            </aside>
+            ) : null}
           </section>
         ) : null}
 
-        {filter === 'all' && !hasQuery ? <TodayStrip data={data} /> : null}
-
-        <section className="ws-draft-shelf" aria-label={DRAFT_HOME_TABS.find(([id]) => id === filter)?.[1] ?? '全部稿件'}>
-          <div className="ws-dh-shelf-head">
-            <SlidingTabs activeKey={filter} mode="underline" underlineOffset={9} thumbClassName="ws-dh-tab-ink" className="ws-dh-tabs" role="tablist" aria-label="稿件分类">
-              {DRAFT_HOME_TABS.map(([id, label]) => (
-                <button key={id} type="button" role="tab" aria-selected={filter === id} className={`ws-dh-tab ${filter === id ? 'is-on' : ''}`}
-                  onClick={() => setFilter(id)}>
-                  {label}<span>{filterCounts[id]}</span>
-                </button>
-              ))}
-            </SlidingTabs>
-            <span className="ws-muted ws-small">
-              {hasQuery ? `找到 ${matches.length} 篇` : showArchived ? '按归档时间排序 · 悬浮卡片可复制、恢复或删除' : '按最近编辑排序 · 悬浮卡片可复制或归档'}
-            </span>
-          </div>
+        <section className="ws-home-shelf" aria-label={HOME_TABS.find(([id]) => id === tab)?.[1]}>
+          <SlidingTabs activeKey={tab} mode="underline" underlineOffset={-1} thumbClassName="ws-home-tab-ink" className="ws-home-tabs" role="tablist" aria-label="稿件分类">
+            {HOME_TABS.map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} className={`ws-home-tab${tab === id ? ' is-on' : ''}`}
+                onClick={() => setTab(id)}>
+                {label}<span>{home.counts[id]}</span>
+              </button>
+            ))}
+          </SlidingTabs>
           {data.pendingAssetCleanupCount > 0 ? (
             <div className="ws-dh-cleanup-banner" role="status">
               <span>有 {data.pendingAssetCleanupCount} 个已删稿件的附件文件此前未能清理，可检查权限后重试。</span>
@@ -4231,36 +4144,91 @@ function DraftHome({ data }) {
               </button>
             </div>
           ) : null}
-          {matches.length ? (
-            <div key={filter} className="ws-draft-grid ws-view-enter">
-              {matches.map(draft => (
-                <article className="ws-draft-card" key={draft.id}>
-                  <div className="ws-draft-card-actions">
-                    <button type="button" className="ws-dh-action-chip" disabled={Boolean(pending)} onClick={() => duplicate(draft)}
-                      aria-label={`创建副本：${draft.title}`}>创建副本</button>
-                    <button type="button" className="ws-dh-action-chip" disabled={Boolean(pending)} onClick={() => move(draft)}
-                      aria-label={`${showArchived ? '恢复' : '归档'}：${draft.title}`}>{showArchived ? '恢复稿件' : '归档'}</button>
-                    {showArchived && canDeleteDraft(draft) ? (
-                      <button type="button" className="ws-dh-action-chip is-danger" disabled={Boolean(pending)} onClick={() => setDeleteTarget(draft)}
-                        aria-label={`删除：${draft.title}`}>删除</button>
-                    ) : null}
+          {tab === 'active' ? home.groups.map(group => {
+            // 「更早的草稿」和同名簇：有搜索词时全部展开且点击不改记忆；否则用户切换过的按切换结果
+            const groupOpen = !group.collapsible || home.hasQuery || (olderOpen ?? group.defaultOpen)
+            return (
+              <div className="ws-home-group" key={group.id}>
+                {group.collapsible ? (
+                  <button type="button" className="ws-home-month-head ws-home-fold-head ws-calm-row" aria-expanded={groupOpen}
+                    onClick={() => { if (!home.hasQuery) setOlderOpen(!groupOpen) }}>
+                    <span><strong>{group.label}</strong><span>{group.draftCount} 篇</span></span>
+                    <Icon name="down" size={16} />
+                  </button>
+                ) : <span className="ws-home-group-label">{group.label} · {group.draftCount}</span>}
+                {groupOpen ? (
+                  <ul className="ws-home-list">
+                    {group.rows.map(row => {
+                      const familyOpen = home.hasQuery || Boolean(openFamilies[row.familyKey])
+                      return (
+                        <React.Fragment key={row.draft.id}>
+                          {activeRow(row, row.copies.length ? (
+                            <button type="button" className="ws-home-copies-toggle" aria-expanded={familyOpen}
+                              aria-label={`另有 ${row.copies.length} 篇同名稿：${row.draft.title}`}
+                              onClick={() => { if (!home.hasQuery) setOpenFamilies(prev => ({ ...prev, [row.familyKey]: !familyOpen })) }}>
+                              <span className="ws-home-copies-word">另有 </span>{row.copies.length} 篇<Icon name="down" size={14} />
+                            </button>
+                          ) : null)}
+                          {row.copies.length && familyOpen ? (
+                            <li className="ws-home-copies-item">
+                              <ul className="ws-home-list ws-home-copies">{row.copies.map(copy => activeRow(copy))}</ul>
+                            </li>
+                          ) : null}
+                        </React.Fragment>
+                      )
+                    })}
+                  </ul>
+                ) : null}
+              </div>
+            )
+          }) : null}
+          {tab === 'published' ? home.months.map((month, index) => {
+            const isOpen = monthOpen(month.id, index)
+            return (
+              <div className="ws-home-month" key={month.id}>
+                <button type="button" className="ws-home-month-head ws-calm-row" aria-expanded={isOpen}
+                  onClick={() => { if (!home.hasQuery) setOpenMonths(prev => ({ ...prev, [month.id]: !isOpen })) }}>
+                  <span><strong>{month.label}</strong><span>{month.count} 篇{month.readsText ? ` · ${month.readsText}` : ''}</span></span>
+                  <Icon name="down" size={16} />
+                </button>
+                {isOpen ? (
+                  <ul className="ws-home-list">
+                    {month.rows.map(row => (
+                      <li className="ws-home-row ws-calm-row" key={row.draft.id}>
+                        <button type="button" className="ws-home-open" disabled={Boolean(pending)} onClick={() => open(row.draft)}>
+                          <span className="ws-home-date">{row.date}</span>
+                          <span className="ws-home-title">{row.draft.title}</span>
+                          <span className="ws-home-meta">
+                            {row.ratio == null ? <span className="ws-home-bar-gap" aria-hidden="true" /> : (
+                              <span className="ws-home-bar-track" aria-hidden="true">
+                                <span className={row.top ? 'is-top' : ''} style={{ width: `${Math.round(row.ratio * 100)}%` }} />
+                              </span>
+                            )}
+                            <span className={`ws-home-reads${row.top ? ' is-top' : ''}`}>{row.reads == null ? '' : row.reads.toLocaleString('zh-CN')}</span>
+                          </span>
+                        </button>
+                        {rowActions(row.draft)}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            )
+          }) : null}
+          {tab === 'archived' && home.archived.length ? (
+            <ul className="ws-home-list">
+              {home.archived.map(draft => (
+                <li className="ws-home-row ws-calm-row" key={draft.id}>
+                  <div className="ws-home-open is-static">
+                    <strong className="ws-home-title is-muted">{draft.title}</strong>
+                    <span className="ws-home-when">{formatShortDate(draft.archivedAt)} 归档</span>
                   </div>
-                  <div className="ws-draft-card-main">
-                    <DraftArtwork key={draft.coverId || draft.id} draft={draft} />
-                    <div className="ws-draft-card-copy">
-                      {showArchived ? <strong className="ws-draft-card-title">{draft.title}</strong> : (
-                        <button type="button" className="ws-draft-open" disabled={Boolean(pending)} onClick={() => open(draft)}>{draft.title}</button>
-                      )}
-                      <div className="ws-draft-card-foot">
-                        <span className="ws-muted ws-small">{[formatShortDate(draft.updatedAt), `${draft.chars} 字`].filter(Boolean).join(' · ')}</span>
-                        <DraftStatusBadge draft={draft} />
-                      </div>
-                    </div>
-                  </div>
-                </article>
+                  {rowActions(draft)}
+                </li>
               ))}
-            </div>
-          ) : <p className="ws-draft-home-empty ws-muted">{emptyText}</p>}
+            </ul>
+          ) : null}
+          {home.empty ? <p className="ws-home-empty">{emptyText}</p> : null}
         </section>
       </div>
       {deleteMounted && activeDeleteTarget ? (
