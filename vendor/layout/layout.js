@@ -5,6 +5,7 @@ import { re } from './pyre.js'
 import * as B from './banner.js'
 import { DEFAULT_GALLERY_LABEL, galleryColors, isGalleryOpening, parseGalleryBlock } from '../../src/gallery.js'
 import { parseVideoCardLines, renderVideoCardHtml } from '../../src/video-card.js'
+import { deriveCustomTheme } from '../../src/custom-theme.js'
 import { normalizeEndMark, renderEndMarkHtml } from '../../src/end-mark.js'
 import { normalizeImageFrame, renderTabImageHtml } from '../../src/image-frame.js'
 
@@ -1503,6 +1504,11 @@ button.subtle,.actions summary{font:inherit;font-size:13px;padding:8px 10px;bord
 .avatar-help ol{margin:6px 0 0;padding-left:18px;line-height:1.6}
 .avatar-help code{font-size:11px;background:#f0f1ed;padding:1px 4px;border-radius:4px}
 @media(max-width:780px){.workbench{grid-template-columns:minmax(0,1fr)}.settings{position:absolute;inset:0 0 0 auto;width:min(290px,100%);z-index:2;box-shadow:-6px 0 20px #0002}.bar{padding-inline:10px}.actions{margin-left:auto}}
+body.studio-embedded .bar,body.studio-embedded .settings,body.studio-embedded #m,body.studio-embedded #toast{display:none}
+body.studio-embedded #manual{display:none!important}
+body.studio-embedded .workbench{grid-template-columns:minmax(0,1fr)}
+body.studio-embedded .canvas{background:#f4f4f2;background-image:none;padding:24px clamp(12px,3vw,32px) 96px}
+body.studio-embedded .phone{max-width:600px;background:#fff;border:1px solid #e6e6e3;border-radius:16px;box-shadow:none;padding:36px 30px 44px}
 </style></head><body>
 <header class="bar"><b>__TITLE__</b>
 <div class="actions">
@@ -1539,11 +1545,12 @@ button.subtle,.actions summary{font:inherit;font-size:13px;padding:8px 10px;bord
 <script>
 const D=__DATA__;
 const G=document.getElementById('gif');
+const EMBED=document.body.classList.contains('studio-embedded');
 const settings=document.getElementById('layout-settings'), settingsToggle=document.getElementById('settings-toggle');
 function toggleSettings(open){settings.hidden=!open;settings.parentElement.classList.toggle('settings-closed',!open);
   settingsToggle.setAttribute('aria-expanded',String(open));}
-toggleSettings(ls('lq_layout_panel')===null?!matchMedia('(max-width:780px)').matches:ls('lq_layout_panel')==='open');
-settingsToggle.onclick=()=>{toggleSettings(settings.hidden);ls('lq_layout_panel',settings.hidden?'closed':'open')};
+if(!EMBED)toggleSettings(ls('lq_layout_panel')===null?!matchMedia('(max-width:780px)').matches:ls('lq_layout_panel')==='open');
+settingsToggle.onclick=()=>{toggleSettings(settings.hidden);if(!EMBED)ls('lq_layout_panel',settings.hidden?'closed':'open')};
 document.getElementById('copy-menu').addEventListener('click',event=>{if(event.target.closest('button'))event.currentTarget.open=false});
 let saveLayoutPreferences;
 window.setStudioOptions=(state, action)=>{
@@ -1570,8 +1577,8 @@ window.setStudioOptions=(state, action)=>{
 };
 function ls(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
 G.value=ls('lq_banner_gif')||'';
-let theme=D.fixed_theme?D.default_theme:(ls('lq_layout_theme')||D.default_theme); if(!D.palette[theme])theme=D.default_theme;
-let style=D.fixed_style?D.default_style:(ls('lq_layout_style')||D.default_style); if(!D.styles[style])style=D.default_style;
+let theme=(D.fixed_theme||EMBED)?D.default_theme:(ls('lq_layout_theme')||D.default_theme); if(!D.palette[theme])theme=D.default_theme;
+let style=(D.fixed_style||EMBED)?D.default_style:(ls('lq_layout_style')||D.default_style); if(!D.styles[style])style=D.default_style;
 function esc(u){return u.replace(/&/g,'&amp;').replace(/"/g,'&quot;')}
 function escHtml(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
 function avatarBadgeHtml(){const m=D.palette[theme].main,ch=escHtml(D.avatar_initial||'文');return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" width="72" height="72" style="display:block;width:72px;height:72px;"><rect width="72" height="72" rx="36" fill="'+m+'"/><text x="36" y="47" font-size="30" font-weight="800" fill="#FFFFFF" text-anchor="middle" font-family="\'PingFang SC\',\'Helvetica Neue\',sans-serif">'+ch+'</text></svg>'}
@@ -1627,29 +1634,44 @@ for(const panel of popovers)panel.addEventListener('toggle',()=>{
   if(panel.open)for(const other of popovers){if(other!==panel)other.open=false;}
 });
 review.addEventListener('toggle',()=>{if(!review.open){reviewCopy.hidden=true;setReviewCopyAction(null)}});
-function render(){const p=parts(esc(G.value.trim()||''));document.getElementById('pv').innerHTML=(p.banner?'<section style="margin:0 0 24px">'+p.banner+'</section>':'')+p.body;
+function fullHtml(p){return (p.banner?'<section style="margin:0 0 24px">'+p.banner+'</section>':'')+p.body}
+let booted=false;
+function render(){const p=parts(esc(G.value.trim()||''));document.getElementById('pv').innerHTML=fullHtml(p);
   document.getElementById('sts').innerHTML=Object.keys(D.styles).map(k=>'<button type="button" class="sw st'+(k==style?' on':'')+'" title="'+D.style_desc[k]+'" onclick="pickS(\''+k+'\')">'+D.style_names[k]+'</button>').join('');
-  document.getElementById('sws').innerHTML=Object.keys(D.palette).map(k=>'<button type="button" class="sw'+(k==theme?' on':'')+'" onclick="pick(\''+k+'\')"><i style="background:'+D.palette[k].main+'"></i>'+D.names[k]+'</button>').join('');renderReview()}
+  document.getElementById('sws').innerHTML=Object.keys(D.palette).map(k=>'<button type="button" class="sw'+(k==theme?' on':'')+'" onclick="pick(\''+k+'\')"><i style="background:'+D.palette[k].main+'"></i>'+D.names[k]+'</button>').join('');renderReview();if(booted)window.frameElement?.dispatchEvent(new Event('studio-layout-change'))}
 let savingLayout=false;
 async function selectLayout(nextStyle,nextTheme){
-  if(savingLayout)return;
+  if(savingLayout||!D.styles[nextStyle]||!D.palette[nextTheme])return false;
   const previous={style,theme};
   if(saveLayoutPreferences){
     savingLayout=true;
     style=nextStyle;theme=nextTheme;render();
     try {
-      if(!await saveLayoutPreferences('layout/preferences',{style,theme})){
-        style=previous.style;theme=previous.theme;render();
-      }
+      const ok=await saveLayoutPreferences('layout/preferences',{style,theme});
+      if(!ok){style=previous.style;theme=previous.theme;render()}
+      return ok;
     } finally {savingLayout=false}
   } else {
-    style=nextStyle;theme=nextTheme;ls('lq_layout_style',style);ls('lq_layout_theme',theme);render();
+    style=nextStyle;theme=nextTheme;if(!EMBED){ls('lq_layout_style',style);ls('lq_layout_theme',theme)}render();return true;
   }
 }
 function pick(k){selectLayout(style,k)}
 function pickS(k){selectLayout(k,theme)}
 G.addEventListener('input',()=>{ls('lq_banner_gif',G.value.trim());render()});
-render();
+render();booted=true;
+const videoSlots=()=>[...document.querySelectorAll('#pv [data-video-slot]')];
+window.studioLayout={
+  info:()=>({styles:Object.keys(D.styles).map(id=>({id,name:D.style_names[id],desc:D.style_desc[id]})),
+    palettes:Object.keys(D.palette).map(id=>({id,name:D.names[id],color:D.palette[id].main})),
+    style,theme,hasBanner:Boolean(parts('').banner),
+    review:{before:D.review?.before||[],notes:D.review?.notes||[],videos:videoSlots().map(el=>el.dataset.videoSlot),stats:D.review?.stats||''}}),
+  select:(nextStyle,nextTheme)=>selectLayout(nextStyle,nextTheme),
+  content:(part,{fallback}={})=>{const p=contentFor(part,fallback===true);return p?{html:part?p[part]:fullHtml(p)}:{error:'avatar'}},
+  markdown:()=>D.md||'',
+  avatar:()=>G.value.trim(),
+  setAvatar:url=>{G.value=url;ls('lq_banner_gif',G.value.trim());render()},
+  focusVideo:index=>{const el=videoSlots()[index];if(el){el.tabIndex=-1;el.focus({preventScroll:true});el.scrollIntoView({block:'center'})}},
+};
 if(D.studio_options){
   const options=D.studio_options;
   window.setStudioOptions({...options,busy:true,followPending:true,
@@ -1661,10 +1683,13 @@ function msg(t,ok,act){const m=document.getElementById('m');m.textContent=t;m.cl
 let toastTimer=0;
 function showToast(t){const el=document.getElementById('toast');el.textContent=t;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),4000)}
 function flash(b,t){const o=b.dataset.l||b.textContent;b.dataset.l=o;b.textContent=t;setTimeout(()=>b.textContent=o,1800)}
-function need(part,fallback,retry){const u=G.value.trim();const raw=parts('GIF_URL_HERE');if((part?raw[part]:raw.banner+raw.body).indexOf('GIF_URL_HERE')<0)return parts('');
+function contentFor(part,fallback){const u=G.value.trim();const raw=parts('GIF_URL_HERE');if((part?raw[part]:raw.banner+raw.body).indexOf('GIF_URL_HERE')<0)return parts('');
   if(fallback||!u)return parts('');
-  if(!/^https:\/\/mmbiz\.qpic\.cn\//.test(u)){msg('头像地址要以 https://mmbiz.qpic.cn/ 开头（公众号图库里的图）',false,{label:'改用默认徽章直接复制',onClick:retry});toggleSettings(true);G.focus();return null}
+  if(!/^https:\/\/mmbiz\.qpic\.cn\//.test(u))return null;
   return parts(esc(u))}
+function need(part,fallback,retry){const p=contentFor(part,fallback);
+  if(!p){msg('头像地址要以 https://mmbiz.qpic.cn/ 开头（公众号图库里的图）',false,{label:'改用默认徽章直接复制',onClick:retry});toggleSettings(true);G.focus()}
+  return p}
 function legacy(h,p){let d=false;const f=e=>{e.clipboardData.setData('text/html',h);e.clipboardData.setData('text/plain',p);e.preventDefault();d=true};
   document.addEventListener('copy',f);let ok=false;try{ok=document.execCommand('copy')}catch(e){}document.removeEventListener('copy',f);return ok&&d}
 async function put(h){const t=h.replace(/<[^>]+>/g,'');if(legacy(h,t))return true;
@@ -1673,7 +1698,7 @@ function manual(p){const d=document.getElementById('manual');const t=d.querySele
 async function send(b,h,what){if(await put(h)){flash(b,'已复制 ✓');msg('已复制'+what+'（'+D.style_names[style]+' · '+D.names[theme]+'），去公众号编辑器正文里粘贴',true)}else{msg('这个窗口不允许写剪贴板：请用 Chrome 直接打开本文件',false);manual(h)}}
 async function copyAll(b,confirmed=false,fallback=false){const p=need(null,fallback,()=>copyAll(b,confirmed,true));if(!p)return;
   if(!confirmed&&D.review?.before.length){copyFallback=fallback;setReviewCopyAction('copy');reviewCopy.hidden=false;review.open=true;return;}
-  copyFallback=false;review.open=false;send(b,(p.banner?'<section style="margin:0 0 24px">'+p.banner+'</section>':'')+p.body,'全文')}
+  copyFallback=false;review.open=false;send(b,fullHtml(p),'全文')}
 async function copyMd(b){const t=D.md||'';let ok=false;
   try{await navigator.clipboard.writeText(t);ok=true}catch(e){}
   if(!ok){const f=e=>{e.clipboardData.setData('text/plain',t);e.preventDefault();ok=true};document.addEventListener('copy',f);try{document.execCommand('copy')}catch(e){}document.removeEventListener('copy',f)}
@@ -1685,7 +1710,7 @@ async function pushDraft(b,confirmed=false,fallback=false){const p=need(null,fal
   review.open=false;
   if(!saveLayoutPreferences){msg('请从工作台里打开排版预览再推送',false);return;}
   const label=b.textContent;b.disabled=true;b.textContent='推送中…';
-  const ok=await saveLayoutPreferences('wechat/draft',{html:(p.banner?'<section style="margin:0 0 24px">'+p.banner+'</section>':'')+p.body});
+  const ok=await saveLayoutPreferences('wechat/draft',{html:fullHtml(p)});
   b.disabled=false;b.textContent=label;
   if(ok){b.classList.add('ok');flash(b,'已推送 ✓');setTimeout(()=>b.classList.remove('ok'),1800);showToast('✓ 已推送到公众号草稿箱，去后台「草稿箱」查看')}
   else msg('推送没有成功，看页面上的提示',false)}
@@ -1701,10 +1726,11 @@ const jsonCopy = v => JSON.parse(JSON.stringify(v))
  * @param {{banner?: object, style?: string, theme?: string, studioOptions?: object, outro?: 'true'|'false', brandAuthor?: string, brandSlogan?: string, name?: string}} [options]
  * @returns {{html: string, report: string, filename: string}} 页面、自查报告（原脚本打印的内容）、原脚本会写出的文件名。
  */
-export function renderPage(source, { banner: bannerSpec, style: argStyle, theme: argTheme, studioOptions, outro, endMark, imageFrame, brandAuthor, brandSlogan, name = 'article.md' } = {}) {
+export function renderPage(source, { banner: bannerSpec, customColor, style: argStyle, theme: argTheme, studioOptions, outro, endMark, imageFrame, brandAuthor, brandSlogan, name = 'article.md' } = {}) {
+  const themeTable = customColor ? { ...THEMES, custom: { name: '自定义', ...deriveCustomTheme(customColor) } } : THEMES
   WARN = []
   if (!Object.hasOwn(STYLES, argStyle)) argStyle = undefined
-  if (!Object.hasOwn(THEMES, argTheme)) argTheme = undefined
+  if (!Object.hasOwn(themeTable, argTheme)) argTheme = undefined
   let [meta, md] = frontMatter(cleanMd(source))
   const brand = {}
   if (brandAuthor) brand.author = brandAuthor
@@ -1720,7 +1746,7 @@ export function renderPage(source, { banner: bannerSpec, style: argStyle, theme:
   const slug = get(meta, 'slug') || strip(slice(re(String.raw`[^\w一-鿿-]+`).sub('-', title), 0, 30), '-') || 'article'
   let style = argStyle || get(meta, 'style', 'std'), theme = argTheme || get(meta, 'theme', 'orange')
   if (!Object.hasOwn(STYLES, style)) { warn(`没有「${style}」这个风格，用了标准。可选：${Object.keys(STYLES).join('、')}`); style = 'std' }
-  if (!Object.hasOwn(THEMES, theme)) { warn(`没有「${theme}」这个配色，用了品牌橙。可选：${Object.keys(THEMES).join('、')}`); theme = 'orange' }
+  if (!Object.hasOwn(themeTable, theme)) { warn(`没有「${theme}」这个配色，用了品牌橙。可选：${Object.keys(themeTable).join('、')}`); theme = 'orange' }
   const stat = {}, rendered = {}
   for (const k of [style, ...Object.keys(STYLES).filter(x => x !== style)]) { // 默认风格先渲染，统计和提示只记这一遍
     const n = WARN.length
@@ -1740,8 +1766,8 @@ export function renderPage(source, { banner: bannerSpec, style: argStyle, theme:
     }
     if (['card', 'poster', 'neo'].includes(get(spec, 'style')) && get(body, 'theme', 'all') === 'all') {
       const themes = { ...B.THEMES } // 标题卡 / 大字海报 / 潮酷横幅跟着配色换色
-      for (const [k, T] of Object.entries(THEMES)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft }
-      const perTheme = st => Object.fromEntries(Object.keys(THEMES).map(k => {
+      for (const [k, T] of Object.entries(themeTable)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft }
+      const perTheme = st => Object.fromEntries(Object.keys(themeTable).map(k => {
         const sp = jsonCopy(spec)
         sp.style = st
         if (!Object.hasOwn(sp, key)) throw new PyError('KeyError', `'${key}'`)
@@ -1766,16 +1792,16 @@ export function renderPage(source, { banner: bannerSpec, style: argStyle, theme:
     studio_options: studioOptions ?? null, review: { before, notes, stats }, styles,
     style_names: Object.fromEntries(Object.entries(STYLES).map(([k, v]) => [k, v.name])),
     style_desc: Object.fromEntries(Object.entries(STYLES).map(([k, v]) => [k, v.desc])),
-    palette: Object.fromEntries(Object.entries(THEMES).map(([k, v]) => [k, Object.fromEntries(Object.keys(TOK).map(c => [c, v[c]]))])),
-    names: Object.fromEntries(Object.entries(THEMES).map(([k, v]) => [k, v.name])), tokens: TOK,
+    palette: Object.fromEntries(Object.entries(themeTable).map(([k, v]) => [k, Object.fromEntries(Object.keys(TOK).map(c => [c, v[c]]))])),
+    names: Object.fromEntries(Object.entries(themeTable).map(([k, v]) => [k, v.name])), tokens: TOK,
     banner, banner_neo: bannerNeo, default_theme: theme, default_style: style,
     avatar_initial: (() => { const ch = Array.from(String(get(meta, 'author', AUTHOR) || AUTHOR).trim())[0] || '文'; return /^[a-z]$/.test(ch) ? ch.toUpperCase() : ch })(),
     fixed_theme: Boolean(argTheme || get(meta, 'theme')), fixed_style: Boolean(argStyle || get(meta, 'style')), md: plainMd(md),
   }
-  const html = PAGE.split('__TITLE__').join(esc(title)).split('__DATA__').join(dumps(data).split('</').join('<\\/'))
+  const html = (studioOptions ? PAGE.replace('</style></head><body>', '</style></head><body class="studio-embedded">') : PAGE).split('__TITLE__').join(esc(title)).split('__DATA__').join(dumps(data).split('</').join('<\\/'))
   const filename = `${slug}-公众号排版.html`
   const kb = Math.floor(Buffer.byteLength(html, 'utf8') / 1024)
-  const report = [`ok  out/${filename}  （${kb} KB，默认：${STYLES[style].name} · ${THEMES[theme].name}）`, '统计：' + stats]
+  const report = [`ok  out/${filename}  （${kb} KB，默认：${STYLES[style].name} · ${themeTable[theme].name}）`, '统计：' + stats]
   if (issues.length) report.push('发布前要处理：', ...issues.map(x => '  - ' + x))
   else report.push('自查通过：没有发现会在公众号里出问题的地方')
   return { html, report: report.join('\n'), filename }
@@ -1787,9 +1813,10 @@ export const SVG_CARD_KINDS = Object.keys(SVG_KINDS)
  * 单独画一张动画卡，用真实配色（不是占位色）。
  * @returns {{html: string, warnings: string[]}} 格式不对时 html 是普通代码框，原因在 warnings 里。
  */
-export function renderSvgCard(kind, title, lines, { style = 'std', theme = 'orange' } = {}) {
+export function renderSvgCard(kind, title, lines, { style = 'std', theme = 'orange', customColor } = {}) {
+  const themeTable = customColor ? { ...THEMES, custom: { name: '自定义', ...deriveCustomTheme(customColor) } } : THEMES
   WARN = []
-  const T = { ...THEMES[theme], st: style, r: STYLES[style].r }
+  const T = { ...themeTable[theme], st: style, r: STYLES[style].r }
   const html = svgCardHtml(kind, title, lines, T)
   return { html, warnings: [...WARN] }
 }
@@ -1797,10 +1824,11 @@ export function renderSvgCard(kind, title, lines, { style = 'std', theme = 'oran
 /**
  * 渲染可直接推送到微信公众号草稿箱的 HTML 片段（与预览页「复制全文 / 推送草稿箱」一致）。
  */
-export function renderFragment(source, { banner: bannerSpec, style: argStyle, theme: argTheme, outro, endMark, imageFrame, brandAuthor, brandSlogan, avatarUrl = '', name = 'article.md' } = {}) {
+export function renderFragment(source, { banner: bannerSpec, customColor, style: argStyle, theme: argTheme, outro, endMark, imageFrame, brandAuthor, brandSlogan, avatarUrl = '', name = 'article.md' } = {}) {
+  const themeTable = customColor ? { ...THEMES, custom: { name: '自定义', ...deriveCustomTheme(customColor) } } : THEMES
   WARN = []
   if (!Object.hasOwn(STYLES, argStyle)) argStyle = undefined
-  if (!Object.hasOwn(THEMES, argTheme)) argTheme = undefined
+  if (!Object.hasOwn(themeTable, argTheme)) argTheme = undefined
   let [meta, md] = frontMatter(cleanMd(source))
   const brand = {}
   if (brandAuthor) brand.author = brandAuthor
@@ -1816,11 +1844,11 @@ export function renderFragment(source, { banner: bannerSpec, style: argStyle, th
   const title = get(meta, 'title') || (m ? strip(m[1]) : nameTitle)
   let style = argStyle || get(meta, 'style', 'std'), theme = argTheme || get(meta, 'theme', 'orange')
   if (!Object.hasOwn(STYLES, style)) style = 'std'
-  if (!Object.hasOwn(THEMES, theme)) theme = 'orange'
+  if (!Object.hasOwn(themeTable, theme)) theme = 'orange'
   const stat = {}
   let body = fixEmpty(render(md, { ...TOK, st: style, r: STYLES[style].r }, Object.assign(Object.create(null), meta), stat))
   if (style === 'dark') body = darkFix(body)
-  const pal = THEMES[theme]
+  const pal = themeTable[theme]
   for (const [k, tok] of Object.entries(TOK)) body = body.split(tok).join(pal[k])
   let bannerHtml = ''
   if (bannerSpec) {
@@ -1830,7 +1858,7 @@ export function renderFragment(source, { banner: bannerSpec, style: argStyle, th
     const bBody = get(spec, key, {})
     if (['card', 'poster', 'neo'].includes(get(spec, 'style')) && get(bBody, 'theme', 'all') === 'all') {
       const themes = { ...B.THEMES }
-      for (const [k, T] of Object.entries(THEMES)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft }
+      for (const [k, T] of Object.entries(themeTable)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft }
       const sp = jsonCopy(spec)
       if (style === 'neo' && sp.style === 'poster') sp.style = 'neo'
       sp[key].theme = theme
