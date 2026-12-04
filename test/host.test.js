@@ -443,6 +443,75 @@ test('设置：密钥不回传明文，接口地址只收 https', async () => {
   assert.equal(publicSettings(await updateSettings(root, { zhuqueKey: '' })).zhuqueKeySet, false)
 })
 
+test('设置：旧扁平格式首次读取自动迁移为服务分组', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ws-settings-groups-'))
+  const file = join(root, 'settings.json')
+  const legacy = {
+    zhuqueKey: 'zhuque-old',
+    zhuqueEndpoint: 'https://zhuque.example.com/v1',
+    arkKey: 'ark-old',
+    arkModel: 'doubao-seedream-5-5-261028',
+    bailianKey: 'bailian-old',
+    bailianModel: 'qwen-image-2.1-pro',
+    minimaxKey: 'minimax-old',
+    minimaxModel: 'MiniMax-H3-Image',
+    geminiKey: 'gemini-old',
+    geminiModel: 'gemini-nano-banana-2.1',
+    geminiBaseUrl: 'https://gemini.example.com/v1beta/',
+    openaiKey: 'openai-old',
+    openaiModel: 'gpt-image-2',
+    openaiBaseUrl: 'https://openai.example.com/v1/',
+    brand: { author: '保留作者', slogan: '保留标语' },
+  }
+  writeFileSync(file, JSON.stringify(legacy), 'utf8')
+
+  const [settings] = await Promise.all([readSettings(root), readSettings(root)])
+  assert.equal(settings.zhuqueKey, 'zhuque-old')
+  assert.equal(settings.openaiModel, 'gpt-image-2')
+  const stored = JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual(stored.zhuque, { key: 'zhuque-old', endpoint: 'https://zhuque.example.com/v1' })
+  assert.equal(stored.image.provider, 'ark')
+  assert.deepEqual(stored.image.ark, { key: 'ark-old', model: 'doubao-seedream-5-5-261028' })
+  assert.deepEqual(stored.image.bailian, { key: 'bailian-old', model: 'qwen-image-2.1-pro' })
+  assert.deepEqual(stored.image.minimax, { key: 'minimax-old', model: 'MiniMax-H3-Image' })
+  assert.deepEqual(stored.image.gemini, { key: 'gemini-old', model: 'gemini-nano-banana-2.1', baseUrl: 'https://gemini.example.com' })
+  assert.deepEqual(stored.image.openai, { key: 'openai-old', model: 'gpt-image-2', baseUrl: 'https://openai.example.com/v1' })
+  assert.deepEqual(stored.brand, legacy.brand)
+  assert.ok(!Object.hasOwn(stored, 'coverProvider'))
+  for (const key of Object.keys(legacy).filter(key => key !== 'brand')) assert.ok(!Object.hasOwn(stored, key), key)
+
+  await updateSettings(root, { zhuque: { key: 'zhuque-new' }, image: { provider: 'minimax', gemini: { baseUrl: '' } } })
+  const updated = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(updated.zhuque.key, 'zhuque-new')
+  assert.equal(updated.zhuque.endpoint, legacy.zhuqueEndpoint)
+  assert.equal(updated.image.provider, 'minimax')
+  assert.equal(updated.image.ark.key, 'ark-old')
+  assert.equal(updated.image.gemini.baseUrl, '')
+  assert.equal((await readSettings(root)).zhuqueKey, 'zhuque-new')
+})
+
+test('设置：独立生图分组自动合并到 image', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ws-settings-image-group-'))
+  const file = join(root, 'settings.json')
+  writeFileSync(file, JSON.stringify({
+    zhuque: { key: 'zhuque-key', endpoint: 'https://zhuque.example.com/v1' },
+    coverProvider: 'gemini',
+    ark: { key: 'ark-key', model: 'doubao-seedream-5-5-261028' },
+    gemini: { key: 'gemini-key', model: 'gemini-nano-banana-2.1', baseUrl: 'https://gemini.example.com' },
+  }), 'utf8')
+
+  const settings = await readSettings(root)
+  assert.equal(settings.coverProvider, 'gemini')
+  assert.equal(settings.arkKey, 'ark-key')
+  assert.equal(settings.geminiKey, 'gemini-key')
+  const stored = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(stored.image.provider, 'gemini')
+  assert.deepEqual(stored.image.ark, { key: 'ark-key', model: 'doubao-seedream-5-5-261028' })
+  assert.deepEqual(stored.image.gemini, { key: 'gemini-key', model: 'gemini-nano-banana-2.1', baseUrl: 'https://gemini.example.com' })
+  assert.deepEqual(stored.zhuque, { key: 'zhuque-key', endpoint: 'https://zhuque.example.com/v1' })
+  for (const key of ['coverProvider', 'ark', 'gemini']) assert.ok(!Object.hasOwn(stored, key), key)
+})
+
 test('流水线：API 检测把结果写回段落，并报出用量', async () => {
   const store = new Store(mkdtempSync(join(tmpdir(), 'ws-detect-')))
   const article = createArticle({ markdown: MD })

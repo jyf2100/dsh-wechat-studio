@@ -16,6 +16,64 @@ import { checkEndpoint, DEFAULT_ENDPOINT } from './zhuque.js'
 // 公众号 API 凭证：名称/AppID/AppSecret 与独立缓存头像，用来推送草稿箱与信息流预览。AppSecret 只留在本机。
 const DEFAULT_MP = { name: '', appId: '', appSecret: '', headImg: '' }
 
+const SETTING_GROUPS = [
+  { id: 'zhuque', fields: { key: 'zhuqueKey', endpoint: 'zhuqueEndpoint' } },
+  { id: 'ark', fields: { key: 'arkKey', model: 'arkModel' } },
+  { id: 'bailian', fields: { key: 'bailianKey', model: 'bailianModel' } },
+  { id: 'minimax', fields: { key: 'minimaxKey', model: 'minimaxModel' } },
+  { id: 'gemini', fields: { key: 'geminiKey', model: 'geminiModel', baseUrl: 'geminiBaseUrl' } },
+  { id: 'openai', fields: { key: 'openaiKey', model: 'openaiModel', baseUrl: 'openaiBaseUrl' } },
+]
+const IMAGE_PROVIDERS = SETTING_GROUPS.filter(group => group.id !== 'zhuque')
+const LEGACY_FIELDS = new Map(SETTING_GROUPS.flatMap(group => Object.values(group.fields).map(field => [field, group])))
+const isRecord = value => value && typeof value === 'object' && !Array.isArray(value)
+const hasLegacySettings = saved => [...LEGACY_FIELDS.keys(), 'coverProvider', ...IMAGE_PROVIDERS.map(group => group.id)]
+  .some(field => Object.hasOwn(saved, field))
+
+function flattenSettings(raw) {
+  const flattened = { ...raw }
+  const image = isRecord(raw.image) ? raw.image : {}
+  delete flattened.image
+  for (const group of SETTING_GROUPS) {
+    const previous = isRecord(raw[group.id]) ? raw[group.id] : {}
+    const nested = isRecord(image[group.id]) ? image[group.id] : {}
+    delete flattened[group.id]
+    for (const [field, legacyField] of Object.entries(group.fields)) {
+      flattened[legacyField] = nested[field] !== undefined
+        ? nested[field]
+        : previous[field] !== undefined ? previous[field] : raw[legacyField]
+    }
+  }
+  flattened.coverProvider = image.provider !== undefined ? image.provider : raw.coverProvider
+  return flattened
+}
+
+function groupedSettings(settings) {
+  const grouped = {}
+  for (const [key, value] of Object.entries(settings)) {
+    const group = LEGACY_FIELDS.get(key)
+    if (key === 'coverProvider' || (group && group.id !== 'zhuque')) {
+      if (Object.hasOwn(grouped, 'image')) continue
+      grouped.image = { provider: settings.coverProvider }
+      for (const provider of IMAGE_PROVIDERS) {
+        grouped.image[provider.id] = Object.fromEntries(
+          Object.entries(provider.fields).map(([field, legacyField]) => [field, settings[legacyField]]),
+        )
+      }
+      continue
+    }
+    if (!group) {
+      grouped[key] = value
+      continue
+    }
+    if (Object.hasOwn(grouped, group.id)) continue
+    grouped[group.id] = Object.fromEntries(
+      Object.entries(group.fields).map(([field, legacyField]) => [field, settings[legacyField]]),
+    )
+  }
+  return grouped
+}
+
 function safeAvatarUrl(value) {
   if (typeof value !== 'string') return ''
   const trimmed = value.trim().slice(0, 2000)
@@ -50,23 +108,8 @@ async function parseSettingsFile(file) {
   }
 }
 
-export async function readSettings(root) {
-  const file = join(root, 'settings.json')
-  let saved = {}
-  const main = await parseSettingsFile(file)
-  if (main.status === 'ok') {
-    saved = main.value
-  } else {
-    const backup = await parseSettingsFile(`${file}.bak`)
-    if (backup.status === 'ok') {
-      saved = backup.value
-    } else if (main.status === 'corrupt') {
-      throw Object.assign(
-        new Error('settings.json 已损坏，无法解析；为避免覆盖原有配置与凭证，已中止操作，请检查或修复该文件。'),
-        { status: 500, code: 'SETTINGS_CORRUPT' },
-      )
-    }
-  }
+function normalizeSettings(raw) {
+  const saved = flattenSettings(raw)
   return {
     ...DEFAULTS, ...saved,
     style: STYLES.includes(saved.style) ? saved.style : null,
@@ -116,15 +159,47 @@ export async function readSettings(root) {
   }
 }
 
+async function loadSettings(root) {
+  const file = join(root, 'settings.json')
+  let saved = {}
+  const main = await parseSettingsFile(file)
+  if (main.status === 'ok') {
+    saved = main.value
+  } else {
+    const backup = await parseSettingsFile(`${file}.bak`)
+    if (backup.status === 'ok') {
+      saved = backup.value
+    } else if (main.status === 'corrupt') {
+      throw Object.assign(
+        new Error('settings.json 已损坏，无法解析；为避免覆盖原有配置与凭证，已中止操作，请检查或修复该文件。'),
+        { status: 500, code: 'SETTINGS_CORRUPT' },
+      )
+    }
+  }
+  return { settings: normalizeSettings(saved), needsMigration: main.status === 'ok' && hasLegacySettings(saved) }
+}
+
+export async function readSettings(root) {
+  const file = join(root, 'settings.json')
+  const loaded = await loadSettings(root)
+  if (!loaded.needsMigration) return loaded.settings
+  return withFileLock(`${file}.lock`, async () => {
+    const latest = await loadSettings(root)
+    if (latest.needsMigration) await writeJsonAtomic(file, groupedSettings(latest.settings))
+    return latest.settings
+  })
+}
+
 /**
- * 按白名单更新设置。zhuqueKey 传空字符串表示清除；zhuqueEndpoint 传空字符串表示恢复默认。
+ * 按白名单更新设置。服务配置支持分组字段并兼容旧扁平字段；密钥传空字符串表示清除。
  * @param {string} root - 数据目录。
  * @param {object} body - 页面发来的修改。
  */
 export async function updateSettings(root, body) {
   const file = join(root, 'settings.json')
   return withFileLock(`${file}.lock`, async () => {
-    const next = await readSettings(root)
+    const next = (await loadSettings(root)).settings
+    body = flattenSettings(body)
     if (body.style !== undefined) {
       if (body.style === null || body.style === '') next.style = null
       else if (typeof body.style === 'string' && STYLES.includes(body.style)) next.style = body.style
@@ -264,7 +339,7 @@ export async function updateSettings(root, body) {
     }
   }
     await mkdir(root, { recursive: true })
-    await writeJsonAtomic(file, next)
+    await writeJsonAtomic(file, groupedSettings(next))
     return next
   })
 }
@@ -281,12 +356,12 @@ export async function cacheMpHeadImg(root, expectedAppId, headImg) {
   if (!cleanId || !cleanUrl) return null
   const file = join(root, 'settings.json')
   return withFileLock(`${file}.lock`, async () => {
-    const next = await readSettings(root)
+    const next = (await loadSettings(root)).settings
     if (next.mp.appId !== cleanId) return next
     if (next.mp.headImg === cleanUrl) return next
     next.mp.headImg = cleanUrl
     await mkdir(root, { recursive: true })
-    await writeJsonAtomic(file, next)
+    await writeJsonAtomic(file, groupedSettings(next))
     return next
   })
 }
