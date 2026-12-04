@@ -6,9 +6,10 @@ import {
   isVideoCardText,
   parseVideoCardBlock,
   renderVideoCardHtml,
+  VIDEO_CARD_STYLES,
   VIDEO_CARD_STYLE_IDS,
 } from '../src/video-card.js'
-import { plainMd, renderFragment, renderPage, STYLES } from '../vendor/layout/layout.js'
+import { plainMd, renderFragment, renderPage, STYLES, THEMES } from '../vendor/layout/layout.js'
 import { toPortableMarkdown } from '../src/derive-markdown.js'
 
 test('video-card 解析、序列化与时间码格式化', () => {
@@ -95,4 +96,33 @@ test('video-card 在朱雀纯文本中剔除并在通用 Markdown 导出中优�
   assert.match(exported.markdown, /> 视频：CASE 02 《热气球》（00:29）/)
   assert.match(exported.markdown, /> 日出航拍片段/)
   assert.equal(exported.warnings.length, 1)
+})
+
+test('video-card 三套苹果浅色风格联动全部 15 套主题色并兼容缺省字段与暗夜模式', () => {
+  assert.deepEqual(VIDEO_CARD_STYLES.map(s => s.name), ['原色钛金属', '典藏白页', '悬浮视窗'])
+  for (const style of VIDEO_CARD_STYLE_IDS) {
+    for (const [themeKey, palette] of Object.entries(THEMES)) {
+      const html = renderVideoCardHtml({
+        style,
+        index: 'CASE 01',
+        title: '实机演示片段',
+        model: '1080P · 60FPS',
+        duration: '00:30',
+        spec: 'REC.709',
+        note: '一镜到底实测',
+      }, { st: 'std', ...palette })
+      assert.ok(html.includes(palette.main), `${style}/${themeKey} 应联动主题色 ${palette.main}`)
+      assert.doesNotMatch(html, /position\s*:\s*absolute/i, `${style}/${themeKey} 不应使用公众号不稳定的绝对定位`)
+      assert.doesNotMatch(html, /<defs|<clipPath|<linearGradient|<radialGradient/i, `${style}/${themeKey} 不应包含公众号禁用的 SVG 特性`)
+    }
+
+    // 仅填标题时不应出现孤立分隔符或空占位异常
+    const minimalLight = renderVideoCardHtml({ style, title: '极简片段' }, { st: 'std', ...THEMES.orange })
+    assert.match(minimalLight, /data-video-slot="极简片段"/)
+    assert.doesNotMatch(minimalLight, /undefined|null|NaN/)
+
+    // 暗夜皮肤应输出深色适配
+    const darkHtml = renderVideoCardHtml({ style, index: 'CASE 01', title: '暗夜实测', duration: '00:30' }, { st: 'dark', ...THEMES.orange })
+    assert.notEqual(darkHtml, renderVideoCardHtml({ style, index: 'CASE 01', title: '暗夜实测', duration: '00:30' }, { st: 'std', ...THEMES.orange }))
+  }
 })

@@ -3,18 +3,24 @@
 export const VIDEO_CARD_STYLES = [
   {
     id: 'cinema',
-    name: '电影监视器 Pro',
-    desc: '阳极氧化石墨机身、微光状态灯与精密声波时间码，适合短片、实拍与 AI 视频展示',
+    name: '原色钛金属',
+    en: 'TITANIUM',
+    tag: '实拍 · 短片 · 硬件质感',
+    desc: '暖香槟钛金属阳极氧化渐变外框、精雕微刻度与同心圆角，适合短片、实拍与 AI 影像展示',
   },
   {
     id: 'editorial',
-    name: '编辑部胶片框',
-    desc: '暖纸画册装帧、极细眉线与导演注记，适合杂志、雅致与深度长文',
+    name: '典藏白页',
+    en: 'GALLERY',
+    tag: '深度长文 · Newsroom',
+    desc: 'Apple Newsroom 式标题前置导读与极净纯白留白画框，适合深度长文、专栏与评测',
   },
   {
     id: 'studio',
-    name: '极简演示窗',
-    desc: '类 Apple Keynote 磨砂窗口框与轻盈信息条，适合软件录屏、工具与产品演示',
+    name: '悬浮视窗',
+    en: 'AIR',
+    tag: '软件录屏 · Bento 演示',
+    desc: 'Apple 官网 Bento 柔雾托盘嵌套全出血纯白浮卡，轻盈通透，适合软件录屏、工具与产品演示',
   },
 ]
 
@@ -70,8 +76,7 @@ const KEY_ALIASES = {
   封面: 'poster',
 }
 
-const SANS = "-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif"
-const SERIF = "'Songti SC','Noto Serif SC','STSong',Georgia,serif"
+const SANS = "-apple-system,BlinkMacSystemFont,'SF Pro Display','SF Pro Text','PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif"
 const MONO = "ui-monospace,'SFMono-Regular',Menlo,Monaco,Consolas,monospace"
 
 function esc(value) {
@@ -172,199 +177,247 @@ export function formatTimecode(duration) {
   return `TC ${clean}`
 }
 
-// 19 根精密非对称声波条（模拟真实人声/环境声包络，比粗柱更有专业监视器质感）
-function waveformSvg(accent) {
-  const heights = [3, 5, 4, 8, 11, 7, 13, 15, 10, 14, 9, 12, 6, 9, 5, 7, 4, 5, 3]
-  const bars = heights.map((h, idx) => {
-    const x = idx * 3.4
-    const y = Number(((16 - h) / 2).toFixed(1))
-    const fill = idx < 7 ? accent : idx < 12 ? '#D5DCE6' : '#555E6E'
-    const opacity = idx < 7 ? '0.95' : idx < 12 ? '0.82' : '0.68'
-    return `<rect x="${x.toFixed(1)}" y="${y}" width="2" height="${h}" rx="1" fill="${fill}" opacity="${opacity}"/>`
-  }).join('')
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="66" height="16" viewBox="0 0 66 16" style="display:block;flex-shrink:0;">${bars}</svg>`
-}
-
-// 电影监视器呼吸状态灯（公众号原生支持 SVG SMIL 微呼吸动效）
-function liveDotSvg(color = '#34D399') {
+// 原色钛金属：主题色微光同心圆点
+function titaniumDotSvg(accent) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" style="display:block;flex-shrink:0;">`
-    + `<circle cx="5" cy="5" r="4.5" fill="${color}" opacity="0.28">`
-    + `<animate attributeName="opacity" values="0.34;0.1;0.34" dur="2.6s" repeatCount="indefinite"/>`
-    + `</circle>`
-    + `<circle cx="5" cy="5" r="2.3" fill="${color}"/>`
+    + `<circle cx="5" cy="5" r="4.2" fill="none" stroke="${accent}" stroke-width="1" opacity="0.42"/>`
+    + `<circle cx="5" cy="5" r="2.2" fill="${accent}"/>`
     + `</svg>`
 }
 
-// 精密硬件光学/电量指示（替代廉价手机电池图标）
-function precisionGaugeSvg() {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="44" height="14" viewBox="0 0 44 14" style="display:block;flex-shrink:0;">`
-    + `<rect x="1" y="8" width="2" height="4" rx="0.8" fill="#525A69"/>`
-    + `<rect x="4.5" y="6" width="2" height="6" rx="0.8" fill="#7D8696"/>`
-    + `<rect x="8" y="4" width="2" height="8" rx="0.8" fill="#B6BFCE"/>`
-    + `<rect x="11.5" y="2.5" width="2" height="9.5" rx="0.8" fill="#E5E9F0"/>`
-    + `<rect x="19" y="2.5" width="20.5" height="9" rx="2.2" fill="none" stroke="#6E7787" stroke-width="1.2"/>`
-    + `<rect x="21.2" y="4.7" width="14.5" height="4.6" rx="1" fill="#D5DCE6"/>`
-    + `<rect x="40.5" y="5" width="1.8" height="4" rx="0.8" fill="#6E7787"/>`
+// 原色钛金属：激光蚀刻精密微刻度
+function titaniumScaleSvg(accent, dark) {
+  const rail = dark ? '#3D3E44' : '#CCC7BC'
+  const endTick = dark ? '#7E808A' : '#9F9A90'
+  const subTick = dark ? '#585A63' : '#B6B1A7'
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="8" viewBox="0 0 28 8" style="display:block;flex-shrink:0;">`
+    + `<line x1="1" y1="4" x2="27" y2="4" stroke="${rail}" stroke-width="1"/>`
+    + `<line x1="1" y1="1.5" x2="1" y2="6.5" stroke="${endTick}" stroke-width="1"/>`
+    + `<line x1="8" y1="2.8" x2="8" y2="5.2" stroke="${subTick}" stroke-width="1"/>`
+    + `<line x1="14" y1="1" x2="14" y2="7" stroke="${accent}" stroke-width="1.2"/>`
+    + `<line x1="20" y1="2.8" x2="20" y2="5.2" stroke="${subTick}" stroke-width="1"/>`
+    + `<line x1="27" y1="1.5" x2="27" y2="6.5" stroke="${endTick}" stroke-width="1"/>`
     + `</svg>`
 }
 
-// 标题胶囊内的精密主题色圆点（不用容易出戏的 emoji）
-function accentDotSvg(color) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7" viewBox="0 0 7 7" style="display:inline-block;vertical-align:middle;margin-right:6px;"><circle cx="3.5" cy="3.5" r="3" fill="${color}"/></svg>`
-}
-
-// 极简演示窗三色控制点（柔和钛灰，不喧宾夺主）
-function studioDotsSvg(dark) {
-  const c1 = dark ? '#4B5262' : '#D0D5DD'
-  const c2 = dark ? '#3C4250' : '#DCE0E7'
-  const c3 = dark ? '#303642' : '#E5E8EE'
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="38" height="10" viewBox="0 0 38 10" style="display:block;flex-shrink:0;">`
-    + `<circle cx="5" cy="5" r="4" fill="${c1}"/>`
-    + `<circle cx="19" cy="5" r="4" fill="${c2}"/>`
-    + `<circle cx="33" cy="5" r="4" fill="${c3}"/>`
+// 原色钛金属：Apple TV 风格微光圆形播放徽标
+function playGlyphSvg(accent, dark) {
+  const fill = dark ? '#2A2B30' : '#FFFFFF'
+  const stroke = dark ? '#45464E' : '#D2CEC5'
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 15 15" style="display:block;flex-shrink:0;">`
+    + `<circle cx="7.5" cy="7.5" r="6.7" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`
+    + `<polygon points="6.1,4.9 10.4,7.5 6.1,10.1" fill="${accent}"/>`
     + `</svg>`
 }
 
 // 公众号安全视频槽占位：纯单行 <p>，绝不在槽内放 <svg>（微信公众号编辑器在 <svg> 内插入视频会把 SVG 劈成上下两截残片）
-function videoSlotPlaceholderHtml(card, { dark = true } = {}) {
-  const bg = dark ? '#0D1016' : '#EEF1F6'
-  const color = dark ? '#8C96A8' : '#5B6578'
-  const durSuffix = card.duration ? ` · ${esc(card.duration)}` : ''
-  return `<p style="margin:0;padding:38px 16px;text-align:center;background:${bg};font-family:${SANS};font-size:13px;line-height:1.6;letter-spacing:0.3px;color:${color};">`
-    + `▶ 选中并删掉本行，点顶部「视频」上传或从素材库插入${durSuffix}`
+function videoSlotPlaceholderHtml(card, { bg, color, pad = '56px 18px' }) {
+  return `<p style="margin:0;padding:${pad};text-align:center;background:${bg};font-family:${SANS};font-size:12.5px;line-height:1.6;letter-spacing:0.3px;color:${color};">`
+    + `▷ 删掉此行 · 点顶部「视频」插入原片`
     + `</p>`
 }
 
-function renderApertureInner(card, { dark = true } = {}) {
+function renderApertureInner(card, slotStyle, previewSlotHtml = '') {
   if (card.poster) {
     return `<p style="margin:0;line-height:0;"><img src="${esc(card.poster)}" style="display:block;width:100%;height:auto;vertical-align:top;"/></p>`
   }
-  return videoSlotPlaceholderHtml(card, { dark })
+  if (previewSlotHtml) return previewSlotHtml
+  return videoSlotPlaceholderHtml(card, slotStyle)
 }
 
-function renderCinemaCard(card, T) {
-  const isDarkPage = T.st === 'dark'
-  const titleColor = isDarkPage ? '#F3F5F8' : '#14171D'
-  const slotName = card.title || card.index || '视频装裱卡'
-
-  const headerHtml = (card.index || card.title)
-    ? `<section style="display:flex;align-items:center;gap:9px;margin:0 0 11px;padding:0 2px;">`
-      + (card.index
-        ? `<span style="display:inline-flex;align-items:center;flex-shrink:0;padding:4px 11px 4px 9px;border-radius:999px;background:#12151B;border:1px solid rgba(255,255,255,0.12);color:#F3F5F8;font-family:${MONO};font-size:11px;font-weight:700;letter-spacing:1.2px;line-height:1.2;box-shadow:0 3px 10px rgba(8,10,15,0.16);">${accentDotSvg(T.main)}${esc(card.index)}</span>`
-        : '')
-      + (card.title
-        ? `<span style="font-family:${SANS};font-size:16px;font-weight:800;letter-spacing:-0.015em;color:${titleColor};line-height:1.35;overflow-wrap:anywhere;">${esc(card.title)}</span>`
-        : '')
-      + `</section>`
-    : ''
+// 01. 原色钛金属 · Titanium（id: cinema）
+function renderTitaniumCard(card, T, previewSlotHtml) {
+  const isDark = T.st === 'dark'
+  const shellBg = isDark
+    ? 'linear-gradient(180deg,#252528 0%,#1C1C1F 56%,#161619 100%)'
+    : 'linear-gradient(180deg,#F7F5F1 0%,#EFEDE8 56%,#E6E3DC 100%)'
+  const shellBorder = isDark ? '#35363C' : '#D6D2C9'
+  const shellShadow = isDark
+    ? '0 20px 44px rgba(0,0,0,0.42),inset 0 1px 0 rgba(255,255,255,0.08)'
+    : '0 18px 44px rgba(32,28,22,0.075),0 2px 6px rgba(32,28,22,0.035),inset 0 1px 0 rgba(255,255,255,0.92)'
+  const ink = isDark ? '#F5F5F7' : '#1D1D1F'
+  const muted = isDark ? '#A1A1A6' : '#6E6B64'
+  const dotSep = isDark ? '#54555E' : '#BDB8AE'
+  const chipBg = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.88)'
+  const chipBorder = isDark ? '#3B3C44' : '#DCD8CF'
+  const chipInk = isDark ? '#D1D1D6' : '#4A4741'
+  const wellBorder = isDark ? '#34353C' : '#DDD9D0'
+  const wellBg = isDark ? '#121215' : '#FFFFFF'
+  const slotBg = isDark
+    ? 'linear-gradient(180deg,#151518 0%,#101013 100%)'
+    : 'linear-gradient(180deg,#FFFFFF 0%,#F9F8F5 100%)'
+  const slotInk = isDark ? '#8E8E93' : '#848078'
+  const slotName = card.title || card.index || '原色钛金属视频框'
 
   const topLeftParts = [
-    card.index ? `<span style="font-family:${MONO};font-size:11px;font-weight:700;letter-spacing:1.3px;color:#F3F5F8;">${esc(card.index)}</span>` : '',
-    card.model ? `<span style="font-family:${MONO};font-size:10.5px;font-weight:500;letter-spacing:0.9px;color:#9BA5B6;">${esc(card.model)}</span>` : '',
+    card.index ? `<span style="font-family:${MONO};font-size:10.5px;font-weight:700;letter-spacing:1.4px;color:${ink};line-height:1;">${esc(card.index)}</span>` : '',
+    card.model ? `<span style="font-family:${MONO};font-size:10px;font-weight:500;letter-spacing:0.8px;color:${muted};line-height:1;">${esc(card.model)}</span>` : '',
   ].filter(Boolean)
 
   const topMeta = topLeftParts.length
-    ? topLeftParts.join(`<span style="color:#5B6577;font-size:11px;">·</span>`)
-    : `<span style="font-family:${MONO};font-size:10.5px;letter-spacing:1.2px;color:#9BA5B6;">MONITOR · REC</span>`
+    ? topLeftParts.join(`<span style="color:${dotSep};font-size:10px;">·</span>`)
+    : `<span style="font-family:${MONO};font-size:10px;font-weight:600;letter-spacing:1.4px;color:${muted};line-height:1;">TITANIUM · VIDEO</span>`
 
-  const specBadge = card.spec
-    ? `<span style="display:inline-block;padding:3px 9px;border-radius:5px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);font-family:${MONO};font-size:10px;font-weight:700;letter-spacing:1.2px;line-height:1.3;color:#D5DCE6;">${esc(card.spec)}</span>`
-    : ''
-
-  const noteHtml = card.note
-    ? `<p style="margin:9px 3px 0;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);font-family:${SANS};font-size:12px;line-height:1.6;color:#949EB0;text-align:left;">${esc(card.note)}</p>`
-    : ''
-
-  return `<section style="margin:26px 0;">`
-    + headerHtml
-    + `<section style="border-radius:16px;padding:11px 12px 12px;background:linear-gradient(180deg,#1C2028 0%,#11141A 14%,#0A0C10 100%);border:1px solid #2C313C;box-shadow:0 18px 40px rgba(8,10,15,0.28),inset 0 1px 0 rgba(255,255,255,0.11);">`
-    + `<section style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:1px 3px 10px;">`
-    + `<section style="display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap;">${liveDotSvg('#34D399')}${topMeta}</section>`
-    + precisionGaugeSvg()
+  const topRight = `<section style="display:inline-flex;align-items:center;gap:8px;flex-shrink:0;">`
+    + titaniumScaleSvg(T.main, isDark)
+    + (card.spec
+      ? `<span style="display:inline-block;padding:3px 9px;border-radius:999px;background:${chipBg};border:1px solid ${chipBorder};box-shadow:0 1px 2px rgba(24,20,16,${isDark ? '0.2' : '0.04'});font-family:${MONO};font-size:9.5px;font-weight:600;letter-spacing:1px;color:${chipInk};line-height:1.2;">${esc(card.spec)}</span>`
+      : '')
     + `</section>`
-    + `<section data-video-slot="${esc(slotName)}" style="border-radius:9px;overflow:hidden;background:#050608;border:1px solid rgba(255,255,255,0.09);box-shadow:inset 0 2px 12px rgba(0,0,0,0.72);">`
-    + renderApertureInner(card, { dark: true })
-    + `</section>`
-    + `<section style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 3px 0;">`
-    + `<section style="display:flex;align-items:center;gap:10px;min-width:0;">${waveformSvg(T.main)}<span style="font-family:${MONO};font-size:11px;font-weight:600;letter-spacing:1.3px;color:#D5DCE6;">${esc(formatTimecode(card.duration))}</span></section>`
-    + specBadge
-    + `</section>`
-    + noteHtml
-    + `</section></section>`
-}
 
-function renderEditorialCard(card, T) {
-  const isDarkPage = T.st === 'dark'
-  const cardBg = isDarkPage ? '#16181F' : '#FAF7F2'
-  const cardBorder = isDarkPage ? '#2B303B' : '#E5DDD0'
-  const ruleColor = isDarkPage ? 'rgba(255,255,255,0.09)' : 'rgba(28,25,23,0.10)'
-  const ink = isDarkPage ? '#F3F1EC' : '#1A1816'
-  const muted = isDarkPage ? '#939BA8' : '#746C61'
-  const slotName = card.title || card.index || '编辑部放映框'
-
-  const folioLeft = card.index || 'FILM FRAME'
-  const folioRight = [card.model, card.spec].filter(Boolean).join(' · ')
-
-  return `<section style="margin:26px 0;border-radius:12px;padding:14px 14px 13px;background:${cardBg};border:1px solid ${cardBorder};box-shadow:0 10px 28px rgba(24,20,14,${isDarkPage ? '0.32' : '0.06'});">`
-    + `<section style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 1px 9px;margin-bottom:10px;border-bottom:1px solid ${ruleColor};">`
-    + `<span style="display:inline-flex;align-items:center;font-family:${MONO};font-size:11px;font-weight:700;letter-spacing:1.4px;color:${T.main};">${accentDotSvg(T.main)}${esc(folioLeft)}</span>`
-    + (folioRight ? `<span style="font-family:${MONO};font-size:10.5px;letter-spacing:0.9px;color:${muted};">${esc(folioRight)}</span>` : '')
-    + `</section>`
-    + `<section data-video-slot="${esc(slotName)}" style="border-radius:5px;overflow:hidden;background:#080A0D;border:1px solid ${isDarkPage ? 'rgba(255,255,255,0.09)' : 'rgba(24,20,14,0.12)'};">`
-    + renderApertureInner(card, { dark: true })
-    + `</section>`
-    + `<section style="padding:11px 2px 0;">`
-    + `<section style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;">`
-    + `<span style="font-family:${SERIF};font-size:16px;font-weight:700;color:${ink};line-height:1.4;letter-spacing:-0.01em;">${esc(card.title || '影像片段')}</span>`
-    + (card.duration ? `<span style="flex-shrink:0;font-family:${MONO};font-size:11px;letter-spacing:0.9px;color:${muted};">${esc(card.duration)}</span>` : '')
-    + `</section>`
-    + (card.note ? `<p style="margin:5px 0 0;font-family:${SANS};font-size:12.5px;line-height:1.65;color:${muted};text-align:left;">${esc(card.note)}</p>` : '')
-    + `</section></section>`
-}
-
-function renderStudioCard(card, T) {
-  const isDarkPage = T.st === 'dark'
-  const shellBg = isDarkPage
-    ? 'linear-gradient(180deg,#1F232C 0%,#15181F 100%)'
-    : 'linear-gradient(180deg,#F9FAFC 0%,#EFF2F6 100%)'
-  const shellBorder = isDarkPage ? '#2E3440' : '#DFE4EC'
-  const ink = isDarkPage ? '#F3F5F8' : '#181C24'
-  const muted = isDarkPage ? '#8F98A8' : '#647084'
-  const chipBg = isDarkPage ? 'rgba(255,255,255,0.07)' : '#FFFFFF'
-  const chipBorder = isDarkPage ? 'rgba(255,255,255,0.12)' : '#DCE1EA'
-  const slotName = card.title || card.index || '演示视频'
-  const topTitle = [card.index, card.title].filter(Boolean).join(' · ') || 'Demo Preview'
-  const rightChip = card.spec || card.duration || ''
-
-  const footerText = card.note
-  const footerHtml = (footerText || card.duration)
-    ? `<section style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:10px 4px 1px;">`
-      + (footerText
-        ? `<span style="font-family:${SANS};font-size:12px;line-height:1.55;color:${muted};">${accentDotSvg(T.main)}${esc(footerText)}</span>`
+  const hasFooterTitle = Boolean(card.title || card.duration)
+  const footerTitleHtml = hasFooterTitle
+    ? `<section style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:13px 8px 0;">`
+      + (card.title
+        ? `<span style="font-family:${SANS};font-size:15.5px;font-weight:600;letter-spacing:-0.015em;color:${ink};line-height:1.35;overflow-wrap:anywhere;">${esc(card.title)}</span>`
         : `<span style="font-size:12px;">&#8203;</span>`)
-      + (card.duration ? `<span style="flex-shrink:0;font-family:${MONO};font-size:11px;letter-spacing:0.8px;color:${muted};">${esc(card.duration)}</span>` : '')
+      + (card.duration
+        ? `<section style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">${playGlyphSvg(T.main, isDark)}<span style="font-family:${MONO};font-size:11px;font-weight:600;letter-spacing:0.8px;color:${chipInk};">${esc(card.duration)}</span></section>`
+        : '')
       + `</section>`
     : ''
 
-  return `<section style="margin:26px 0;border-radius:16px;padding:10px 11px 11px;background:${shellBg};border:1px solid ${shellBorder};box-shadow:0 14px 36px rgba(15,23,42,${isDarkPage ? '0.34' : '0.08'}),inset 0 1px 0 rgba(255,255,255,${isDarkPage ? '0.08' : '0.85'});">`
-    + `<section style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:2px 4px 10px;">`
-    + studioDotsSvg(isDarkPage)
-    + `<span style="flex:1;min-width:0;text-align:center;font-family:${SANS};font-size:12.5px;font-weight:600;color:${ink};line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(topTitle)}</span>`
-    + (rightChip
-      ? `<span style="flex-shrink:0;padding:2px 8px;border-radius:999px;background:${chipBg};border:1px solid ${chipBorder};font-family:${MONO};font-size:10px;font-weight:600;letter-spacing:0.8px;color:${muted};">${esc(rightChip)}</span>`
-      : `<span style="display:inline-block;width:38px;">&#8203;</span>`)
+  const noteHtml = card.note
+    ? `<p style="margin:${hasFooterTitle ? '6px' : '12px'} 8px 0;font-family:${SANS};font-size:12.5px;line-height:1.65;color:${muted};text-align:left;">${esc(card.note)}</p>`
+    : ''
+
+  const bottomPad = (hasFooterTitle || card.note) ? '15px' : '10px'
+
+  return `<section style="margin:26px 0;border-radius:20px;padding:10px 10px ${bottomPad};background:${shellBg};border:1px solid ${shellBorder};box-shadow:${shellShadow};">`
+    + `<section style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 8px 11px;">`
+    + `<section style="display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap;">${titaniumDotSvg(T.main)}${topMeta}</section>`
+    + topRight
     + `</section>`
-    + `<section data-video-slot="${esc(slotName)}" style="border-radius:10px;overflow:hidden;background:${isDarkPage ? '#090B10' : '#E7EBF2'};border:1px solid ${isDarkPage ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)'};">`
-    + renderApertureInner(card, { dark: isDarkPage })
+    + `<section data-video-slot="${esc(slotName)}" style="border-radius:10px;overflow:hidden;background:${wellBg};border:1px solid ${wellBorder};box-shadow:inset 0 1px 3px rgba(28,24,18,${isDark ? '0.28' : '0.04'});">`
+    + renderApertureInner(card, { bg: slotBg, color: slotInk, pad: '56px 18px' }, previewSlotHtml)
     + `</section>`
-    + footerHtml
+    + footerTitleHtml
+    + noteHtml
     + `</section>`
 }
 
-export function renderVideoCardHtml(rawCard, theme = {}) {
+// 02. 典藏白页 · Gallery（id: editorial）— Apple Newsroom 标题前置导读构图
+function renderGalleryCard(card, T, previewSlotHtml) {
+  const isDark = T.st === 'dark'
+  const cardBg = isDark ? '#1C1C1E' : '#FFFFFF'
+  const cardBorder = isDark ? '#2C2C2E' : '#EAEAEF'
+  const cardShadow = isDark
+    ? '0 18px 42px rgba(0,0,0,0.42),0 1px 3px rgba(0,0,0,0.24)'
+    : '0 16px 42px rgba(0,0,0,0.048),0 1px 3px rgba(0,0,0,0.025)'
+  const ink = isDark ? '#F5F5F7' : '#1D1D1F'
+  const subInk = isDark ? '#A1A1A6' : '#6E6E73'
+  const metaInk = isDark ? '#8E8E93' : '#86868B'
+  const durInk = isDark ? '#D1D1D6' : '#515154'
+  const wellBg = isDark ? '#141416' : '#F5F5F7'
+  const wellBorder = isDark ? '#2C2C2E' : '#ECECF1'
+  const slotName = card.title || card.index || '典藏白页视频框'
+
+  const eyebrowLabel = card.index || ''
+  const eyebrowHtml = eyebrowLabel
+    ? `<section style="display:flex;align-items:center;gap:8px;margin-bottom:${card.title || card.note ? '7px' : '0'};">`
+      + `<span style="display:inline-block;width:16px;height:2px;border-radius:99px;background:${T.main};flex-shrink:0;"></span>`
+      + `<span style="font-family:${MONO};font-size:10px;font-weight:700;letter-spacing:1.6px;color:${T.main};line-height:1;">${esc(eyebrowLabel)}</span>`
+      + `</section>`
+    : ''
+
+  const titleHtml = card.title
+    ? `<p style="margin:0;font-family:${SANS};font-size:19px;font-weight:700;letter-spacing:-0.025em;color:${ink};line-height:1.3;overflow-wrap:anywhere;">${esc(card.title)}</p>`
+    : ''
+
+  const leadNoteHtml = card.note
+    ? `<p style="margin:${card.title ? '6px' : '0'} 0 0;font-family:${SANS};font-size:13px;line-height:1.65;color:${subInk};text-align:left;">${esc(card.note)}</p>`
+    : ''
+
+  const hasLead = Boolean(eyebrowHtml || titleHtml || leadNoteHtml)
+  const leadBlockHtml = hasLead
+    ? `<section style="padding:0 2px 16px;">${eyebrowHtml}${titleHtml}${leadNoteHtml}</section>`
+    : ''
+
+  const colophonLeft = [card.model, card.spec].filter(Boolean).join(' · ')
+  const hasColophon = Boolean(colophonLeft || card.duration)
+  const colophonHtml = hasColophon
+    ? `<section style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 2px 0;margin-top:2px;">`
+      + (colophonLeft
+        ? `<span style="font-family:${MONO};font-size:10px;letter-spacing:0.9px;color:${metaInk};">${esc(colophonLeft)}</span>`
+        : `<span style="font-size:10px;">&#8203;</span>`)
+      + (card.duration
+        ? `<span style="flex-shrink:0;font-family:${MONO};font-size:10.5px;font-weight:600;letter-spacing:0.8px;color:${durInk};">${esc(card.duration)}</span>`
+        : '')
+      + `</section>`
+    : ''
+
+  return `<section style="margin:26px 0;border-radius:16px;padding:22px 22px ${hasColophon ? '18px' : '22px'};background:${cardBg};border:1px solid ${cardBorder};box-shadow:${cardShadow};">`
+    + leadBlockHtml
+    + `<section data-video-slot="${esc(slotName)}" style="border-radius:10px;overflow:hidden;background:${wellBg};border:1px solid ${wellBorder};">`
+    + renderApertureInner(card, { bg: wellBg, color: metaInk, pad: '58px 18px' }, previewSlotHtml)
+    + `</section>`
+    + colophonHtml
+    + `</section>`
+}
+
+// 03. 悬浮视窗 · Air（id: studio）— Apple.com Bento 柔雾托盘 + 全出血纯白浮卡
+function renderAirCard(card, T, previewSlotHtml) {
+  const isDark = T.st === 'dark'
+  const trayBg = isDark ? '#141416' : '#F5F5F7'
+  const trayBorder = isDark ? '#26262A' : '#EAEAEF'
+  const innerBg = isDark ? '#1E1E22' : '#FFFFFF'
+  const innerBorder = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'
+  const innerShadow = isDark
+    ? '0 12px 30px rgba(0,0,0,0.42),0 1px 2px rgba(0,0,0,0.28)'
+    : '0 10px 28px rgba(0,0,0,0.05),0 1px 2px rgba(0,0,0,0.03)'
+  const slotDivider = isDark ? '#2B2B30' : '#ECEEF3'
+  const slotBg = isDark
+    ? 'linear-gradient(180deg,#18181C 0%,#141418 100%)'
+    : 'linear-gradient(180deg,#FAFBFD 0%,#F4F5F8 100%)'
+  const slotInk = isDark ? '#8E8E93' : '#86868B'
+  const ink = isDark ? '#F5F5F7' : '#1D1D1F'
+  const muted = isDark ? '#A1A1A6' : '#6E6E73'
+  const metaInk = isDark ? '#8E8E93' : '#86868B'
+  const badgeBg = isDark ? 'rgba(255,255,255,0.08)' : T.soft
+  const slotName = card.title || card.index || '悬浮视窗视频框'
+
+  const specOrModel = card.spec || card.model
+  const rightMeta = [specOrModel, card.duration].filter(Boolean).join(' · ')
+  const hasChinHeader = Boolean(card.index || card.title || rightMeta)
+  const hasChin = Boolean(hasChinHeader || card.note)
+
+  const chinHtml = hasChin
+    ? `<section style="padding:13px 16px ${card.note ? '15px' : '14px'};background:${innerBg};">`
+      + (hasChinHeader
+        ? `<section style="display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;">`
+          + `<section style="display:flex;align-items:center;gap:8px;min-width:0;">`
+          + (card.index
+            ? `<span style="flex-shrink:0;display:inline-block;padding:2px 7px;border-radius:6px;background:${badgeBg};color:${T.main};font-family:${MONO};font-size:10px;font-weight:700;letter-spacing:0.8px;line-height:1.4;">${esc(card.index)}</span>`
+            : '')
+          + (card.title
+            ? `<span style="font-family:${SANS};font-size:14.5px;font-weight:600;letter-spacing:-0.015em;color:${ink};line-height:1.35;overflow-wrap:anywhere;">${esc(card.title)}</span>`
+            : '')
+          + `</section>`
+          + (rightMeta
+            ? `<span style="flex-shrink:0;font-family:${MONO};font-size:10.5px;letter-spacing:0.6px;color:${metaInk};">${esc(rightMeta)}</span>`
+            : '')
+          + `</section>`
+        : '')
+      + (card.note
+        ? `<p style="margin:${hasChinHeader ? '7px' : '0'} 0 0;font-family:${SANS};font-size:12.5px;line-height:1.62;color:${muted};text-align:left;">${esc(card.note)}</p>`
+        : '')
+      + `</section>`
+    : ''
+
+  return `<section style="margin:26px 0;border-radius:22px;padding:8px;background:${trayBg};border:1px solid ${trayBorder};">`
+    + `<section style="border-radius:14px;overflow:hidden;background:${innerBg};border:1px solid ${innerBorder};box-shadow:${innerShadow};">`
+    + `<section data-video-slot="${esc(slotName)}" style="overflow:hidden;background:${isDark ? '#16161A' : '#F8F9FB'};${hasChin ? `border-bottom:1px solid ${slotDivider};` : ''}">`
+    + renderApertureInner(card, { bg: slotBg, color: slotInk, pad: '60px 18px' }, previewSlotHtml)
+    + `</section>`
+    + chinHtml
+    + `</section></section>`
+}
+
+export function renderVideoCardHtml(rawCard, theme = {}, options = {}) {
   const card = normalizeVideoCard(rawCard)
   const T = { ...DEFAULT_THEME, ...(theme || {}) }
-  if (card.style === 'editorial') return renderEditorialCard(card, T)
-  if (card.style === 'studio') return renderStudioCard(card, T)
-  return renderCinemaCard(card, T)
+  const previewSlotHtml = typeof options?.previewSlotHtml === 'string' ? options.previewSlotHtml : ''
+  if (card.style === 'editorial') return renderGalleryCard(card, T, previewSlotHtml)
+  if (card.style === 'studio') return renderAirCard(card, T, previewSlotHtml)
+  return renderTitaniumCard(card, T, previewSlotHtml)
 }
