@@ -3,7 +3,7 @@ import { applyModelSelectionToList, buildModelCatalog, stepActiveKey } from './m
 import { scrollBehavior, useDialogClose, useSlidingIndicator } from './motion.jsx'
 import { loadModels, saveSettings, setState, useStudio } from './state.js'
 
-function DialogIcon({ name, size = 15 }) {
+export function DialogIcon({ name, size = 15 }) {
   const paths = {
     close: 'M4 4l8 8M12 4l-8 8',
     search: 'M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.4 10.4L13.5 13.5',
@@ -12,6 +12,11 @@ function DialogIcon({ name, size = 15 }) {
     sync: 'M12.8 6.2A5.2 5.2 0 004 4.7M3.2 9.8A5.2 5.2 0 0012 11.3M11.6 3.2l1.4 3-3 .5M4.4 12.8l-1.4-3 3-.5',
     alert: 'M8 2.4l6 10.8H2L8 2.4zM8 6.5v3M8 11.3h.01',
     refresh: 'M13 8a5 5 0 11-1.3-3.4M13 2.8v2.7h-2.7',
+    chat: 'M3 3.5h10v7H7.2L4.5 13v-2.5H3z',
+    terminal: 'M2.5 3.5h11v9h-11zM5 6.5l2 1.5-2 1.5M8.5 10h2.5',
+    copy: 'M5.5 5.5h7v7h-7zM10.5 5.5v-2h-7v7h2',
+    lock: 'M4.5 7.5h7v5.5h-7zM6 7.5V5.5a2 2 0 014 0v2',
+    link: 'M6.8 9.2l2.4-2.4M7.6 4.6l1-1a2.6 2.6 0 013.7 3.7l-1 1M8.4 11.4l-1 1a2.6 2.6 0 01-3.7-3.7l1-1',
   }
   return (
     <svg aria-hidden="true" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
@@ -20,7 +25,7 @@ function DialogIcon({ name, size = 15 }) {
   )
 }
 
-function RadioMark({ selected, saving }) {
+export function RadioMark({ selected, saving }) {
   return (
     <span className={`ws-md-radio${selected ? ' is-on' : ''}${saving ? ' is-saving' : ''}`} aria-hidden="true">
       {saving ? <span className="ws-md-spinner" /> : selected ? <DialogIcon name="check" size={10} /> : null}
