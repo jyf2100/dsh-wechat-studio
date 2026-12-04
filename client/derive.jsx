@@ -79,20 +79,20 @@ import {
 import { createZip } from './zip.js'
 
 const SUB_TABS = [
-  { id: 'markdown', label: '通用 Markdown' },
-  { id: 'thread', label: '串推（即刻 / X）' },
-  { id: 'xhs', label: '小红书图文' },
+  { id: 'markdown', label: 'Markdown' },
+  { id: 'thread', label: '串推' },
+  { id: 'xhs', label: '小红书' },
 ]
 
 const MD_TARGETS = [
-  { id: 'blog', label: '通用博客 / Obsidian' },
+  { id: 'blog', label: '博客 / Obsidian' },
   { id: 'zhihu', label: '知乎' },
   { id: 'juejin', label: '掘金' },
 ]
 
 const THREAD_VARIANTS = [
   { id: 'jike', label: '即刻' },
-  { id: 'x', label: 'X (Twitter)' },
+  { id: 'x', label: 'X' },
 ]
 
 const CARD_KIND_LABELS = {
@@ -216,7 +216,7 @@ function MarkdownPanel({ article }) {
       .catch(err => {
         if (cancelled || err.name === 'AbortError') return
         setResult(null)
-        setError(err.message || '导出通用 Markdown 失败')
+        setError(err.message || '导出 Markdown 失败')
         setLoading(false)
       })
     return () => {
@@ -241,28 +241,25 @@ function MarkdownPanel({ article }) {
   }
 
   return (
-    <section className="ws-derive-section" aria-label="通用 Markdown 导出">
+    <section className="ws-derive-section" aria-label="Markdown 导出">
       <div className="ws-derive-bar">
-        <div className="ws-chips" role="group" aria-label="目标平台">
+        <div className="ws-derive-choice" role="radiogroup" aria-label="目标平台">
           {MD_TARGETS.map(item => (
-            <button key={item.id} type="button" className={target === item.id ? 'is-on' : ''} onClick={() => setTarget(item.id)}>
+            <button key={item.id} type="button" role="radio" aria-checked={target === item.id} onClick={() => setTarget(item.id)}>
               {item.label}
             </button>
           ))}
         </div>
         <span className="ws-grow" />
-        <button type="button" className="ws-btn" disabled={!exportable} onClick={() => copyText(result.markdown, '已复制通用 Markdown')}>
-          复制 Markdown
-        </button>
-        <button type="button" className="ws-btn is-primary" disabled={!exportable} onClick={exportFile}>
-          下载 .md
-        </button>
+        <span className="ws-derive-actions">
+          <button type="button" className="ws-btn" disabled={!exportable} onClick={exportFile}>
+            下载 .md
+          </button>
+          <button type="button" className="ws-btn is-primary" disabled={!exportable} onClick={() => copyText(result.markdown, '已复制 Markdown')}>
+            复制 Markdown
+          </button>
+        </span>
       </div>
-
-      <p className="ws-muted ws-small">
-        确定性实时转换，不调用模型：自动剔除固定引导语、公众号高亮/下划线与动画卡围栏（转为可读清单或表格）。
-        {target === 'zhihu' ? ' 知乎模式不在正文重复输出一级标题，请粘贴标题到知乎标题栏。' : ''}
-      </p>
 
       {error ? (
         <div className="ws-banner is-error" role="status">
@@ -280,13 +277,29 @@ function MarkdownPanel({ article }) {
         </div>
       ) : null}
 
-      {loading ? (
-        <div className="ws-derive-empty"><span className="ws-shimmer">正在转换 Markdown…</span></div>
-      ) : error ? null : result?.markdown ? (
-        <textarea className="ws-derive-md-preview" readOnly value={result.markdown} aria-label="通用 Markdown 预览" />
-      ) : (
-        <div className="ws-derive-empty"><p className="ws-muted">正文为空，没有可导出的内容。</p></div>
+      {error ? null : (
+        <article className="ws-derive-md-card" aria-label="Markdown 预览">
+          <div className="ws-derive-md-head">
+            <span className="ws-derive-md-name">{`${safeFileBase(result?.title || article.title)}-${target}.md`}</span>
+            <span className="ws-grow" />
+            <span className="ws-derive-md-note">实时转换，不调用模型</span>
+          </div>
+          {loading ? (
+            <p className="ws-derive-md-state"><span className="ws-shimmer">正在转换…</span></p>
+          ) : result?.markdown ? (
+            <pre className="ws-derive-md-pre">{result.markdown}</pre>
+          ) : (
+            <p className="ws-derive-md-state ws-muted">正文是空的，没有可以导出的内容。</p>
+          )}
+        </article>
       )}
+
+      {result?.markdown && !error ? (
+        <p className="ws-derive-foot">
+          已去掉固定引导语和公众号的高亮、下划线；动画卡转成了清单或表格。
+          {target === 'zhihu' ? '知乎正文不重复一级标题，标题请贴到知乎的标题栏。' : ''}
+        </p>
+      ) : null}
     </section>
   )
 }
@@ -342,22 +355,25 @@ function ThreadPanel({ article, pending, onGenerate, onDelete }) {
   return (
     <section className="ws-derive-section" aria-label="串推派生">
       <div className="ws-derive-bar">
-        <div className="ws-chips" role="group" aria-label="串推平台">
-          {THREAD_VARIANTS.map(item => (
-            <button
-              key={item.id}
-              type="button"
-              className={targetVariant === item.id ? 'is-on' : ''}
-              disabled={busy}
-              onClick={() => setTargetVariant(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        <span className="ws-grow" />
+        <span className="ws-derive-choice-row">
+          <div className="ws-derive-choice" role="radiogroup" aria-label="串推平台">
+            {THREAD_VARIANTS.map(item => (
+              <button
+                key={item.id}
+                type="button"
+                role="radio"
+                aria-checked={targetVariant === item.id}
+                disabled={busy}
+                onClick={() => setTargetVariant(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <span className="ws-derive-note">{`每条不超过 ${targetVariant === 'x' ? DERIVE_LIMITS.thread.x.maxWeighted + ' 加权字' : DERIVE_LIMITS.thread.jike.maxChars + ' 字'}`}</span>
+        </span>
         {record ? (
-          <>
+          <span className="ws-derive-actions">
             <button type="button" className="ws-btn" disabled={busy || !posts.length} onClick={() => copyText(threadClipboardText(posts), '已复制全部串推（带编号）')}>
               复制全部（带 1/n）
             </button>
@@ -370,12 +386,12 @@ function ThreadPanel({ article, pending, onGenerate, onDelete }) {
               保存修改
             </button>
             <button type="button" className="ws-btn is-primary" disabled={busy || archived} onClick={() => onGenerate('thread', targetVariant, { dirty, record })}>
-              {pending === 'derive/thread' ? '正在派生…（约 30–90 秒）' : targetVariant !== record.variant ? `按 ${THREAD_VARIANTS.find(v => v.id === targetVariant)?.label} 生成` : '重新生成'}
+              {pending === 'derive/thread' ? '正在生成…' : targetVariant !== record.variant ? `按 ${THREAD_VARIANTS.find(v => v.id === targetVariant)?.label} 生成` : '重新生成'}
             </button>
             <button type="button" className="ws-btn" disabled={busy || archived} onClick={() => onDelete('thread', { dirty, record })}>
               删除
             </button>
-          </>
+          </span>
         ) : null}
       </div>
 
@@ -410,10 +426,12 @@ function ThreadPanel({ article, pending, onGenerate, onDelete }) {
 
       {!record ? (
         <div className="ws-derive-empty">
-          <p className="ws-muted">从已打磨好的母稿中挑选核心观点，按 {targetVariant === 'x' ? 'X (Twitter) 270 加权字符' : '即刻短动态'} 拆分为 3–15 条可独立阅读的串推。</p>
+          <h2>{targetVariant === 'x' ? '把这篇拆成一串 X 推文' : '把这篇拆成一串即刻短动态'}</h2>
+          <p>{`挑出文章的核心观点，拆成 ${DERIVE_LIMITS.thread.minPosts} 到 ${DERIVE_LIMITS.thread.maxPosts} 条，每条都能单独读懂。生成后可以逐条改。`}</p>
           <button type="button" className="ws-btn is-primary" disabled={busy || archived} onClick={() => onGenerate('thread', targetVariant, { dirty: false, record: null })}>
-            {pending === 'derive/thread' ? '正在派生…（约 30–90 秒）' : '生成串推'}
+            {pending === 'derive/thread' ? '正在生成…' : '生成串推'}
           </button>
+          <span className="ws-derive-note">大约 30 到 90 秒</span>
         </div>
       ) : (
         <div className="ws-derive-thread-list">
@@ -2090,24 +2108,52 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
   const renderPromptBar = () => (
     <div className="ws-cd-prompt-bar" aria-label="视觉设计想法">
+      <span className="ws-cd-prompt-label">版式</span>
+      <div className="ws-style-gallery" role="radiogroup" aria-label="小红书视觉风格模板">
+        {DESIGN_PROMPT_CHIPS.map(chip => {
+          const active = designPrompt.trim() === chip.value
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              className={`ws-style-card ${active ? 'is-on' : ''}`}
+              disabled={busy || archived}
+              onClick={() => setDesignPrompt(chip.value)}
+            >
+              <div className="ws-style-thumb-frame">
+                <StyleTemplateThumbnail id={chip.id} />
+                {active ? (
+                  <span className="ws-style-thumb-check">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+                  </span>
+                ) : null}
+              </div>
+              <span className="ws-style-card-title">{chip.label}</span>
+            </button>
+          )
+        })}
+      </div>
+      <span className="ws-cd-prompt-label is-section">设计想法（可选）</span>
+      <textarea
+        aria-label="设计想法（可选）"
+        className="ws-cd-prompt-input"
+        rows={3}
+        maxLength={DERIVE_LIMITS.xhs.designPrompt}
+        placeholder="比如：深色底，大号数字，少用图标。不写就按文章内容自己定。"
+        value={designPrompt}
+        disabled={busy || archived}
+        onChange={e => setDesignPrompt(e.target.value)}
+        onPaste={event => {
+          const files = extractClipboardImageFiles(event)
+          if (files.length) {
+            event.preventDefault()
+            void appendRefImages(files, { max: DERIVE_LIMITS.xhs.referenceImages, currentCount: deckRefImages.length, setter: setDeckRefImages, label: '整套设计' })
+          }
+        }}
+      />
       <div className="ws-cd-prompt-row">
-        <span className="ws-cd-prompt-label">设计想法（可选）</span>
-        <input
-          type="text"
-          className="ws-cd-prompt-input"
-          maxLength={DERIVE_LIMITS.xhs.designPrompt}
-          placeholder="留空则按文章内容自由定制风格；可输入视觉想法，或直接粘贴/上传参考图…"
-          value={designPrompt}
-          disabled={busy || archived}
-          onChange={e => setDesignPrompt(e.target.value)}
-          onPaste={event => {
-            const files = extractClipboardImageFiles(event)
-            if (files.length) {
-              event.preventDefault()
-              void appendRefImages(files, { max: DERIVE_LIMITS.xhs.referenceImages, currentCount: deckRefImages.length, setter: setDeckRefImages, label: '整套设计' })
-            }
-          }}
-        />
         <input
           ref={deckRefInputRef}
           type="file"
@@ -2123,22 +2169,19 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
         <button
           type="button"
           className="ws-btn"
-          style={{ fontSize: '12px', padding: '5px 10px', whiteSpace: 'nowrap' }}
           disabled={busy || archived || deckRefImages.length >= DERIVE_LIMITS.xhs.referenceImages}
           onClick={() => deckRefInputRef.current?.click()}
-          title={`上传视觉参考图（最多 ${DERIVE_LIMITS.xhs.referenceImages} 张，也可在输入框内直接粘贴截图）`}
         >
-          🖼 参考图 ({deckRefImages.length}/{DERIVE_LIMITS.xhs.referenceImages})
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><polyline points="21 15 16 10 5 21" /></svg>
+          添加参考图{deckRefImages.length > 0 ? ` ${deckRefImages.length}/${DERIVE_LIMITS.xhs.referenceImages}` : ''}
         </button>
+        <span className="ws-cd-vision-hint">{`最多 ${DERIVE_LIMITS.xhs.referenceImages} 张，也可以直接粘贴截图`}</span>
         {designPrompt ? (
           <button type="button" className="ws-link" disabled={busy} onClick={() => setDesignPrompt('')}>
             清空
           </button>
         ) : null}
       </div>
-      <span className="ws-cd-vision-hint">
-        最多上传 {DERIVE_LIMITS.xhs.referenceImages} 张。模型会自动识别封面与内容版式并按页参考；参考图可复用，未分配页面将自由设计。
-      </span>
       {deckRefImages.length > 0 ? (
         <div className="ws-cd-ref-strip" aria-label="已上传的整套设计参考图">
           {deckRefImages.map((src, idx) => (
@@ -2158,10 +2201,10 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
             <span className={`ws-cd-vision-hint ${modelSupportsImages === false ? 'is-warn' : modelSupportsImages === true ? 'is-ok' : ''}`}>
               {modelSupportsImages === false
-                ? '⚠ 当前模型不支持识图，生成时将自动忽略参考图（请切换支持视觉的模型）'
+                ? '当前模型看不了图，生成时会忽略参考图。想用参考图请换一个能识图的模型。'
                 : modelSupportsImages === true
-                  ? '✓ 当前模型支持识图：将模仿参考图的版式构图与视觉气质（保留原文事实与可换肤变量）'
-                  : '已附带参考图：支持识图的模型将按此风格设计（若当前模型不支持识图会自动降级为纯文本）'}
+                  ? '当前模型能看图，会参考这些图的版式和气质，文字仍按原文。'
+                  : '能识图的模型会参考这些图；不能识图的只按文字生成。'}
             </span>
             <button
               type="button"
@@ -2175,29 +2218,6 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           </div>
         </div>
       ) : null}
-      <div className="ws-style-gallery" role="radiogroup" aria-label="小红书视觉风格模板">
-        {DESIGN_PROMPT_CHIPS.map(chip => {
-          const active = designPrompt.trim() === chip.value
-          return (
-            <button
-              key={chip.id}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              className={`ws-style-card ${active ? 'is-on' : ''}`}
-              disabled={busy || archived}
-              onClick={() => setDesignPrompt(chip.value)}
-            >
-              <div className="ws-style-thumb-frame">
-                <StyleTemplateThumbnail id={chip.id} />
-                {active ? <span className="ws-style-thumb-check">✓</span> : null}
-              </div>
-              <span className="ws-style-card-title">{chip.label}</span>
-              <span className="ws-style-card-sub">{chip.tagline}</span>
-            </button>
-          )
-        })}
-      </div>
     </div>
   )
 
@@ -2601,21 +2621,21 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               <div className="ws-cd-empty-canvas">
                 <div className="ws-cd-empty-card">
                   <div className="ws-cd-empty-card-head">
-                    <h3>小红书自由设计画布（1080×1440）</h3>
+                    <h3>做一套小红书图文</h3>
                     <p className="ws-muted ws-small">
-                      像 Claude Design 一样在无限画布上自由缩放、拖拽浏览整套卡片。按文章内容、设计想法或参考图量身定制每页互不重样的 HTML/CSS 版式。
+                      按文章内容排成 1080 × 1440 的竖版卡片，先选一种版式。
                     </p>
                   </div>
                   {renderPromptBar()}
                   <div className="ws-cd-empty-card-foot">
-                    <span className="ws-muted ws-small">支持随时换肤、单页重设计与右侧 Properties / Code / Tweaks 精修</span>
+                    <span className="ws-muted ws-small">生成后可以逐页调整，也能换风格再出一套</span>
                     <button
                       type="button"
                       className="ws-btn is-primary"
                       disabled={busy || archived}
                       onClick={() => onGenerate('xhs', undefined, { dirty: false, record: null, designPrompt, referenceImages: deckRefImages })}
                     >
-                      {pending === 'derive/xhs' ? '正在启动设计…' : '✨ 生成小红书图文'}
+                      {pending === 'derive/xhs' ? '正在启动…' : '生成小红书图文'}
                     </button>
                   </div>
                 </div>
@@ -4873,7 +4893,7 @@ export function DeriveView({ article, brand }) {
             )
           })}
         </SlidingTabs>
-        <span className="ws-muted ws-small">母稿 → 派生单向导出，复制或下载后直接发布，不进入排期。</span>
+        <span className="ws-lp-hint">复制或下载后直接发，不进排期</span>
       </div>
 
       <div key={tab} className={`ws-derive-body ws-view-enter ${tab === 'xhs' ? 'is-xhs-studio' : ''}`}>
