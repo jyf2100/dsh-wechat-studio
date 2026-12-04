@@ -6,6 +6,8 @@ import { blockKind, plainOf } from './article.js'
 export const MAX_TITLE = 32
 export const MAX_MP_TITLE = 64
 export const MAX_DIGEST = 120
+// draft/add 文档虽写 16 字，服务端实际按公众号编辑器的 8 字口径校验 author
+export const MAX_AUTHOR = 8
 
 const collapseSpace = value => String(value ?? '').replace(/\s+/g, ' ').trim()
 
@@ -20,6 +22,20 @@ export function sliceUtf16Safe(text, maxChars) {
   if (!out.length) return out
   const last = out.charCodeAt(out.length - 1)
   if (last >= 0xd800 && last <= 0xdbff) out = out.slice(0, -1)
+  return out
+}
+
+/** 按公众号编辑器口径截断作者：半角字符 0.5 字，增补字符 2 字，其余 1 字。 */
+export function sliceWechatAuthor(text, maxChars = MAX_AUTHOR) {
+  let out = ''
+  let length = 0
+  for (const char of String(text ?? '')) {
+    const codePoint = char.codePointAt(0)
+    const weight = codePoint > 0xffff ? 2 : codePoint <= 0x7e ? 0.5 : 1
+    if (length + weight > maxChars) break
+    out += char
+    length += weight
+  }
   return out
 }
 

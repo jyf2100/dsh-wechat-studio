@@ -17,6 +17,7 @@ test('其它错误码翻成给用户看的话', () => {
   assert.match(friendlyWechatError(40013, ''), /AppID/)
   assert.match(friendlyWechatError(40001, ''), /AppSecret/)
   assert.match(friendlyWechatError(48001, ''), /权限/)
+  assert.match(friendlyWechatError(45110, 'author size out of limit'), /作者名.*8 个字/)
   assert.match(friendlyWechatError(99999, '自定义原因'), /自定义原因/)
 })
 
@@ -122,7 +123,7 @@ test('pushWechatDraft 用真封面和转存后的正文推草稿', async () => {
   const result = await pushWechatDraft({
     article: { title: '标题标题标题'.repeat(10), coverRuns: [{ images: [{ id: 'c1' }], format: 'png' }] },
     html: '<section>banner</section><p><img src="https://good.com/a.png"></p>',
-    settings: { mp: { appId: 'a', appSecret: 'b' }, brand: { author: '作者' } },
+    settings: { mp: { appId: 'a', appSecret: 'b', author: '作者' }, brand: { author: '品牌账号名' } },
     cover: { buffer: Buffer.from('cover-bytes'), format: 'png' },
     fetchImpl,
   })
@@ -179,7 +180,7 @@ test('mp 凭证保存后 publicSettings 只报有没有', async () => {
   const root = await mkdtemp(join(tmpdir(), 'wechat-mp-'))
   try {
     const next = await updateSettings(root, { mp: { name: '小钥 AI', appId: 'wx123', appSecret: 'a'.repeat(32) } })
-    assert.deepEqual(next.mp, { name: '小钥 AI', appId: 'wx123', appSecret: 'a'.repeat(32), headImg: '' })
+    assert.deepEqual(next.mp, { name: '小钥 AI', author: '林月半子的AI笔记', appId: 'wx123', appSecret: 'a'.repeat(32), headImg: '' })
     const pub = publicSettings(next)
     assert.equal(pub.mp.appId, 'wx123')
     assert.equal(pub.mp.appSecretSet, true)
@@ -215,8 +216,32 @@ test('readSettings 对坏掉的 mp 字段有默认值', async () => {
   try {
     await writeFile(join(root, 'settings.json'), JSON.stringify({ mp: { name: 1, appId: null, appSecret: 3, headImg: 'ftp://bad.example/x.png' } }))
     const settings = await readSettings(root)
-    assert.deepEqual(settings.mp, { name: '', appId: '', appSecret: '', headImg: '' })
+    assert.deepEqual(settings.mp, { name: '', author: '林月半子的AI笔记', appId: '', appSecret: '', headImg: '' })
     assert.equal(publicSettings(settings).mp.appSecretSet, false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('草稿作者从旧品牌名迁移后可独立修改和清空', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wechat-mp-author-'))
+  try {
+    await writeFile(join(root, 'settings.json'), JSON.stringify({ brand: { author: '旧品牌账号名' }, mp: {} }))
+    const legacy = await readSettings(root)
+    assert.equal(legacy.mp.author, '旧品牌账号名')
+
+    const renamed = await updateSettings(root, { brand: { author: '新品牌账号名' } })
+    assert.equal(renamed.brand.author, '新品牌账号名')
+    assert.equal(renamed.mp.author, '旧品牌账号名')
+
+    const customized = await updateSettings(root, { mp: { author: '  独立草稿作者  ' } })
+    assert.equal(customized.mp.author, '独立草稿作者')
+    assert.equal(publicSettings(customized).mp.author, '独立草稿作者')
+
+    await updateSettings(root, { mp: { author: '' } })
+    const cleared = await readSettings(root)
+    assert.equal(cleared.mp.author, '')
+    assert.equal(cleared.brand.author, '新品牌账号名')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -315,4 +340,40 @@ test('pushWechatDraft 截断超长标题时不拆分末尾 emoji 代理对', asy
     fetchImpl,
   })
   assert.equal(sentTitle, '文'.repeat(31))
+})
+
+test('pushWechatDraft 按 8 字口径截断作者，半角字符和 emoji 不越界', async () => {
+  const sentAuthors = []
+  const fetchImpl = async (url, init) => {
+    const target = String(url)
+    if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok' })
+    if (target.includes('add_material')) return Response.json({ media_id: 'THUMB' })
+    if (target.includes('draft/add')) {
+      sentAuthors.push(JSON.parse(init.body).articles[0].author)
+      return Response.json({ media_id: 'DRAFT' })
+    }
+    throw new Error(`unexpected ${target}`)
+  }
+  const authors = [
+    '林月半子的AI笔记',
+    '一二三四五六七八九',
+    'abcdefghijklmnopq',
+    `${'文'.repeat(6)}🚀`,
+    `${'文'.repeat(7)}🚀`,
+  ]
+  for (const author of authors) {
+    await pushWechatDraft({
+      article: { title: '测试标题' },
+      html: '<p>正文</p>',
+      settings: { mp: { appId: 'a', appSecret: 'b', author }, brand: { author: '不应使用的品牌名' } },
+      fetchImpl,
+    })
+  }
+  assert.deepEqual(sentAuthors, [
+    '林月半子的AI笔记',
+    '一二三四五六七八',
+    'abcdefghijklmnop',
+    `${'文'.repeat(6)}🚀`,
+    '文'.repeat(7),
+  ])
 })

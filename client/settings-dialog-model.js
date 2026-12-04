@@ -116,6 +116,7 @@ export function computeDirtyPages(settings, draft) {
 
   if (draft.mp) {
     const mpChanged = (draft.mp.name !== undefined && draft.mp.name !== (settings.mp?.name ?? ''))
+      || (draft.mp.author !== undefined && draft.mp.author !== (settings.mp?.author ?? ''))
       || (draft.mp.appId !== undefined && draft.mp.appId !== (settings.mp?.appId ?? ''))
       || Boolean((draft.mp.appSecret ?? '').trim())
     if (mpChanged) dirty.push('mp')

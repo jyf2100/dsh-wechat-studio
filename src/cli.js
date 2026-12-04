@@ -183,7 +183,7 @@ const SUB_HELP = {
   get                                  查看当前工作区公开配置（不含明文密钥）
   set [options]                        更新工作区配置（自动以 600 权限写入 settings.json）
 常用 set 选项:
-  --author <name>                      作者名（用于文末关注卡与草稿箱作者）
+  --author <name>                      品牌账号名称（用于文末关注卡）
   --slogan <text>                      文末关注卡标语
   --style <id>                         默认正文风格（${STYLES.join(', ')}）
   --theme <id>                         默认配色主题（${THEMES.join(', ')}）
@@ -196,8 +196,8 @@ const SUB_HELP = {
                                        保存对应服务密钥（传空字符串清除）
   --gemini-base-url <https://...|"">   Google Gemini 自定义 API 地址（选填，传空字符串恢复官方地址）
   --openai-base-url <https://...|"">   OpenAI 自定义 API 地址（选填，传空字符串恢复官方地址）
-  --mp-name / --mp-app-id / --mp-app-secret <val>
-                                       保存公众号名称、AppID、AppSecret
+  --mp-name / --mp-author / --mp-app-id / --mp-app-secret <val>
+                                       保存公众号名称、草稿作者、AppID、AppSecret
   --preflight-words <词1,词2>          发布体检自定义提醒词（逗号分隔，传空字符串清空）
   --from-json <file|->                 从 JSON 文件或 stdin 批量读取配置补丁（适合传密钥）`,
 
@@ -218,7 +218,7 @@ const SUB_HELP = {
   push <file.md|-> [options]           将 Markdown 排版后推送到公众号草稿箱
 push 选项:
   --title <text>                       覆盖草稿标题（默认取 Markdown 一级标题，上限 32 字）
-  --author <text>                      覆盖草稿作者（默认取 settings.brand.author）
+  --author <text>                      覆盖草稿作者（默认取 settings.mp.author）
   --style <id> / --theme <id>          正文风格与配色主题
   --banner <spec.json>                 开头横幅规格 JSON 文件
   --follow-card                        包含文末关注卡
@@ -904,8 +904,9 @@ function collectPatchSecrets(patch, secrets) {
 
 function formatSettingsSummary(pub) {
   return [
-    `作者：${pub.brand.author}`,
+    `品牌账号：${pub.brand.author}`,
     `标语：${pub.brand.slogan}`,
+    `草稿作者：${pub.mp.author || '(留空)'}`,
     `默认排版：${pub.style ?? 'std（默认）'} · ${pub.theme ?? 'orange（默认）'}`,
     `封面提供方：${pub.coverProvider}（ark=${pub.arkModel}，bailian=${pub.bailianModel}，minimax=${pub.minimaxModel}，gemini=${pub.geminiModel}，openai=${pub.openaiModel}）`,
     `参考图：${pub.portraitUrl || '(未设置)'}`,
@@ -953,6 +954,7 @@ async function handleSettings(argv, io, secrets) {
       'openai-key': { type: 'string' },
       'openai-base-url': { type: 'string' },
       'mp-name': { type: 'string' },
+      'mp-author': { type: 'string' },
       'mp-app-id': { type: 'string' },
       'mp-app-secret': { type: 'string' },
       'preflight-words': { type: 'string' },
@@ -1002,9 +1004,10 @@ async function handleSettings(argv, io, secrets) {
         ? values['preflight-words'].split(/[,，\n]/).map(s => s.trim()).filter(Boolean)
         : []
     }
-    if (values['mp-name'] !== undefined || values['mp-app-id'] !== undefined || values['mp-app-secret'] !== undefined) {
+    if (values['mp-name'] !== undefined || values['mp-author'] !== undefined || values['mp-app-id'] !== undefined || values['mp-app-secret'] !== undefined) {
       patch.mp = { ...(patch.mp ?? {}) }
       if (values['mp-name'] !== undefined) patch.mp.name = values['mp-name']
+      if (values['mp-author'] !== undefined) patch.mp.author = values['mp-author']
       if (values['mp-app-id'] !== undefined) patch.mp.appId = values['mp-app-id']
       if (values['mp-app-secret'] !== undefined) patch.mp.appSecret = values['mp-app-secret']
     }
@@ -1124,13 +1127,13 @@ async function handleDraft(argv, io, secrets) {
     const prefs = resolveLayoutPreferences(settings)
     const style = values.style ?? prefs.style
     const theme = values.theme ?? prefs.theme
-    const author = (values.author ?? '').trim() || settings.brand.author
+    const author = values.author !== undefined ? values.author.trim() : settings.mp.author
     const rendered = await renderWechatHtml(markdown, {
       style,
       theme,
       banner: bannerSpec ?? undefined,
       followCard: values['follow-card'],
-      brand: { ...settings.brand, author },
+      brand: settings.brand,
       avatarUrl: values.avatar?.trim() ?? '',
       name: file === '-' ? '' : basename(file),
     })
@@ -1174,8 +1177,7 @@ async function handleDraft(argv, io, secrets) {
       html: rendered.html,
       settings: {
         ...settings,
-        brand: { ...settings.brand, author },
-        mp: { ...settings.mp, appId, appSecret },
+        mp: { ...settings.mp, author, appId, appSecret },
       },
       cover: coverImage,
       fetchImpl: io.fetchImpl,

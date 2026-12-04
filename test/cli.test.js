@@ -766,6 +766,7 @@ test('settings 与 draft 子命令：配置读写、凭证校验、草稿箱推�
       '--theme', 'forest',
       '--cover-provider', 'bailian',
       '--mp-name', '测试号',
+      '--mp-author', 'CLI草稿作者',
       '--mp-app-id', demoId,
       mpSecFlag, mockVal,
       '--data-dir', dir,
@@ -779,6 +780,7 @@ test('settings 与 draft 子命令：配置读写、凭证校验、草稿箱推�
     assert.equal(setRes.settings.brand.slogan, '命令行直接写公众号')
     assert.equal(setRes.settings.coverProvider, 'bailian')
     assert.equal(setRes.settings.mp.appId, demoId)
+    assert.equal(setRes.settings.mp.author, 'CLI草稿作者')
     assert.equal(setRes.settings.mp.appSecretSet, true)
 
     // 4. settings set --from-json & validation error -> exit 2
@@ -824,7 +826,7 @@ test('settings 与 draft 子命令：配置读写、凭证校验、草稿箱推�
     assert.equal(dryRes.ok, true)
     assert.equal(dryRes.dryRun, true)
     assert.equal(dryRes.title, '草稿箱推送测试')
-    assert.equal(dryRes.author, '管道作者')
+    assert.equal(dryRes.author, 'CLI草稿作者')
     assert.equal(dryRes.style, 'neo')
     assert.equal(dryRes.theme, 'forest')
     assert.ok(dryRes.chars > 500)
@@ -845,13 +847,13 @@ test('settings 与 draft 子命令：配置读写、凭证校验、草稿箱推�
         throw new Error(`unexpected url: ${u}`)
       },
     })
-    assert.equal(await runCli(['draft', 'push', mdPath, '--cover', coverPath, '--follow-card', '--data-dir', dir, '--json'], pushIo), 0)
+    assert.equal(await runCli(['draft', 'push', mdPath, '--cover', coverPath, '--follow-card', '--author', '单次草稿作者', '--data-dir', dir, '--json'], pushIo), 0)
     const pushRes = JSON.parse(pushIo.read().out)
     assert.equal(pushRes.ok, true)
     assert.equal(pushRes.mediaId, 'draft-media-99')
     assert.deepEqual(pushRes.warnings, [])
     assert.equal(capturedDraftBody.articles[0].title, '草稿箱推送测试')
-    assert.equal(capturedDraftBody.articles[0].author, '管道作者')
+    assert.equal(capturedDraftBody.articles[0].author, '单次草稿作者')
     assert.equal(capturedDraftBody.articles[0].thumb_media_id, 'thumb-media-1')
     assert.match(capturedDraftBody.articles[0].content, /管道作者/)
     assert.doesNotMatch(capturedDraftBody.articles[0].content, /GIF_URL_HERE/)

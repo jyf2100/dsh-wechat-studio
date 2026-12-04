@@ -3,7 +3,7 @@
 // AppSecret 只存在本机 settings.json（600 权限），接口从不回传明文。
 import { deflateSync } from 'node:zlib'
 import { isIP } from 'node:net'
-import { deriveDigest, latestCover, MAX_TITLE, sliceUtf16Safe } from './wechat-meta.js'
+import { deriveDigest, latestCover, MAX_TITLE, sliceUtf16Safe, sliceWechatAuthor } from './wechat-meta.js'
 
 export { latestCover }
 
@@ -27,6 +27,7 @@ export function friendlyWechatError(errcode, errmsg) {
   if (errcode === 40001 || errcode === 40125) return 'AppSecret 不对或者已经重置过，请到微信开发者平台「我的业务 → 公众号/服务号 → 基础信息 → 开发密钥」重新生成并填进来。'
   if (errcode === 40002) return '凭证类型不对，请确认这是公众号（服务号或订阅号）而不是小程序的 AppID。'
   if (errcode === 48001) return '这个公众号没有草稿箱接口权限，未认证的订阅号需要先完成微信认证。'
+  if (errcode === 45110) return '作者名超过微信草稿接口上限，请将「设置 → 公众号凭证 → 草稿作者」控制在 8 个字以内（英文、数字等半角字符按 0.5 字计算）后重试。'
   return detail ? `微信接口报错（${errcode}）：${detail}` : `微信接口报错（${errcode}）`
 }
 
@@ -293,7 +294,7 @@ export async function pushWechatDraft({ article, html, settings, cover = null, f
   const payload = {
     articles: [{
       title: sliceUtf16Safe(String(article.title ?? '未命名'), MAX_TITLE),
-      author: sliceUtf16Safe(String(settings.brand?.author ?? ''), 16),
+      author: sliceWechatAuthor(settings.mp?.author),
       digest: deriveDigest(article).text,
       content: rewritten,
       content_source_url: '',

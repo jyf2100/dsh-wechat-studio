@@ -13,8 +13,8 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { checkEndpoint, DEFAULT_ENDPOINT } from './zhuque.js'
 
-// 公众号 API 凭证：名称/AppID/AppSecret 与独立缓存头像，用来推送草稿箱与信息流预览。AppSecret 只留在本机。
-const DEFAULT_MP = { name: '', appId: '', appSecret: '', headImg: '' }
+// 公众号 API 凭证：名称/草稿作者/AppID/AppSecret 与独立缓存头像，用来推送草稿箱与信息流预览。AppSecret 只留在本机。
+const DEFAULT_MP = { name: '', author: '', appId: '', appSecret: '', headImg: '' }
 
 const SETTING_GROUPS = [
   { id: 'zhuque', fields: { key: 'zhuqueKey', endpoint: 'zhuqueEndpoint' } },
@@ -150,6 +150,9 @@ function normalizeSettings(raw) {
     zhuqueEndpoint: typeof saved.zhuqueEndpoint === 'string' && saved.zhuqueEndpoint ? saved.zhuqueEndpoint : DEFAULT_ENDPOINT,
     mp: {
       name: typeof saved.mp?.name === 'string' ? saved.mp.name : '',
+      author: typeof saved.mp?.author === 'string'
+        ? brandField(saved.mp.author, 32)
+        : brandField(saved.brand?.author, 32) || DEFAULT_BRAND.author,
       appId: typeof saved.mp?.appId === 'string' ? saved.mp.appId : '',
       appSecret: typeof saved.mp?.appSecret === 'string' ? saved.mp.appSecret : '',
       headImg: safeAvatarUrl(saved.mp?.headImg),
@@ -329,6 +332,7 @@ export async function updateSettings(root, body) {
     for (const field of ['name', 'appId', 'appSecret']) {
       if (typeof body.mp[field] === 'string') next.mp[field] = body.mp[field].trim().slice(0, 400)
     }
+    if (typeof body.mp.author === 'string') next.mp.author = brandField(body.mp.author, 32)
     if (typeof body.mp.headImg === 'string') {
       next.mp.headImg = safeAvatarUrl(body.mp.headImg)
     } else if (next.mp.appId !== prevAppId) {
@@ -398,6 +402,7 @@ export function publicSettings(settings) {
     },
     mp: {
       name: settings.mp?.name ?? DEFAULT_MP.name,
+      author: settings.mp?.author ?? DEFAULT_MP.author,
       appId: settings.mp?.appId ?? DEFAULT_MP.appId,
       appSecretSet: Boolean(settings.mp?.appSecret),
       headImg: settings.mp?.headImg ?? DEFAULT_MP.headImg,

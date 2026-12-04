@@ -324,6 +324,7 @@ export function SettingsDialog({ onOpenPlugin }) {
   const activeCoverModels = modelsFor(providerValue)
   const currentCoverModel = coverModels[providerValue] ?? settings[pMeta.modelField]
   const mpNameValue = mp?.name ?? settings.mp?.name ?? ''
+  const mpAuthorValue = mp?.author ?? settings.mp?.author ?? ''
   const mpAppIdValue = mp?.appId ?? settings.mp?.appId ?? ''
   const showMpCard = Boolean(settings.mp?.headImg || mpTest?.nickname || mpNameValue.trim() || mpAppIdValue.trim())
 
@@ -946,6 +947,17 @@ export function SettingsDialog({ onOpenPlugin }) {
                     />
                   </label>
                 </div>
+
+                <label className="ws-st-field">
+                  <span className="ws-st-label"><span>草稿作者</span></span>
+                  <input
+                    value={mpAuthorValue}
+                    maxLength={32}
+                    placeholder="留空则不在草稿中显示作者"
+                    onChange={e => setMp({ ...mp, author: e.target.value })}
+                  />
+                  <span className="ws-st-note">仅用于微信草稿的作者字段，与品牌账号名称互不影响。微信上限 8 字，英文、数字等半角字符按 0.5 字计算，超长会在推送时截断。</span>
+                </label>
 
                 <label className="ws-st-field">
                   <span className="ws-st-label">

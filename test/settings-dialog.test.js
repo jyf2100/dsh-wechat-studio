@@ -35,7 +35,7 @@ const BASE_SETTINGS = {
   zhuqueEndpointDefault: true,
   fixedLines: ['设为「星标」', '教你用AI干掉90%的重复劳动'],
   preflightWords: ['竞品A'],
-  mp: { name: '林月半子的AI笔记', appId: 'wx123', appSecretSet: false, headImg: '' },
+  mp: { name: '林月半子的AI笔记', author: '林月半子', appId: 'wx123', appSecretSet: false, headImg: '' },
   version: '0.4.1',
 }
 
@@ -88,6 +88,11 @@ test('computeDirtyPages: detects edits across individual tabs and stays clean wh
     preflightWords: '竞品A\n竞品B',
   })
   assert.deepEqual(dirty, ['brand', 'cover', 'preflight'])
+
+  assert.deepEqual(computeDirtyPages(BASE_SETTINGS, {
+    ...emptyDraft,
+    mp: { author: '新草稿作者' },
+  }), ['mp'])
 })
 
 test('resolveBrandPreview & firstDisplayChar: handles defaults and emoji/surrogate-pair leading names cleanly', () => {
@@ -135,7 +140,7 @@ test('buildSettingsPatch: produces exact backend payload preserving untouched se
     endpoint: null,
     fixed: null,
     preflightWords: '禁词1\n禁词2',
-    mp: { name: '测试号', appSecret: '' },
+    mp: { name: '测试号', author: '独立草稿作者', appSecret: '' },
   })
   assert.equal(patch.coverProvider, 'gemini')
   assert.equal(patch.geminiModel, 'gemini-3-pro-image')
@@ -146,6 +151,7 @@ test('buildSettingsPatch: produces exact backend payload preserving untouched se
   assert.equal(patch.zhuqueKey, undefined)
   assert.equal(patch.cloudinary.apiSecret, undefined)
   assert.equal(patch.mp.appSecret, undefined)
+  assert.equal(patch.mp.author, '独立草稿作者')
   assert.deepEqual(patch.preflightWords, ['禁词1', '禁词2'])
   assert.equal(patch.persona.gender, 'male')
   assert.equal(patch.persona.outfit, 'photo')
