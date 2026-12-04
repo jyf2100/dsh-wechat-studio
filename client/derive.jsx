@@ -1,5 +1,6 @@
 import { XHS_DESIGN_STYLE_OPTIONS } from '../src/xhs-style-kits.js'
 import { balanceXhsArtboard } from './xhs-card-balance.js'
+import { fitGrid } from './xhs-editor-model.js'
 import React from 'react'
 import { compressReferenceImageFile, extractClipboardImageFiles, loadBrowserImage } from './image-input.js'
 import { apiUrl, resolveHtmlAssetUrls } from './runtime.js'
@@ -471,13 +472,13 @@ function ThreadPanel({ article, pending, onGenerate, onDelete }) {
 
 const TEXT_STYLE_PRESETS = [
   { id: 'custom', label: '自定义样式' },
-  { id: 'display', label: 'Display XL (70px)', fontSize: '70px', fontWeight: '900', lineHeight: '1.18' },
-  { id: 'h1', label: 'Heading 1 (56px)', fontSize: '56px', fontWeight: '900', lineHeight: '1.2' },
-  { id: 'h2', label: 'Heading 2 (36px)', fontSize: '36px', fontWeight: '900', lineHeight: '1.3' },
-  { id: 'h9', label: 'Heading 9 (30px)', fontSize: '30px', fontWeight: '700', lineHeight: '1.35' },
-  { id: 'body', label: 'Body (23px)', fontSize: '23px', fontWeight: '500', lineHeight: '1.48' },
-  { id: 'caption', label: 'Caption (19px)', fontSize: '19px', fontWeight: '600', lineHeight: '1.4' },
-  { id: 'code', label: 'Code Pill (21px)', fontSize: '21px', fontWeight: '700', fontFamily: FONT_FAMILIES.mono },
+  { id: 'display', label: '大标题（70px）', fontSize: '70px', fontWeight: '900', lineHeight: '1.18' },
+  { id: 'h1', label: '标题（56px）', fontSize: '56px', fontWeight: '900', lineHeight: '1.2' },
+  { id: 'h2', label: '小标题（36px）', fontSize: '36px', fontWeight: '900', lineHeight: '1.3' },
+  { id: 'h9', label: '次级标题（30px）', fontSize: '30px', fontWeight: '700', lineHeight: '1.35' },
+  { id: 'body', label: '正文（23px）', fontSize: '23px', fontWeight: '500', lineHeight: '1.48' },
+  { id: 'caption', label: '注释（19px）', fontSize: '19px', fontWeight: '600', lineHeight: '1.4' },
+  { id: 'code', label: '代码胶囊（21px）', fontSize: '21px', fontWeight: '700', fontFamily: FONT_FAMILIES.mono },
 ]
 
 const QUICK_TEXT_COLORS = ['#0A0A0A', '#525263', '#6D3BF2', '#2563EB', '#15803D', '#E11D48', '#C85A32', '#FFFFFF']
@@ -487,7 +488,12 @@ function renderLayerTreeNodes(node, selectedElId, onSelect, collapsedIds, onTogg
   if (!node) return null
   const hasChildren = Array.isArray(node.children) && node.children.length > 0
   const isCollapsed = hasChildren && collapsedIds.has(node.id)
-  const icon = node.kind === 'text' ? 'T' : node.kind === 'image' || node.kind === 'slot' ? '🖼' : '⊞'
+  const iconSvg = { width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' }
+  const icon = node.kind === 'text'
+    ? <svg {...iconSvg}><path d="M5 6h14" /><path d="M12 6v13" /></svg>
+    : node.kind === 'image' || node.kind === 'slot'
+      ? <svg {...iconSvg}><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="m21 16-5-5-9 9" /></svg>
+      : <svg {...iconSvg}><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M4 12h16" /></svg>
   const isSelected = node.id === selectedElId
   return (
     <React.Fragment key={node.id}>
@@ -502,7 +508,7 @@ function renderLayerTreeNodes(node, selectedElId, onSelect, collapsedIds, onTogg
               onToggleCollapse(node.id)
             }}
           >
-            ▾
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
           </button>
         ) : (
           <span className="ws-cd-tree-caret" />
@@ -1035,6 +1041,24 @@ function XhsArtboardShadow({ html, fallbackHtml = '', decorSvg = '', className, 
   return <div ref={hostRef} className="ws-cd-shadow-host" />
 }
 
+const XE_ICON = {
+  chevron: 'm6 9 6 6 6-6',
+  layout: 'M4.5 3h4a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 3 10.5v-6A1.5 1.5 0 0 1 4.5 3zM15.5 3h4A1.5 1.5 0 0 1 21 4.5v2A1.5 1.5 0 0 1 19.5 8h-4A1.5 1.5 0 0 1 14 6.5v-2A1.5 1.5 0 0 1 15.5 3zM15.5 12h4a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5v-6a1.5 1.5 0 0 1 1.5-1.5zM4.5 16h4A1.5 1.5 0 0 1 10 17.5v2A1.5 1.5 0 0 1 8.5 21h-4A1.5 1.5 0 0 1 3 19.5v-2A1.5 1.5 0 0 1 4.5 16z',
+  compare: 'M4.5 4h15A1.5 1.5 0 0 1 21 5.5v3a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 8.5v-3A1.5 1.5 0 0 1 4.5 4zM4.5 14h15a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-3A1.5 1.5 0 0 1 4.5 14z',
+  refresh: 'M20 11a8 8 0 0 0-14.9-3.5M4 4v4h4M4 13a8 8 0 0 0 14.9 3.5M20 20v-4h-4',
+  plus: 'M12 5v14M5 12h14',
+  trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  close: 'M6 6l12 12M18 6 6 18',
+}
+
+function XeIcon({ d, size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  )
+}
+
 function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const deriveDrafts = useStudio(s => s.deriveDrafts)
   const dismissedXhsErrors = useStudio(s => s.dismissedXhsErrors)
@@ -1061,9 +1085,9 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const [selectedElId, setSelectedElId] = React.useState('root')
   const [collapsedTreeIds, setCollapsedTreeIds] = React.useState(() => new Set())
   const [tallTree, setTallTree] = React.useState(false)
-  const [inspectorTab, setInspectorTab] = React.useState('properties')
-  const [inspectorOpen, setInspectorOpen] = React.useState(true)
-  const [stageMode, setStageMode] = React.useState('row')
+  const [panelMode, setPanelMode] = React.useState('card')
+  const [inspectorOpen, setInspectorOpen] = React.useState(false)
+  const [stageMode, setStageMode] = React.useState('grid')
   const [zoom, setZoom] = React.useState(0.18)
   const [pan, setPan] = React.useState({ x: 40, y: 56 })
   const [canvasTool, setCanvasTool] = React.useState('select')
@@ -1071,6 +1095,8 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const [isPanning, setIsPanning] = React.useState(false)
   const [promptPopoverOpen, setPromptPopoverOpen] = React.useState(false)
   const [historyPopoverOpen, setHistoryPopoverOpen] = React.useState(false)
+  const [exportMenuOpen, setExportMenuOpen] = React.useState(false)
+  const [paletteOpen, setPaletteOpen] = React.useState(false)
   const [comparedRunIds, setComparedRunIds] = React.useState(null)
   const [runDeleteConfirm, setRunDeleteConfirm] = React.useState(null)
   const [warningsOpen, setWarningsOpen] = React.useState(false)
@@ -1102,6 +1128,12 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const promptTriggerRef = React.useRef(null)
   const historyPopoverRef = React.useRef(null)
   const historyTriggerRef = React.useRef(null)
+  const palettePopoverRef = React.useRef(null)
+  const paletteTriggerRef = React.useRef(null)
+  const exportMenuRef = React.useRef(null)
+  const exportTriggerRef = React.useRef(null)
+  const warningsTriggerRef = React.useRef(null)
+  const warningsPopoverRef = React.useRef(null)
   const canvasRef = React.useRef(null)
   const worldRef = React.useRef(null)
   const panRef = React.useRef(pan)
@@ -1118,6 +1150,8 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
   const { mounted: promptPopoverMounted, closing: promptPopoverClosing } = usePresence(promptPopoverOpen)
   const { mounted: historyPopoverMounted, closing: historyPopoverClosing } = usePresence(historyPopoverOpen)
+  const { mounted: paletteMounted, closing: paletteClosing } = usePresence(paletteOpen)
+  const { mounted: exportMenuMounted, closing: exportMenuClosing } = usePresence(exportMenuOpen)
   const { mounted: warningsMounted, closing: warningsClosing } = usePresence(Boolean(warningsOpen && record?.warnings?.length))
   const { mounted: redesignConfirmMounted, closing: redesignConfirmClosing, value: activeRedesignConfirm } = usePresenceValue(redesignConfirm)
   const { mounted: runDeleteMounted, closing: runDeleteClosing, value: activeRunDelete } = usePresenceValue(runDeleteConfirm)
@@ -1170,6 +1204,96 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     }
   }, [historyPopoverOpen])
 
+  React.useEffect(() => {
+    if (!paletteOpen) return undefined
+    const onPointerDown = event => {
+      const target = event.target
+      if (!target || typeof target.nodeType !== 'number') return
+      if (palettePopoverRef.current?.contains(target) || paletteTriggerRef.current?.contains(target)) return
+      setPaletteOpen(false)
+    }
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault()
+        event.stopPropagation()
+        setPaletteOpen(false)
+        paletteTriggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [paletteOpen])
+
+  // 配色浮层挂在配色按钮正下方
+  React.useLayoutEffect(() => {
+    const pop = palettePopoverRef.current
+    const trigger = paletteTriggerRef.current
+    const host = pop?.offsetParent
+    if (!pop || !trigger || !host) return
+    pop.style.setProperty('--xe-anchor', `${trigger.getBoundingClientRect().left - host.getBoundingClientRect().left}px`)
+  }, [paletteMounted])
+
+  React.useEffect(() => {
+    if (!exportMenuOpen) return undefined
+    const onPointerDown = event => {
+      const target = event.target
+      if (!target || typeof target.nodeType !== 'number') return
+      if (exportMenuRef.current?.contains(target) || exportTriggerRef.current?.contains(target)) return
+      setExportMenuOpen(false)
+    }
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault()
+        event.stopPropagation()
+        setExportMenuOpen(false)
+        exportTriggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [exportMenuOpen])
+
+  React.useEffect(() => {
+    if (!warningsOpen) return undefined
+    const onPointerDown = event => {
+      const target = event.target
+      if (!target || typeof target.nodeType !== 'number') return
+      if (warningsPopoverRef.current?.contains(target) || warningsTriggerRef.current?.contains(target)) return
+      setWarningsOpen(false)
+    }
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault()
+        event.stopPropagation()
+        setWarningsOpen(false)
+        warningsTriggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [warningsOpen])
+
+  // 「换个风格」浮层挂在触发按钮正下方
+  React.useLayoutEffect(() => {
+    const pop = promptPopoverRef.current
+    const trigger = promptTriggerRef.current
+    const host = pop?.offsetParent
+    if (!pop || !trigger || !host) return
+    pop.style.setProperty('--xe-anchor', `${trigger.getBoundingClientRect().left - host.getBoundingClientRect().left}px`)
+  }, [promptPopoverMounted])
+
   // 当新版本生成入库时，重置自定义参比筛选以便第一时间在对比视图中看到最新风格
   React.useEffect(() => {
     const latestId = xhsRuns.at(-1)?.id ?? ''
@@ -1208,7 +1332,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   React.useEffect(() => {
     setSelectedIndex(0)
     setSelectedElId('root')
-    setStageMode('row')
+    setStageMode('grid')
     setTagInput('')
     setCoverTagInput('')
     setCardPrompt('')
@@ -1225,6 +1349,8 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     setLightboxIndex(null)
     setLightboxRunId(null)
     setCropImageSrc('')
+    setInspectorOpen(false)
+    setPanelMode('card')
   }, [article.id])
 
   React.useEffect(() => () => dismissXhsError(errorOnExit.articleId, errorOnExit.text), [errorOnExit])
@@ -1239,6 +1365,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const author = brand?.author || ''
   const deckStyle = XHS_DECK_STYLES.includes(draft?.deckStyle) ? draft.deckStyle : 'tech'
   const tweaks = { ...DEFAULT_XHS_TWEAKS, ...(draft?.tweaks || {}) }
+  const currentPreset = XHS_STYLE_PRESETS.find(p => p.id === (tweaks.preset || 'claude')) || XHS_STYLE_PRESETS[0]
   const themeVars = React.useMemo(
     () => resolveXhsThemeVars({ deckStyle, palette, tweaks }),
     [deckStyle, palette, draft?.tweaks],
@@ -1339,6 +1466,20 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [safeLightbox, lightboxCards.length, lightboxRuns, activeLightboxRun?.id, closeLightbox])
+
+  // Esc 先关浮层、再关面板；有对话框、剪裁框或大图时不动面板
+  const panelEscBlocked = promptPopoverOpen || historyPopoverOpen || paletteOpen || exportMenuOpen || warningsOpen
+    || redesignConfirmMounted || runDeleteMounted || Boolean(cropImageSrc) || safeLightbox !== null
+  React.useEffect(() => {
+    if (!inspectorOpen || panelEscBlocked) return undefined
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented) {
+        setInspectorOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [inspectorOpen, panelEscBlocked])
 
   const selectedCardHtml = React.useMemo(() => {
     if (!selectedCard) return ''
@@ -1630,9 +1771,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     annotateArtboardDom(rootEl)
     const cdId = imgEl.getAttribute('data-cd-id') || 'root'
     setSelectedElId(cdId)
-    if (inspectorTab === 'notes') {
-      setInspectorTab('properties')
-    }
+    setPanelMode('card')
 
     const startX = event.clientX
     const startY = event.clientY
@@ -1721,9 +1860,10 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     }
     setSelectedIndex(0)
     setSelectedElId('root')
+    setPanelMode('card')
     setHistoryPopoverOpen(false)
     if (exitCompare) {
-      switchStageMode('row')
+      switchStageMode('grid')
       setInspectorOpen(true)
     }
   }
@@ -1824,6 +1964,11 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   }
 
   const downloadAllZip = () => downloadRunZip(activeRun, draft)
+  const generatingXhs = Boolean(xhsJob) || pending === 'derive/xhs'
+  const openNotes = () => {
+    setPanelMode('notes')
+    setInspectorOpen(true)
+  }
 
   const titleCount = charCount(draft?.title ?? '')
   const bodyCount = charCount(draft?.body ?? '')
@@ -1854,8 +1999,8 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const lightboxPending = activeLightbox !== null && lightboxCard
     ? (activeLightboxRun?.id === activeRunId && isCardPendingAt(activeLightbox, lightboxCard))
     : false
-  const visibleIndexes = stageMode === 'focus' ? [safeSelected] : cards.map((_, i) => i)
-  const gridCols = cards.length <= 3 ? Math.max(1, cards.length) : Math.min(4, cards.length)
+  const visibleIndexes = cards.map((_, i) => i)
+  const gridCols = fitGrid({ width: 1, count: cards.length }).cols
   const stageGap = (stageMode === 'row' || stageMode === 'compare') && zoom < 0.2 ? 14 : 18
 
   const animateCanvasTo = React.useCallback((nextZoom, nextPan, animate = false) => {
@@ -1904,7 +2049,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const comparedRunsRef = React.useRef(comparedRuns)
   comparedRunsRef.current = comparedRuns
 
-  const fitCanvas = React.useCallback((modeOverride = stageModeRef.current, countOverride = null, { animate = true } = {}) => {
+  const fitCanvas = React.useCallback((modeOverride = stageModeRef.current, countOverride = null, { animate = true, revealIndex = null } = {}) => {
     const el = canvasRef.current
     const cw = el?.clientWidth || 960
     const ch = el?.clientHeight || 700
@@ -1913,11 +2058,12 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     const padBottom = 84
     const availW = Math.max(240, cw - padX * 2)
     const availH = Math.max(220, ch - padTop - padBottom)
-    const totalCount = countOverride ?? (modeOverride === 'focus' ? 1 : Math.max(1, cards.length || 3))
+    const totalCount = countOverride ?? Math.max(1, cards.length || 3)
     const clampZoom = (v, min, max) => Math.round(Math.max(min, Math.min(max, v)) * 100) / 100
 
     let nextZoom = 0.22
     let totalW = 0
+    let gridCols = 1
     let totalH = 0
     if (modeOverride === 'compare') {
       const rowsList = comparedRunsRef.current
@@ -1933,29 +2079,31 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       nextZoom = clampZoom(Math.min(zW, zH, 0.28), 0.1, 0.42)
       totalW = maxCols * Math.round(1080 * nextZoom) + Math.max(0, maxCols - 1) * gap
       totalH = filterBarH + rowCount * (rowHeaderH + cardHeadH + Math.round(1440 * nextZoom)) + Math.max(0, rowCount - 1) * rowGap
-    } else if (modeOverride === 'focus') {
-      nextZoom = clampZoom(Math.min(availW / 1080, (availH - 64) / 1440, 0.54), 0.22, 0.65)
-      totalW = Math.round(1080 * nextZoom)
-      totalH = 34 + 26 + Math.round(1440 * nextZoom)
     } else if (modeOverride === 'grid') {
-      const cols = totalCount <= 3 ? totalCount : Math.min(4, totalCount)
-      const rows = Math.ceil(totalCount / cols)
-      const gap = 20
-      const zW = (availW - Math.max(0, cols - 1) * gap) / (cols * 1080)
-      const zH = (availH - 34 - rows * 26 - Math.max(0, rows - 1) * gap) / (rows * 1440)
-      nextZoom = clampZoom(Math.min(zW, zH, 0.3), 0.14, 0.36)
-      totalW = cols * Math.round(1080 * nextZoom) + Math.max(0, cols - 1) * gap
-      totalH = 34 + rows * (26 + Math.round(1440 * nextZoom)) + Math.max(0, rows - 1) * gap
+      const grid = fitGrid({ width: availW, count: totalCount })
+      nextZoom = grid.zoom
+      totalW = grid.totalWidth
+      gridCols = grid.cols
     } else {
       const gap = totalCount >= 6 ? 14 : 18
       const zW = (availW - Math.max(0, totalCount - 1) * gap) / (totalCount * 1080)
       const zH = (availH - 64) / 1440
       nextZoom = clampZoom(Math.min(zW, zH, 0.34), 0.11, 0.52)
       totalW = totalCount * Math.round(1080 * nextZoom) + Math.max(0, totalCount - 1) * gap
-      totalH = 34 + 26 + Math.round(1440 * nextZoom)
+      totalH = 26 + Math.round(1440 * nextZoom)
     }
     const nextX = Math.max(24, Math.round((cw - totalW) / 2))
-    const nextY = Math.max(padTop, Math.round(padTop + (availH - totalH) / 2))
+    let nextY = Math.max(padTop, Math.round(padTop + (availH - totalH) / 2))
+    if (modeOverride === 'grid') {
+      // 大卡片网格顶部对齐，纵向靠平移浏览；缩放后让选中卡片完整落在画布内
+      nextY = padTop
+      if (revealIndex !== null) {
+        const unitH = 30 + Math.round(1440 * nextZoom)
+        const rel = Math.floor(revealIndex / gridCols) * (unitH + 24)
+        nextY = Math.min(nextY, ch - 24 - rel - unitH)
+        nextY = Math.max(nextY, 16 - rel)
+      }
+    }
     animateCanvasTo(nextZoom, { x: nextX, y: nextY }, animate)
   }, [cards.length, xhsRuns.length, getRunDisplayPayload, animateCanvasTo])
 
@@ -1981,7 +2129,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const fitKey = `${article.id}:${isPlanningStage ? 'planning' : `${compareKey}:${cards.length > 0 ? cards.length : (xhsJob ? 'job' : 'empty')}`}`
   React.useEffect(() => {
     if (xhsJob && stageMode === 'compare') {
-      setStageMode('row')
+      setStageMode('grid')
     }
   }, [Boolean(xhsJob), stageMode])
   React.useLayoutEffect(() => {
@@ -1993,6 +2141,29 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     })
     return () => window.cancelAnimationFrame(raf)
   }, [fitKey, fitCanvas, isPlanningStage])
+
+  // 网格模式下画布宽度变化（如右侧面板开合）时重新铺满，并让选中卡片保持在可视范围内；
+  // 等面板收展动画停稳后只铺一次。规划阶段是单行骨架，自有适配，不按网格重铺
+  const safeSelectedRef = React.useRef(safeSelected)
+  safeSelectedRef.current = safeSelected
+  React.useEffect(() => {
+    const el = canvasRef.current
+    if (!el || stageMode !== 'grid' || typeof ResizeObserver === 'undefined') return undefined
+    if (isPlanningStage) return undefined
+    let lastW = el.clientWidth
+    let timer = 0
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === lastW) return
+      lastW = el.clientWidth
+      clearTimeout(timer)
+      timer = setTimeout(() => fitCanvas('grid', null, { animate: true, revealIndex: safeSelectedRef.current }), 120)
+    })
+    ro.observe(el)
+    return () => {
+      clearTimeout(timer)
+      ro.disconnect()
+    }
+  }, [stageMode, fitCanvas, isPlanningStage])
 
   // 绑定非 passive 滚轮事件：双指滑动直接 rAF 跟手平移，双指捏合 / Ctrl(Cmd)+滚轮 围绕光标平滑缩放
   React.useEffect(() => {
@@ -2097,7 +2268,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
   const switchStageMode = nextMode => {
     setStageMode(nextMode)
-    fitCanvas(nextMode, nextMode === 'focus' ? 1 : cards.length, { animate: true })
+    fitCanvas(nextMode, cards.length, { animate: true })
   }
 
   const zoomPresets = [0.14, 0.18, 0.22, 0.26, 0.32, 0.45, 0.6, 0.8, 1]
@@ -2226,144 +2397,361 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       <div className="ws-xhs-studio-main">
         {record && draft ? (
           <div className="ws-cd-topbar ws-derive-bar">
-            <div className="ws-chips" role="group" aria-label="画布视图模式">
-              <button
-                type="button"
-                className={stageMode === 'row' ? 'is-on' : ''}
-                onClick={() => switchStageMode('row')}
-              >
-                单行 ({cards.length})
-              </button>
-              <button
-                type="button"
-                className={stageMode === 'grid' ? 'is-on' : ''}
-                onClick={() => switchStageMode('grid')}
-              >
-                网格
-              </button>
-              <button
-                type="button"
-                className={stageMode === 'focus' ? 'is-on' : ''}
-                onClick={() => switchStageMode('focus')}
-              >
-                单页 ({safeSelected + 1})
-              </button>
-              <button
-                type="button"
-                className={`${stageMode === 'compare' ? 'is-on' : ''} ${xhsRuns.length >= 2 ? 'ws-cd-compare-chip' : ''}`}
-                title="在无限画布上把多套不同风格上下并排同屏比对"
-                onClick={() => switchStageMode('compare')}
-              >
-                对比 ({xhsRuns.length})
-              </button>
-            </div>
-
             <button
               ref={historyTriggerRef}
               type="button"
-              className={`ws-cd-history-pill ${historyPopoverOpen ? 'is-on' : ''}`}
+              className={`ws-xe-btn ws-xe-ver ${historyPopoverOpen ? 'is-on' : ''}`}
+              aria-haspopup="menu"
               aria-expanded={historyPopoverOpen}
-              aria-label="切换或管理小红书生成版本"
               onClick={() => setHistoryPopoverOpen(v => !v)}
             >
-              <span className="ws-cd-history-pill-count">版本 {activeRunOrder}/{xhsRuns.length}</span>
-              <span className="ws-cd-history-pill-name">{activeRun?.styleLabel || '当前风格'}</span>
-              <span aria-hidden="true">▾</span>
+              <strong>第 {activeRunOrder} 套</strong>
+              <span className="ws-xe-muted ws-xe-ver-sub">· {activeRun?.styleLabel || '当前风格'} · 共 {xhsRuns.length} 套</span>
+              <XeIcon d={XE_ICON.chevron} size={14} />
+            </button>
+            <span className="ws-xe-sep" aria-hidden="true" />
+
+            <button
+              ref={paletteTriggerRef}
+              type="button"
+              className={`ws-xe-btn ${paletteOpen ? 'is-on' : ''}`}
+              aria-haspopup="dialog"
+              aria-expanded={paletteOpen}
+              onClick={() => setPaletteOpen(v => !v)}
+            >
+              <span className="ws-xe-swatch-dot" style={{ background: currentPreset.accent }} aria-hidden="true" />
+              <span>{stageMode === 'compare' ? '当前这套配色：' : '配色：'}{currentPreset.label}</span>
+              <XeIcon d={XE_ICON.chevron} size={14} />
             </button>
 
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-              <span className="ws-muted">{stageMode === 'compare' ? '当前配色' : '配色'}</span>
-              <select
-                aria-label="全局配色主题"
-                value={tweaks.preset || 'claude'}
-                onChange={e => switchStylePreset(e.target.value)}
-              >
-                {XHS_STYLE_PRESETS.map(p => (
-                  <option key={p.id} value={p.id}>{p.label}</option>
-                ))}
-              </select>
-            </label>
+            <button
+              ref={promptTriggerRef}
+              type="button"
+              className={`ws-xe-btn ${promptPopoverOpen ? 'is-on' : ''}`}
+              aria-expanded={promptPopoverOpen}
+              disabled={generatingXhs}
+              onClick={() => setPromptPopoverOpen(v => !v)}
+            >
+              <XeIcon d={XE_ICON.layout} />
+              {generatingXhs
+                ? (xhsJob?.totalCards ? `精绘 ${xhsJob.completedCards?.length || 0}/${xhsJob.totalCards}…` : '正在设计…')
+                : '换个风格'}
+              {designPrompt.trim() || deckRefImages.length ? <span className="ws-xe-dot" aria-hidden="true" /> : null}
+            </button>
 
             {record?.warnings?.length ? (
               <button
+                ref={warningsTriggerRef}
                 type="button"
-                className="ws-cd-warn-pill"
+                className="ws-xe-btn is-muted"
                 aria-expanded={warningsOpen}
                 onClick={() => setWarningsOpen(v => !v)}
               >
-                ⚠ 建议 ({record.warnings.length})
+                {record.warnings.length} 条建议
               </button>
             ) : null}
 
             <span className="ws-grow" />
 
-            <button type="button" className="ws-btn" disabled={busy} onClick={() => copyText(xhsClipboardText(draft), '已复制小红书标题、正文与标签')}>
-              复制文案
-            </button>
-            <button type="button" className="ws-btn" aria-label="下载全部卡片（.zip）" disabled={busy || exportingCards} onClick={downloadAllZip}>
-              {packing && exportingRunId === (activeRun?.id ?? 'active') ? '打包中…' : '导出 .zip'}
-            </button>
             {dirty ? (
-              <button type="button" className="ws-btn" disabled={busy} onClick={() => clearDeriveDraft(article.id, 'xhs', activeRunId)}>
-                放弃
-              </button>
+              <>
+                <span className="ws-xe-status">有未保存的修改</span>
+                <button type="button" className="ws-xe-btn is-muted" disabled={busy} onClick={() => clearDeriveDraft(article.id, 'xhs', activeRunId)}>
+                  放弃
+                </button>
+                <button type="button" className="ws-xe-btn is-primary" disabled={busy || archived} onClick={handleSave}>
+                  保存修改
+                </button>
+              </>
             ) : null}
-            <button type="button" className="ws-btn" disabled={busy || archived || !dirty} onClick={handleSave}>
-              保存
+            <button type="button" className="ws-xe-btn is-outline" onClick={openNotes}>
+              笔记文案
             </button>
             <button
+              ref={exportTriggerRef}
               type="button"
-              className="ws-btn is-primary"
-              disabled={busy || archived}
-              title="新生成的风格会自动保存为新版本，不会覆盖当前版本"
-              onClick={() => onGenerate('xhs', undefined, { dirty, record, draft, runId: activeRunId, designPrompt, referenceImages: deckRefImages })}
+              className={`ws-xe-btn ${dirty ? 'is-outline' : 'is-primary'}`}
+              aria-haspopup="menu"
+              aria-expanded={exportMenuOpen}
+              onClick={() => setExportMenuOpen(v => !v)}
             >
-              {xhsJob || pending === 'derive/xhs'
-                ? (xhsJob?.totalCards ? `精绘 ${xhsJob.completedCards?.length || 0}/${xhsJob.totalCards}…` : '设计中…')
-                : '+ 再生成一套'}
+              {packing && exportingRunId === (activeRun?.id ?? 'active') ? '打包中…' : '导出'}
+              <XeIcon d={XE_ICON.chevron} size={14} />
             </button>
+          </div>
+        ) : null}
+
+        {record && draft && paletteMounted ? (
+          <div
+            ref={palettePopoverRef}
+            className={`ws-cd-floating-popover ws-xe-palette ws-cd-hud-scrollable${paletteClosing ? ' is-closing' : ''}`}
+            role="dialog"
+            aria-label="配色"
+          >
+            <div className="ws-cd-floating-popover-head">
+              <strong>配色</strong>
+              <button type="button" className="ws-cd-icon-btn" aria-label="关闭" onClick={() => setPaletteOpen(false)}>
+                <XeIcon d={XE_ICON.close} size={14} />
+              </button>
+            </div>
+            <div className="ws-cd-floating-popover-body">
+              <div className="ws-xe-palette-grid" role="radiogroup" aria-label="全套配色">
+                {XHS_STYLE_PRESETS.map(p => {
+                  const on = currentPreset.id === p.id
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      title={p.desc}
+                      disabled={busy || archived}
+                      className={`ws-xe-palette-swatch ${on ? 'is-on' : ''}`}
+                      onClick={() => switchStylePreset(p.id)}
+                    >
+                      <span className="ws-xe-palette-bar" aria-hidden="true">
+                        <i style={{ background: p.darkBg }} />
+                        <i style={{ background: p.accent }} />
+                        <i style={{ background: p.accentSoft }} />
+                      </span>
+                      <span className="ws-xe-palette-name">{p.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+              <details className="ws-xe-palette-tune">
+                <summary>整套细调</summary>
+                <div className="ws-xe-palette-rows">
+                  <div className="ws-cd-prop-row">
+                    <span>强调色</span>
+                    <div className="ws-cd-color-row">
+                      <input
+                        type="color"
+                        className="ws-cd-color-swatch"
+                        value={themeVars['--xhs-accent']}
+                        onChange={e => updateTweaks({ accent: e.target.value })}
+                      />
+                      <div className="ws-cd-swatches">
+                        {['#6D3BF2', '#C85A32', '#2563EB', '#059669', '#E11D48', '#D97706'].map(hex => (
+                          <button
+                            key={hex}
+                            type="button"
+                            className={`ws-cd-dot ${themeVars['--xhs-accent'].toUpperCase() === hex ? 'is-on' : ''}`}
+                            style={{ background: hex }}
+                            onClick={() => updateTweaks({ accent: hex })}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>底色</span>
+                    <div className="ws-cd-swatches">
+                      {[
+                        { hex: '#F7F7FA', label: '冷灰白' },
+                        { hex: '#FAF7F2', label: '暖米纸' },
+                        { hex: '#F6F8FC', label: '极客白' },
+                        { hex: '#FFFFFF', label: '纯白' },
+                      ].map(item => (
+                        <button
+                          key={item.hex}
+                          type="button"
+                          className="ws-btn"
+                          style={{ padding: '4px 8px', fontSize: '11px' }}
+                          onClick={() => updateTweaks({ surface: item.hex })}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>文字大小</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <input
+                        type="range"
+                        min={0.85}
+                        max={1.2}
+                        step={0.05}
+                        value={tweaks.scale ?? 1}
+                        onChange={e => updateTweaks({ scale: Number(e.target.value) })}
+                      />
+                      <span style={{ minWidth: '40px', textAlign: 'right' }}>{Math.round((tweaks.scale ?? 1) * 100)}%</span>
+                    </div>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>疏密</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <input
+                        type="range"
+                        min={0.8}
+                        max={1.15}
+                        step={0.05}
+                        value={tweaks.density ?? 1}
+                        onChange={e => updateTweaks({ density: Number(e.target.value) })}
+                      />
+                      <span style={{ minWidth: '40px', textAlign: 'right' }}>{Math.round((tweaks.density ?? 1) * 100)}%</span>
+                    </div>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>圆角</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <input
+                        type="range"
+                        min={0}
+                        max={32}
+                        step={2}
+                        value={tweaks.radius ?? 20}
+                        onChange={e => updateTweaks({ radius: Number(e.target.value) })}
+                      />
+                      <span style={{ minWidth: '40px', textAlign: 'right' }}>{tweaks.radius ?? 20}px</span>
+                    </div>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>字体</span>
+                    <select
+                      value={tweaks.font || 'noto'}
+                      onChange={e => updateTweaks({ font: e.target.value })}
+                    >
+                      <option value="noto">Noto Sans SC (现代黑体)</option>
+                      <option value="pingfang">PingFang SC (苹方)</option>
+                      <option value="serif">Noto Serif SC (杂志宋体)</option>
+                      <option value="mono">JetBrains Mono (极客等宽)</option>
+                    </select>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>背景装饰</span>
+                    <select
+                      value={tweaks.decor || 'auto'}
+                      onChange={e => {
+                        const nextDecor = e.target.value
+                        updateTweaks({
+                          decor: nextDecor,
+                          ...(nextDecor !== 'none' && (tweaks.decorScope || 'smart') === 'none' ? { decorScope: 'smart' } : {}),
+                        })
+                      }}
+                    >
+                      {XHS_DECOR_PRESETS.map(item => (
+                        <option key={item.id} value={item.id}>{item.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>装饰范围</span>
+                    <select
+                      value={tweaks.decorScope || 'smart'}
+                      onChange={e => updateTweaks({ decorScope: e.target.value })}
+                      disabled={(tweaks.decor || 'auto') === 'none'}
+                    >
+                      {XHS_DECOR_SCOPES.map(item => (
+                        <option key={item.id} value={item.id}>{item.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+        ) : null}
+
+        {record && draft && exportMenuMounted ? (
+          <div
+            ref={exportMenuRef}
+            className={`ws-xe-menu ws-xe-export-menu${exportMenuClosing ? ' is-closing' : ''}`}
+            role="menu"
+            aria-label="导出"
+          >
             <button
               type="button"
-              className="ws-btn"
-              disabled={busy || archived}
+              role="menuitem"
+              className="ws-xe-menu-item"
+              disabled={busy || exportingCards}
               onClick={() => {
-                if (xhsRuns.length > 1) {
-                  setRunDeleteConfirm({ mode: 'topbar', run: activeRun })
-                } else {
-                  onDelete('xhs', { dirty, record })
-                }
+                setExportMenuOpen(false)
+                downloadAllZip()
               }}
             >
-              删除
+              <span>
+                <strong>下载全部图片（.zip）</strong>
+                <span className="ws-xe-menu-sub">{cards.length} 张 1080 × 1440</span>
+              </span>
             </button>
-            {!inspectorOpen ? (
-              <button type="button" className="ws-btn" onClick={() => setInspectorOpen(true)}>
-                展开属性面板
+            <button
+              type="button"
+              role="menuitem"
+              className="ws-xe-menu-item"
+              disabled={busy}
+              onClick={() => {
+                setExportMenuOpen(false)
+                copyText(xhsClipboardText(draft), '已复制小红书标题、正文与标签')
+              }}
+            >
+              <span>
+                复制笔记文案
+                <span className="ws-xe-menu-sub">标题、正文和话题标签</span>
+              </span>
+            </button>
+          </div>
+        ) : null}
+
+        {record && draft && promptPopoverMounted ? (
+          <div
+            ref={promptPopoverRef}
+            className={`ws-cd-floating-popover ws-xe-style-pop ws-cd-hud-scrollable${promptPopoverClosing ? ' is-closing' : ''}`}
+            role="dialog"
+            aria-label="换个风格"
+          >
+            <div className="ws-cd-floating-popover-head">
+              <div>
+                <strong>换个风格</strong>
+                <div className="ws-xe-menu-sub">选一个版式或写下想法，会另外做一套，不会覆盖现在这套</div>
+              </div>
+              <button
+                type="button"
+                className="ws-cd-icon-btn"
+                aria-label="关闭"
+                onClick={() => setPromptPopoverOpen(false)}
+              >
+                <XeIcon d={XE_ICON.close} size={14} />
               </button>
-            ) : null}
+            </div>
+            <div className="ws-cd-floating-popover-body">
+              {renderPromptBar()}
+            </div>
+            <div className="ws-cd-floating-popover-foot">
+              <span className="ws-grow" />
+              <button
+                type="button"
+                className="ws-xe-btn is-outline"
+                disabled={busy || archived}
+                onClick={() => {
+                  setPromptPopoverOpen(false)
+                  onGenerate('xhs', undefined, { dirty, record, draft, runId: activeRunId, designPrompt, referenceImages: deckRefImages })
+                }}
+              >
+                按这个风格再做一套
+              </button>
+            </div>
           </div>
         ) : null}
 
         {historyPopoverMounted && xhsRuns.length > 0 ? (
           <div
             ref={historyPopoverRef}
-            className={`ws-cd-history-popover ws-cd-hud-scrollable${historyPopoverClosing ? ' is-closing' : ''}`}
-            role="dialog"
-            aria-label="小红书历史版本列表"
+            className={`ws-cd-history-popover ws-xe-menu ws-cd-hud-scrollable${historyPopoverClosing ? ' is-closing' : ''}`}
+            role="menu"
+            aria-label="版本"
           >
             <div className="ws-cd-history-popover-head">
-              <div>
-                <strong>生成历史（{xhsRuns.length} / {DERIVE_LIMITS.xhs.maxRuns} 套）</strong>
-                <span className="ws-muted ws-small"> · 每次生成自动保留，点击即可秒切或加入同屏对比</span>
-              </div>
-              <button
-                type="button"
-                className="ws-cd-icon-btn"
-                aria-label="关闭历史列表"
-                onClick={() => setHistoryPopoverOpen(false)}
-              >
-                ×
-              </button>
+              <strong>生成历史（{xhsRuns.length} / {DERIVE_LIMITS.xhs.maxRuns} 套）</strong>
+              <span className="ws-xe-menu-sub">每次生成都会留下，点一下就能切换</span>
             </div>
             <div className="ws-cd-history-list">
               {[...xhsRuns].reverse().map(run => {
@@ -2385,14 +2773,11 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                         <strong className="ws-cd-history-style">{run.styleLabel || '未命名风格'}</strong>
                         {isActive ? <span className="ws-cd-badge is-active">当前</span> : null}
                         {runHasUnsaved ? <span className="ws-cd-badge is-dirty">未保存</span> : null}
-                        {!runHasUnsaved && run.editedAt ? <span className="ws-cd-badge is-edited">已手改</span> : null}
-                        {run.stale ? <span className="ws-cd-badge is-stale">母稿已改</span> : null}
-                        <span className="ws-grow" />
-                        <span className="ws-muted ws-small">{formatXhsRunTime(run.createdAt)}</span>
+                        {!runHasUnsaved && run.editedAt ? <span className="ws-cd-badge is-edited">改过</span> : null}
+                        {run.stale ? <span className="ws-cd-badge is-stale">原文已改</span> : null}
                       </div>
                       <div className="ws-cd-history-item-sub">
-                        <span className="ws-cd-history-title">{runPayload?.title || '未命名笔记'}</span>
-                        <span className="ws-muted">{runPayload?.cards?.length ?? run.cardCount ?? 0} 页</span>
+                        {formatXhsRunTime(run.createdAt)} · {runPayload?.cards?.length ?? run.cardCount ?? 0} 页
                       </div>
                     </button>
                     <div className="ws-cd-history-item-ops">
@@ -2400,59 +2785,83 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                         <button
                           type="button"
                           className={`ws-cd-history-compare-btn ${inCompare ? 'is-on' : ''}`}
-                          title={inCompare ? '移出同屏对比' : '加入同屏对比'}
                           onClick={() => toggleCompareRun(run.id)}
                         >
-                          {inCompare ? '✓ 对比' : '+ 对比'}
+                          {inCompare ? '已加入' : '加入对比'}
                         </button>
                       ) : null}
                       <button
                         type="button"
                         className="ws-cd-icon-btn"
-                        data-tip="删除此版本"
-                        aria-label={`删除版本 ${run.styleLabel || order}`}
+                        aria-label={`删除第 ${order} 套`}
                         disabled={busy || archived}
                         onClick={() => {
                           setHistoryPopoverOpen(false)
                           setRunDeleteConfirm({ mode: 'single', run })
                         }}
                       >
-                        🗑
+                        <XeIcon d={XE_ICON.trash} size={14} />
                       </button>
                     </div>
                   </div>
                 )
               })}
             </div>
-            <div className="ws-cd-history-popover-foot">
-              {xhsRuns.length >= 2 ? (
-                <button
-                  type="button"
-                  className="ws-btn is-primary"
-                  style={{ fontSize: '12px', padding: '5px 12px' }}
-                  onClick={() => {
-                    setHistoryPopoverOpen(false)
-                    switchStageMode('compare')
-                  }}
-                >
-                  进入画布上下对比（{comparedRuns.length} 套）
-                </button>
-              ) : (
-                <span className="ws-muted ws-small">再生成 1 套不同风格后即可在画布上下同屏对比</span>
-              )}
+            <div className="ws-xe-menu-sep" role="separator" />
+            {xhsRuns.length >= 2 ? (
               <button
                 type="button"
-                className="ws-btn"
-                style={{ fontSize: '12px', padding: '5px 10px' }}
-                disabled={busy || archived}
+                role="menuitem"
+                className="ws-xe-menu-item"
                 onClick={() => {
                   setHistoryPopoverOpen(false)
-                  setPromptPopoverOpen(true)
+                  switchStageMode('compare')
                 }}
               >
-                ✨ 选新风格再生成一套
+                <XeIcon d={XE_ICON.compare} />上下并排对比（{comparedRuns.length} 套）
               </button>
-            </div>
+            ) : null}
+            <button
+              type="button"
+              role="menuitem"
+              className="ws-xe-menu-item"
+              disabled={busy || archived}
+              onClick={() => {
+                setHistoryPopoverOpen(false)
+                rebuildAllCardsHtml()
+              }}
+            >
+              <XeIcon d={XE_ICON.refresh} />按默认模板重排这一套
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="ws-xe-menu-item"
+              disabled={busy || archived}
+              onClick={() => {
+                setHistoryPopoverOpen(false)
+                setPromptPopoverOpen(true)
+              }}
+            >
+              <XeIcon d={XE_ICON.plus} />再做一套
+            </button>
+            <div className="ws-xe-menu-sep" role="separator" />
+            <button
+              type="button"
+              role="menuitem"
+              className="ws-xe-menu-item is-danger"
+              disabled={busy || archived}
+              onClick={() => {
+                setHistoryPopoverOpen(false)
+                if (xhsRuns.length > 1) {
+                  setRunDeleteConfirm({ mode: 'topbar', run: activeRun })
+                } else {
+                  onDelete('xhs', { dirty, record })
+                }
+              }}
+            >
+              <XeIcon d={XE_ICON.trash} />删除这一套
+            </button>
           </div>
         ) : null}
 
@@ -2532,7 +2941,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               {xhsJob ? (
                 <div className="ws-cd-progress-banner" role="status" aria-live="polite">
                   <div className="ws-cd-progress-head">
-                    <strong>✨ {xhsJob.message || '正在设计小红书卡片…'}</strong>
+                    <strong>{xhsJob.message || '正在设计小红书卡片…'}</strong>
                     <span className="ws-muted">
                       {xhsJob.totalCards > 0
                         ? `${xhsJob.completedCards?.length || 0} / ${xhsJob.totalCards} 页已完成`
@@ -2551,9 +2960,9 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               ) : null}
 
               {warningsMounted && record?.warnings?.length ? (
-                <div className={`ws-cd-warnings-popover ws-cd-hud-scrollable${warningsClosing ? ' is-closing' : ''}`} role="status">
+                <div ref={warningsPopoverRef} className={`ws-cd-warnings-popover ws-cd-hud-scrollable${warningsClosing ? ' is-closing' : ''}`} role="status">
                   <div className="ws-cd-warnings-head">
-                    <span>✓ 已生成成功 · 排版微调建议（可选，不影响导出）</span>
+                    <span>排版建议（可选，不影响导出）</span>
                     <button type="button" className="ws-cd-icon-btn" aria-label="关闭建议" onClick={() => setWarningsOpen(false)}>×</button>
                   </div>
                   <ul>
@@ -2570,12 +2979,12 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                               style={{ fontSize: '11.5px' }}
                               onClick={() => {
                                 setSelectedIndex(pageIdx)
-                                setInspectorTab('properties')
+                                setPanelMode('card')
                                 setInspectorOpen(true)
                                 setWarningsOpen(false)
                               }}
                             >
-                              定位到第 {pageIdx + 1} 页 →
+                              定位到第 {pageIdx + 1} 页
                             </button>
                           ) : null}
                         </li>
@@ -2595,7 +3004,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 style={{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0)` }}
               >
                 <div className="ws-cd-deck-label">
-                  <strong>✨ 正在规划整套小红书视觉画布…</strong>
+                  <strong>正在规划整套小红书视觉画布…</strong>
                 </div>
                 <div className="ws-cd-artboard-stage is-row" aria-label="小红书卡片规划中">
                   {[0, 1, 2].map(idx => {
@@ -2610,7 +3019,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                           <div className="ws-cd-skel-line is-short" />
                           <div className="ws-cd-skel-line is-title" />
                           <div className="ws-cd-skel-block" />
-                          <div className="ws-cd-skel-status">✨ 正在策划版式蓝图…</div>
+                          <div className="ws-cd-skel-status">正在策划版式蓝图…</div>
                         </div>
                       </div>
                     )
@@ -2643,12 +3052,31 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
             )
           ) : (
             <>
-              {/* 右上角悬浮缩放胶囊 */}
-              <div className="ws-cd-zoom-pill ws-cd-hud" aria-label="画布缩放控制">
+              {/* 右下角悬浮缩放条：网格 / 单行、缩放、适配、抓手状态 */}
+              <div className="ws-cd-zoom-pill ws-cd-hud" role="toolbar" aria-label="画布缩放控制" title="按住空格拖动画布">
+                {canvasTool === 'hand' ? (
+                  <button
+                    type="button"
+                    className="ws-xe-hand-chip"
+                    title="退出抓手，回到选择 (V)"
+                    onClick={() => setCanvasTool('select')}
+                  >
+                    抓手
+                    <XeIcon d={XE_ICON.close} size={12} />
+                  </button>
+                ) : null}
+                <div className="ws-xe-seg" role="group" aria-label="排布方式">
+                  <button type="button" className={stageMode === 'grid' ? 'is-on' : ''} aria-pressed={stageMode === 'grid'} onClick={() => switchStageMode('grid')}>
+                    网格
+                  </button>
+                  <button type="button" className={stageMode === 'row' ? 'is-on' : ''} aria-pressed={stageMode === 'row'} onClick={() => switchStageMode('row')}>
+                    单行
+                  </button>
+                </div>
+                <span className="ws-cd-zoom-divider" />
                 <button
                   type="button"
-                  data-tip="缩小画布 (-)"
-                  data-tip-pos="bottom"
+                  title="缩小画布 (-)"
                   aria-label="缩小画布"
                   onClick={() => zoomAroundPoint(zoomRef.current - 0.04, null, { animate: true })}
                 >
@@ -2665,8 +3093,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 </select>
                 <button
                   type="button"
-                  data-tip="放大画布 (+)"
-                  data-tip-pos="bottom"
+                  title="放大画布 (+)"
                   aria-label="放大画布"
                   onClick={() => zoomAroundPoint(zoomRef.current + 0.04, null, { animate: true })}
                 >
@@ -2675,8 +3102,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 <span className="ws-cd-zoom-divider" />
                 <button
                   type="button"
-                  data-tip="居中适配全览 (0)"
-                  data-tip-pos="bottom-end"
+                  title="居中适配全览 (0)"
                   onClick={() => fitCanvas(stageMode, null, { animate: true })}
                 >
                   适配
@@ -2691,38 +3117,43 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               >
                 {stageMode === 'compare' ? (
                   <div className="ws-cd-compare-stack" aria-label="小红书多风格同屏对比画布">
-                    {xhsRuns.length > 2 ? (
-                      <div className="ws-cd-compare-toolbar">
-                        <span className="ws-muted">同屏参比（最多 {maxCompareRuns} 套）：</span>
-                        {[...xhsRuns].reverse().map(run => {
-                          const order = runOrderMap.get(run.id) ?? 1
-                          const on = comparedRuns.some(item => item.id === run.id)
-                          return (
-                            <button
-                              key={run.id}
-                              type="button"
-                              className={`ws-cd-compare-toggle ${on ? 'is-on' : ''}`}
-                              onClick={() => toggleCompareRun(run.id)}
-                            >
-                              {on ? '✓ ' : ''}#{order} {run.styleLabel || '未命名'}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    ) : xhsRuns.length === 1 ? (
-                      <div className="ws-cd-compare-toolbar">
-                        <span>当前仅生成了 1 套风格，点底部「✨ 设计想法 & 参考图」换一种风格再生成一套，即可在这里上下并排对比。</span>
-                        <button
-                          type="button"
-                          className="ws-btn is-primary"
-                          style={{ fontSize: '11.5px', padding: '3px 10px' }}
-                          disabled={busy || archived}
-                          onClick={() => setPromptPopoverOpen(true)}
-                        >
-                          + 选新风格再生成一套
-                        </button>
-                      </div>
-                    ) : null}
+                    <div className="ws-cd-compare-toolbar">
+                      {xhsRuns.length > 2 ? (
+                        <>
+                          <span className="ws-muted">同屏对比（最多 {maxCompareRuns} 套）：</span>
+                          {[...xhsRuns].reverse().map(run => {
+                            const order = runOrderMap.get(run.id) ?? 1
+                            const on = comparedRuns.some(item => item.id === run.id)
+                            return (
+                              <button
+                                key={run.id}
+                                type="button"
+                                className={`ws-cd-compare-toggle ${on ? 'is-on' : ''}`}
+                                aria-pressed={on}
+                                onClick={() => toggleCompareRun(run.id)}
+                              >
+                                #{order} {run.styleLabel || '未命名'}
+                              </button>
+                            )
+                          })}
+                        </>
+                      ) : xhsRuns.length === 1 ? (
+                        <>
+                          <span>现在只有 1 套，点顶部「换个风格」再做一套，就能在这里上下并排对比。</span>
+                          <button
+                            type="button"
+                            className="ws-xe-btn is-outline"
+                            disabled={busy || archived}
+                            onClick={() => setPromptPopoverOpen(true)}
+                          >
+                            再做一套
+                          </button>
+                        </>
+                      ) : null}
+                      <button type="button" className="ws-xe-btn is-outline" onClick={() => switchStageMode('grid')}>
+                        退出对比
+                      </button>
+                    </div>
 
                     {comparedRuns.map(run => {
                       const isActiveRun = run.id === activeRunId
@@ -2749,10 +3180,10 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                           <div className="ws-cd-compare-row-head">
                             <span className="ws-cd-history-seq">#{runOrder}</span>
                             <strong>{run.styleLabel || '未命名风格'}</strong>
-                            {isActiveRun ? <span className="ws-cd-badge is-active">当前精修</span> : null}
+                            {isActiveRun ? <span className="ws-cd-badge is-active">当前</span> : null}
                             {runHasUnsaved ? <span className="ws-cd-badge is-dirty">未保存</span> : null}
-                            {!runHasUnsaved && run.editedAt ? <span className="ws-cd-badge is-edited">已手改</span> : null}
-                            {run.stale ? <span className="ws-cd-badge is-stale">母稿已改</span> : null}
+                            {!runHasUnsaved && run.editedAt ? <span className="ws-cd-badge is-edited">改过</span> : null}
+                            {run.stale ? <span className="ws-cd-badge is-stale">原文已改</span> : null}
                             <span className="ws-muted">
                               《{runPayload.title || article.title || '未命名'}》 · {runCards.length} 页 · {formatXhsRunTime(run.createdAt)}
                             </span>
@@ -2760,7 +3191,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                               {!isActiveRun ? (
                                 <button
                                   type="button"
-                                  className="ws-btn is-primary"
+                                  className="ws-btn"
                                   disabled={busy || archived}
                                   onClick={() => void handleSelectRun(run.id)}
                                 >
@@ -2846,7 +3277,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                       if (isCardPending) return
                                       openLightbox(index, run.id)
                                     }}
-                                    title="双击放大检视并支持 ↑↓ 跨风格对比同页"
+                                    title="双击放大检视，按上下方向键可切换风格对比同页"
                                   >
                                     <span className="ws-cd-card-title" title={`${pageNo} ${card.heading || CARD_KIND_LABELS[card.kind] || card.kind}`}>
                                       {pageNo} {CARD_KIND_LABELS[card.kind] ?? card.kind}{card.heading ? ` · ${card.heading}` : ''}
@@ -2855,13 +3286,12 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                       {isActiveRun ? (
                                         <button
                                           type="button"
-                                          className="ws-cd-icon-btn"
-                                          data-tip="AI 重设计此页"
+                                          className="ws-cd-act-text"
                                           aria-label={`重设计第 ${index + 1} 页卡片`}
                                           disabled={busy || archived || isCardPending}
                                           onClick={() => handleRedesignCard(index, '')}
                                         >
-                                          {isCardRedesigning ? '…' : '✨'}
+                                          {isCardRedesigning ? '重做中…' : '重做这页'}
                                         </button>
                                       ) : null}
                                       <button
@@ -2872,7 +3302,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                         disabled={isCardPending}
                                         onClick={() => openLightbox(index, run.id)}
                                       >
-                                        ⤢
+                                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" /></svg>
                                       </button>
                                       <button
                                         type="button"
@@ -2882,7 +3312,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                         disabled={isCardPending || exportingCards}
                                         onClick={() => downloadRunCard(index, run, runPayload)}
                                       >
-                                        ↓
+                                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
                                       </button>
                                     </div>
                                   </div>
@@ -2898,7 +3328,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                       <div className="ws-cd-skel-line is-short" />
                                       <div className="ws-cd-skel-block" />
                                       <div className="ws-cd-skel-status">
-                                        {isCardActive ? `✨ 正在精绘第 ${index + 1} 页…` : `排队等待精绘（第 ${index + 1} 页）…`}
+                                        {isCardActive ? `正在精绘第 ${index + 1} 页…` : `排队等待精绘（第 ${index + 1} 页）…`}
                                       </div>
                                     </div>
                                   ) : (
@@ -2923,9 +3353,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                           const cdId = hit.getAttribute?.('data-cd-id') || 'root'
                                           setSelectedElId(cdId)
                                         }
-                                        if (inspectorTab === 'notes') {
-                                          setInspectorTab('properties')
-                                        }
+                                        setPanelMode('card')
                                         setInspectorOpen(true)
                                       }}
                                     >
@@ -2988,21 +3416,10 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                   </div>
                 ) : (
                   <>
-                    <div className="ws-cd-deck-label">
-                      <strong>{draft.title || article.title || '小红书画布'}</strong>
-                      <span>
-                        #{activeRunOrder} · {activeRun?.styleLabel || '当前风格'} · 共 {cards.length} 页 · 1080×1440
-                      </span>
-                      <button type="button" className="ws-link" style={{ fontSize: '12px' }} onClick={rebuildAllCardsHtml}>
-                        按兜底模板重排
-                      </button>
-                    </div>
-
                     <div
                       className={`ws-cd-artboard-stage is-${stageMode}`}
                       style={{
-                        gap: `${stageGap}px`,
-                        ...(stageMode === 'grid' ? { '--cd-cols': gridCols } : {}),
+                        ...(stageMode === 'grid' ? { '--cd-cols': gridCols } : { gap: `${stageGap}px` }),
                       }}
                       role="list"
                       aria-label="小红书卡片画布"
@@ -3041,7 +3458,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                           <div
                             key={index}
                             role="listitem"
-                            className={`ws-cd-card-unit ${isSelected ? 'is-selected' : ''} ${isCompactHead ? 'is-compact' : ''} ${isCardPending ? 'is-pending' : 'ws-cd-card-ready'}`}
+                            className={`ws-cd-card-unit ${isSelected ? 'is-selected' : ''} ${inspectorOpen && panelMode === 'card' && !isSelected && !isCardPending ? 'is-dimmed' : ''} ${isCompactHead ? 'is-compact' : ''} ${isCardPending ? 'is-pending' : 'ws-cd-card-ready'}`}
                             style={{ width: `${scaledW}px` }}
                           >
                             <div
@@ -3049,58 +3466,41 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                               onDoubleClick={() => {
                                 if (isCardPending) return
                                 setSelectedIndex(index)
-                                switchStageMode(stageMode === 'focus' ? 'row' : 'focus')
+                                openLightbox(index, activeRunId)
                               }}
-                              title="双击聚焦/恢复全览"
+                              title="双击放大检视"
                             >
                               <span className="ws-cd-card-title" title={`${pageNo} ${card.heading || CARD_KIND_LABELS[card.kind] || card.kind}`}>
-                                {pageNo} {CARD_KIND_LABELS[card.kind] ?? card.kind}{card.heading ? ` · ${card.heading}` : ''}
+                                <b className="ws-cd-card-no">{pageNo}</b> {card.heading || CARD_KIND_LABELS[card.kind] || card.kind}
                               </span>
                               <div className="ws-cd-card-actions">
                                 <button
                                   type="button"
-                                  className="ws-cd-icon-btn"
-                                  data-tip="AI 重设计此页"
-                                  aria-label={`重设计第 ${index + 1} 页卡片`}
+                                  className="ws-cd-act-text"
                                   disabled={busy || archived || isCardPending}
                                   onClick={() => handleRedesignCard(index, '')}
                                 >
-                                  {isCardRedesigning ? '…' : '✨'}
+                                  {isCardRedesigning ? '重做中…' : '重做这页'}
                                 </button>
                                 <button
                                   type="button"
                                   className="ws-cd-icon-btn"
-                                  data-tip="编辑此页属性"
-                                  aria-label={`选择第 ${index + 1} 页卡片`}
-                                  disabled={isCardPending}
-                                  onClick={() => {
-                                    setSelectedIndex(index)
-                                    setSelectedElId('root')
-                                    setInspectorTab('properties')
-                                    setInspectorOpen(true)
-                                  }}
-                                >
-                                  ⚙
-                                </button>
-                                <button
-                                  type="button"
-                                  className="ws-cd-icon-btn"
-                                  data-tip="放大预览"
-                                  aria-label={`放大第 ${index + 1} 页卡片`}
+                                  data-tip="放大"
+                                  aria-label={`放大第 ${index + 1} 页`}
                                   disabled={isCardPending}
                                   onClick={() => openLightbox(index, activeRunId)}
                                 >
-                                  ⤢
+                                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" /></svg>
                                 </button>
                                 <button
                                   type="button"
                                   className="ws-cd-icon-btn"
-                                  data-tip="下载图片"
-                                  aria-label={`下载第 ${index + 1} 页卡片`}
+                                  data-tip="下载"
+                                  aria-label={`下载第 ${index + 1} 页`}
                                   disabled={isCardPending || exportingCards}
                                   onClick={() => downloadOneCard(index)}
                                 >
-                                  ↓
+                                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
                                 </button>
                               </div>
                             </div>
@@ -3116,7 +3516,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                 <div className="ws-cd-skel-line is-short" />
                                 <div className="ws-cd-skel-block" />
                                 <div className="ws-cd-skel-status">
-                                  {isCardActive ? `✨ 正在精绘第 ${index + 1} 页…` : `排队等待精绘（第 ${index + 1} 页）…`}
+                                  {isCardActive ? `正在精绘第 ${index + 1} 页…` : `排队等待精绘（第 ${index + 1} 页）…`}
                                 </div>
                               </div>
                             ) : (
@@ -3137,9 +3537,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                     const cdId = hit.getAttribute?.('data-cd-id') || 'root'
                                     setSelectedElId(cdId)
                                   }
-                                  if (inspectorTab === 'notes') {
-                                    setInspectorTab('properties')
-                                  }
+                                  setPanelMode('card')
                                   setInspectorOpen(true)
                                 }}
                               >
@@ -3199,92 +3597,6 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                   </>
                 )}
               </div>
-
-              {/* 底部中央悬浮工具坞（对齐 Claude Design：选择 / 抓手 / 适配 / 设计想法与参考图） */}
-              <div className="ws-cd-dock-wrap">
-                {promptPopoverMounted ? (
-                  <div
-                    ref={promptPopoverRef}
-                    className={`ws-cd-floating-popover ws-cd-hud ws-cd-hud-scrollable${promptPopoverClosing ? ' is-closing' : ''}`}
-                    role="dialog"
-                    aria-label="设计想法与参考图"
-                  >
-                    <div className="ws-cd-floating-popover-head">
-                      <strong>✨ 整套设计想法与参考图</strong>
-                      <button
-                        type="button"
-                        className="ws-cd-icon-btn"
-                        title="关闭面板 (Esc)"
-                        aria-label="关闭设计想法面板"
-                        onClick={() => setPromptPopoverOpen(false)}
-                      >
-                        ×
-                      </button>
-                    </div>
-                    <div className="ws-cd-floating-popover-body">
-                      {renderPromptBar()}
-                    </div>
-                    <div className="ws-cd-floating-popover-foot">
-                      <span className="ws-muted ws-small">新生成会自动保留旧版本，可随时在「对比」视图上下比对</span>
-                      <button
-                        type="button"
-                        className="ws-btn is-primary"
-                        style={{ fontSize: '12px', padding: '5px 12px' }}
-                        disabled={busy || archived}
-                        onClick={() => {
-                          setPromptPopoverOpen(false)
-                          onGenerate('xhs', undefined, { dirty, record, draft, runId: activeRunId, designPrompt, referenceImages: deckRefImages })
-                        }}
-                      >
-                        ✨ 按此风格新生成一套
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-
-                <div className="ws-cd-dock ws-cd-hud" role="toolbar" aria-label="画布工具栏">
-                  <button
-                    type="button"
-                    className={`ws-cd-dock-btn ${canvasTool === 'select' && !spacePressed ? 'is-on' : ''}`}
-                    title="选择与编辑元素 (V) · 拖动画布空白处也可平移"
-                    onClick={() => setCanvasTool('select')}
-                  >
-                    ↖ 选择
-                  </button>
-                  <button
-                    type="button"
-                    className={`ws-cd-dock-btn ${canvasTool === 'hand' || spacePressed ? 'is-on' : ''}`}
-                    title="抓手工具：拖动画布任意位置平移 (H 或按住空格)"
-                    onClick={() => setCanvasTool('hand')}
-                  >
-                    ✋ 拖拽画布
-                  </button>
-                  <span className="ws-cd-zoom-divider" />
-                  <button
-                    type="button"
-                    className="ws-cd-dock-btn"
-                    title="居中适配全览 (0)"
-                    onClick={() => fitCanvas(stageMode, null, { animate: true })}
-                  >
-                    ⊡ 适配
-                  </button>
-                  <span className="ws-cd-zoom-divider" />
-                  <button
-                    ref={promptTriggerRef}
-                    type="button"
-                    className={`ws-cd-dock-btn is-ask ${promptPopoverOpen ? 'is-on' : ''}`}
-                    aria-expanded={promptPopoverOpen}
-                    onClick={() => setPromptPopoverOpen(v => !v)}
-                  >
-                    ✨ 设计想法 & 参考图
-                    {(deckRefImages.length > 0 || designPrompt.trim()) ? (
-                      <span className="ws-cd-dock-badge">
-                        {deckRefImages.length > 0 ? `图${deckRefImages.length}` : '已设'}
-                      </span>
-                    ) : null}
-                  </button>
-                </div>
-              </div>
             </>
           )}
         </div>
@@ -3292,1214 +3604,987 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
       {record && draft ? (
         <div className={`ws-cd-inspector-shell${inspectorOpen ? '' : ' is-collapsed'}`} aria-hidden={!inspectorOpen || undefined} inert={!inspectorOpen ? '' : undefined}>
-        <aside className="ws-cd-inspector is-docked" aria-label="画布属性与代码检查器">
-          <SlidingTabs activeKey={inspectorTab} className="ws-cd-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspectorTab === 'properties'}
-              className={`ws-cd-tab ${inspectorTab === 'properties' ? 'is-on' : ''}`}
-              onClick={() => setInspectorTab('properties')}
-            >
-              Properties
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspectorTab === 'code'}
-              className={`ws-cd-tab ${inspectorTab === 'code' ? 'is-on' : ''}`}
-              onClick={() => setInspectorTab('code')}
-            >
-              Code
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspectorTab === 'tweaks'}
-              className={`ws-cd-tab ${inspectorTab === 'tweaks' ? 'is-on' : ''}`}
-              onClick={() => setInspectorTab('tweaks')}
-            >
-              Tweaks
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspectorTab === 'notes'}
-              className={`ws-cd-tab ${inspectorTab === 'notes' ? 'is-on' : ''}`}
-              onClick={() => setInspectorTab('notes')}
-            >
-              笔记文案
-            </button>
-            <span className="ws-grow" />
-            <button
-              type="button"
-              className="ws-cd-icon-btn"
-              title="收起右侧检查器"
-              aria-label="收起右侧检查器"
-              onClick={() => setInspectorOpen(false)}
-            >
-              ×
-            </button>
-          </SlidingTabs>
+        {(() => {
+          const svg = { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' }
+          const chevronIcon = <svg {...svg} className="ws-xe-fold-chevron"><path d="m9 6 6 6-6 6" /></svg>
+          const closeIcon = <svg {...svg} width={16} height={16}><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+          const minusIcon = <svg {...svg}><path d="M5 12h14" /></svg>
+          const plusIcon = <svg {...svg}><path d="M12 5v14" /><path d="M5 12h14" /></svg>
+          const imageIcon = <svg {...svg}><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="m21 16-5-5-9 9" /></svg>
+          const cropIcon = <svg {...svg}><path d="M6 2v14a2 2 0 0 0 2 2h14" /><path d="M18 22V8a2 2 0 0 0-2-2H2" /></svg>
+          const fold = (label, body, { inline = false, aside = null } = {}) => (
+            <details key={label} className={`ws-xe-fold${inline ? ' is-inline' : ''}`}>
+              <summary>
+                <span>{label}</span>
+                <span className="ws-xe-fold-aside">{aside}{chevronIcon}</span>
+              </summary>
+              <div className="ws-xe-fold-body">{body}</div>
+            </details>
+          )
 
-            <div className="ws-cd-inspector-body ws-view-enter" key={inspectorTab}>
-              {inspectorTab === 'properties' && selectedCard ? (
-                <>
-                  <div className="ws-cd-tree-section">
-                    <div className="ws-cd-tree-head">
-                      <span>图层结构 (Layers)</span>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                        {collapsedTreeIds.size > 0 ? (
-                          <button
-                            type="button"
-                            className="ws-link"
-                            style={{ fontSize: '11px' }}
-                            onClick={() => setCollapsedTreeIds(new Set())}
-                          >
-                            展开全部
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          className="ws-link"
-                          style={{ fontSize: '11px' }}
-                          onClick={() => setTallTree(v => !v)}
-                        >
-                          {tallTree ? '收起高度' : '展开大图层'}
-                        </button>
-                      </div>
-                    </div>
-                    <div
-                      ref={treeWrapRef}
-                      className={`ws-cd-tree-wrap ${tallTree ? 'is-tall' : ''}`}
-                      aria-label="DOM 图层树"
-                    >
-                      {renderLayerTreeNodes(
-                        layerTree,
-                        selectedElId,
-                        id => setSelectedElId(id),
-                        collapsedTreeIds,
-                        id => setCollapsedTreeIds(prev => {
-                          const next = new Set(prev)
-                          if (next.has(id)) next.delete(id)
-                          else next.add(id)
-                          return next
-                        }),
-                      )}
-                    </div>
+          // 选中整页、或还没读到元素时按整页处理
+          const elKind = selectedElId === 'root' || !inspector ? 'page' : inspector.kind
+          const mode = elKind === 'text' ? 'text'
+            : elKind === 'slot' || elKind === 'image' ? 'image'
+              : elKind === 'page' ? 'page'
+                : 'box'
+          const subLine = {
+            text: '选中的是一段文字',
+            image: '选中的是截图位',
+            box: '选中的是一组元素',
+            page: '选中的是整页',
+          }[mode]
+          const st = inspector?.styles
+
+          const applyTextPreset = id => {
+            const preset = TEXT_STYLE_PRESETS.find(p => p.id === id)
+            if (!preset || preset.id === 'custom') return
+            const patch = { fontSize: preset.fontSize, fontWeight: preset.fontWeight, lineHeight: preset.lineHeight }
+            if (preset.fontFamily) patch.fontFamily = preset.fontFamily
+            mutateSelectedElement({ type: 'style', styles: patch })
+          }
+          const setStyle = styles => mutateSelectedElement({ type: 'style', styles })
+          const fontPx = Number.parseFloat(st?.fontSize) || 0
+          const stepFont = delta => setStyle({ fontSize: `${Math.min(120, Math.max(12, Math.round(fontPx + delta)))}px` })
+
+          const rows = {
+            textStyle: () => (
+              <div className="ws-cd-prop-row" key="textStyle">
+                <span>文字样式</span>
+                <select aria-label="文字样式" defaultValue="custom" onChange={e => applyTextPreset(e.target.value)}>
+                  {TEXT_STYLE_PRESETS.map(p => (
+                    <option key={p.id} value={p.id}>{p.label}</option>
+                  ))}
+                </select>
+              </div>
+            ),
+            font: () => (
+              <div className="ws-cd-prop-row" key="font">
+                <span>字体</span>
+                <select
+                  aria-label="字体"
+                  value={
+                    st.fontFamily.includes('Serif') || st.fontFamily.includes('Song')
+                      ? 'serif'
+                      : st.fontFamily.includes('Mono')
+                        ? 'mono'
+                        : st.fontFamily.includes('PingFang')
+                          ? 'pingfang'
+                          : 'noto'
+                  }
+                  onChange={e => setStyle({ fontFamily: FONT_FAMILIES[e.target.value] })}
+                >
+                  <option value="noto">思源黑体</option>
+                  <option value="pingfang">苹方</option>
+                  <option value="serif">思源宋体</option>
+                  <option value="mono">等宽字体</option>
+                </select>
+              </div>
+            ),
+            weight: () => (
+              <div className="ws-cd-prop-row" key="weight">
+                <span>粗细</span>
+                {weightSelect()}
+              </div>
+            ),
+            size: () => (
+              <div className="ws-cd-prop-row" key="size">
+                <span>字号</span>
+                {fontStepper()}
+              </div>
+            ),
+            spacing: () => (
+              <div className="ws-cd-prop-row" key="spacing">
+                <span>行距 / 字距</span>
+                <div className="ws-cd-prop-pair">
+                  <input type="text" aria-label="行距" title="行距" placeholder="行距 1.4" value={st.lineHeight} onChange={e => setStyle({ lineHeight: e.target.value })} />
+                  <input type="text" aria-label="字距" title="字距" placeholder="字距 normal" value={st.letterSpacing} onChange={e => setStyle({ letterSpacing: e.target.value })} />
+                </div>
+              </div>
+            ),
+            color: () => (
+              <div className="ws-cd-prop-row" key="color">
+                <span>颜色</span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div className="ws-cd-color-row">
+                    <input
+                      type="color"
+                      aria-label="文字颜色"
+                      className="ws-cd-color-swatch"
+                      value={/^#[0-9A-F]{6}$/i.test(st.color) ? st.color : '#0A0A0A'}
+                      onChange={e => setStyle({ color: e.target.value })}
+                    />
+                    <input type="text" aria-label="文字颜色值" value={st.color} onChange={e => setStyle({ color: e.target.value })} />
                   </div>
-
-                  <div className="ws-cd-sec">
-                    <div className="ws-cd-sec-head">
-                      <span>第 {safeSelected + 1} 页版式与组件</span>
+                  <div className="ws-cd-swatches">
+                    {QUICK_TEXT_COLORS.map(hex => (
                       <button
+                        key={hex}
                         type="button"
-                        className="ws-link"
-                        onClick={() => rebuildCardHtml(safeSelected)}
-                      >
-                        按版式重排 HTML
-                      </button>
-                    </div>
-                    <div className="ws-cd-prop-row">
-                      <span>页面版式</span>
-                      <select
-                        aria-label="页面版式"
-                        value={selectedCard.kind}
-                        disabled={safeSelected === 0}
-                        onChange={event => {
-                          const nextKind = event.target.value
-                          const nextCard = { ...selectedCard, kind: nextKind }
-                          rebuildCardHtml(safeSelected, nextCard)
-                        }}
-                      >
-                        {kindOptions.map(k => (
-                          <option key={k} value={k}>{CARD_KIND_LABELS[k] ?? k}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                      <button type="button" className="ws-btn" style={{ fontSize: '11px', padding: '4px 8px' }} onClick={() => mutateSelectedElement({ type: 'insert-element', preset: 'text' })}>+ 文本</button>
-                      <button type="button" className="ws-btn" style={{ fontSize: '11px', padding: '4px 8px' }} onClick={() => mutateSelectedElement({ type: 'insert-element', preset: 'pill' })}>+ 胶囊</button>
-                      <button type="button" className="ws-btn" style={{ fontSize: '11px', padding: '4px 8px' }} onClick={() => mutateSelectedElement({ type: 'insert-element', preset: 'slot' })}>+ 截图位</button>
-                      <button type="button" className="ws-btn" style={{ fontSize: '11px', padding: '4px 8px' }} onClick={() => mutateSelectedElement({ type: 'insert-element', preset: 'callout' })}>+ 结论框</button>
-                      {selectedElId !== 'root' ? (
-                        <button
-                          type="button"
-                          className="ws-btn"
-                          style={{ fontSize: '11px', padding: '4px 8px', color: 'var(--bad)' }}
-                          onClick={() => mutateSelectedElement({ type: 'delete-element' })}
-                        >
-                          删除元素
-                        </button>
-                      ) : null}
-                    </div>
-                    <div className="ws-cd-redesign-box">
-                      <span className="ws-muted" style={{ fontSize: '11px' }}>只重设计第 {safeSelected + 1} 页（其他页的未保存修改不受影响；若本页有未保存修改会先提示确认）</span>
-                      <div className="ws-cd-redesign-row">
-                        <input
-                          type="text"
-                          aria-label="单页重设计想法"
-                          maxLength={DERIVE_LIMITS.xhs.designPrompt}
-                          placeholder="输入想法或直接粘贴参考图，如：改成左右对比表…"
-                          value={cardPrompt}
-                          disabled={busy || archived}
-                          onChange={e => setCardPrompt(e.target.value)}
-                          onPaste={event => {
-                            const files = extractClipboardImageFiles(event)
-                            if (files.length) {
-                              event.preventDefault()
-                              void appendRefImages(files, { max: 2, currentCount: cardRefImages.length, setter: setCardRefImages, label: '单页重设计' })
-                            }
-                          }}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault()
-                              handleRedesignCard(safeSelected, cardPrompt, cardRefImages)
-                            }
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="ws-btn is-primary"
-                          style={{ fontSize: '11px', padding: '5px 10px', whiteSpace: 'nowrap' }}
-                          disabled={busy || archived}
-                          onClick={() => handleRedesignCard(safeSelected, cardPrompt, cardRefImages)}
-                        >
-                          {pending === `derive/xhs/card/${safeSelected}` ? '重设计中…' : '✨ 重设计此页'}
-                        </button>
-                      </div>
-                      <div className="ws-cd-redesign-tools">
-                        <input
-                          ref={cardRefInputRef}
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp"
-                          multiple
-                          hidden
-                          onChange={event => {
-                            const files = event.target.files
-                            void appendRefImages(files, { max: 2, currentCount: cardRefImages.length, setter: setCardRefImages, label: '单页重设计' })
-                            event.target.value = ''
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="ws-btn"
-                          style={{ fontSize: '11px', padding: '3px 8px' }}
-                          disabled={busy || archived || cardRefImages.length >= 2}
-                          onClick={() => cardRefInputRef.current?.click()}
-                          title="上传本页参考图（最多 2 张，也可在上方输入框直接粘贴截图）"
-                        >
-                          🖼 传参考图{cardRefImages.length > 0 ? ` (${cardRefImages.length}/2)` : ''}
-                        </button>
-                        {cardRefImages.length > 0 ? (
-                          <button
-                            type="button"
-                            className="ws-link"
-                            style={{ fontSize: '11px' }}
-                            disabled={busy}
-                            onClick={() => setCardRefImages([])}
-                          >
-                            清空
-                          </button>
-                        ) : (
-                          <span className="ws-muted" style={{ fontSize: '11px' }}>支持上传或粘贴截图模仿版式</span>
-                        )}
-                      </div>
-                      {cardRefImages.length > 0 ? (
-                        <>
-                          <div className="ws-cd-ref-strip is-compact" aria-label="已上传的单页重设计参考图">
-                            {cardRefImages.map((src, idx) => (
-                              <div key={`${idx}-${src.slice(-16)}`} className="ws-cd-ref-thumb">
-                                <img src={src} alt={`单页参考图 ${idx + 1}`} />
-                                <button
-                                  type="button"
-                                  className="ws-cd-ref-remove"
-                                  aria-label={`移除第 ${idx + 1} 张单页参考图`}
-                                  disabled={busy}
-                                  onClick={() => setCardRefImages(prev => prev.filter((_, i) => i !== idx))}
-                                >
-                                  ×
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                          {modelSupportsImages === false ? (
-                            <span className="ws-cd-vision-hint is-warn">
-                              ⚠ 当前模型不支持识图，重设计时将忽略参考图（请切换多模态模型）
-                            </span>
-                          ) : null}
-                        </>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  {inspector ? (
-                    <>
-                      <div className="ws-cd-sec">
-                        <div className="ws-cd-sec-head">
-                          <span>Text</span>
-                          <span className="ws-muted" style={{ fontWeight: 400 }}>{inspector.tagName}</span>
-                        </div>
-
-                        {inspector.kind === 'text' ? (
-                          <div className="ws-cd-prop-row">
-                            <span>Content</span>
-                            <textarea
-                              rows={2}
-                              aria-label="选中元素文本内容"
-                              value={inspector.text}
-                              onChange={e => mutateSelectedElement({ type: 'text', value: e.target.value })}
-                            />
-                          </div>
-                        ) : null}
-
-                        <div className="ws-cd-prop-row">
-                          <span>Text style</span>
-                          <select
-                            defaultValue="custom"
-                            onChange={e => {
-                              const preset = TEXT_STYLE_PRESETS.find(p => p.id === e.target.value)
-                              if (preset && preset.id !== 'custom') {
-                                const patch = {
-                                  fontSize: preset.fontSize,
-                                  fontWeight: preset.fontWeight,
-                                  lineHeight: preset.lineHeight,
-                                }
-                                if (preset.fontFamily) patch.fontFamily = preset.fontFamily
-                                mutateSelectedElement({ type: 'style', styles: patch })
-                              }
-                            }}
-                          >
-                            {TEXT_STYLE_PRESETS.map(p => (
-                              <option key={p.id} value={p.id}>{p.label}</option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div className="ws-cd-prop-row">
-                          <span>Font</span>
-                          <select
-                            value={
-                              inspector.styles.fontFamily.includes('Serif') || inspector.styles.fontFamily.includes('Song')
-                                ? 'serif'
-                                : inspector.styles.fontFamily.includes('Mono')
-                                  ? 'mono'
-                                  : inspector.styles.fontFamily.includes('PingFang')
-                                    ? 'pingfang'
-                                    : 'noto'
-                            }
-                            onChange={e => mutateSelectedElement({ type: 'style', styles: { fontFamily: FONT_FAMILIES[e.target.value] } })}
-                          >
-                            <option value="noto">Noto Sans SC</option>
-                            <option value="pingfang">PingFang SC</option>
-                            <option value="serif">Noto Serif SC (宋体)</option>
-                            <option value="mono">JetBrains Mono</option>
-                          </select>
-                        </div>
-
-                        <div className="ws-cd-prop-row">
-                          <span>Weight</span>
-                          <select
-                            value={inspector.styles.fontWeight}
-                            onChange={e => mutateSelectedElement({ type: 'style', styles: { fontWeight: e.target.value } })}
-                          >
-                            <option value="400">Regular (400)</option>
-                            <option value="500">Medium (500)</option>
-                            <option value="600">SemiBold (600)</option>
-                            <option value="700">Bold (700)</option>
-                            <option value="800">ExtraBold (800)</option>
-                            <option value="900">Black (900)</option>
-                          </select>
-                        </div>
-
-                        <div className="ws-cd-prop-row">
-                          <span>Size (px)</span>
-                          <input
-                            type="number"
-                            min={12}
-                            max={120}
-                            value={inspector.styles.fontSize}
-                            onChange={e => mutateSelectedElement({ type: 'style', styles: { fontSize: `${e.target.value}px` } })}
-                          />
-                        </div>
-
-                        <div className="ws-cd-prop-row">
-                          <span>Spacing</span>
-                          <div className="ws-cd-prop-pair">
-                            <input
-                              type="text"
-                              title="行高 Line Height"
-                              placeholder="行高 1.4"
-                              value={inspector.styles.lineHeight}
-                              onChange={e => mutateSelectedElement({ type: 'style', styles: { lineHeight: e.target.value } })}
-                            />
-                            <input
-                              type="text"
-                              title="字距 Letter Spacing"
-                              placeholder="字距 normal"
-                              value={inspector.styles.letterSpacing}
-                              onChange={e => mutateSelectedElement({ type: 'style', styles: { letterSpacing: e.target.value } })}
-                            />
-                          </div>
-                        </div>
-
-                        <div className="ws-cd-prop-row">
-                          <span>Color</span>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                            <div className="ws-cd-color-row">
-                              <input
-                                type="color"
-                                className="ws-cd-color-swatch"
-                                value={/^#[0-9A-F]{6}$/i.test(inspector.styles.color) ? inspector.styles.color : '#0A0A0A'}
-                                onChange={e => mutateSelectedElement({ type: 'style', styles: { color: e.target.value } })}
-                              />
-                              <input
-                                type="text"
-                                value={inspector.styles.color}
-                                onChange={e => mutateSelectedElement({ type: 'style', styles: { color: e.target.value } })}
-                              />
-                            </div>
-                            <div className="ws-cd-swatches">
-                              {QUICK_TEXT_COLORS.map(hex => (
-                                <button
-                                  key={hex}
-                                  type="button"
-                                  className={`ws-cd-dot ${inspector.styles.color.toUpperCase() === hex ? 'is-on' : ''}`}
-                                  style={{ background: hex }}
-                                  title={hex}
-                                  onClick={() => mutateSelectedElement({ type: 'style', styles: { color: hex } })}
-                                />
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="ws-cd-prop-row">
-                          <span>Align</span>
-                          <SlidingTabs activeKey={inspector.styles.textAlign} className="ws-cd-seg">
-                            {[
-                              { id: 'left', label: '左' },
-                              { id: 'center', label: '中' },
-                              { id: 'right', label: '右' },
-                              { id: 'justify', label: '两端' },
-                            ].map(al => (
-                              <button
-                                key={al.id}
-                                type="button"
-                                className={inspector.styles.textAlign === al.id ? 'is-on' : ''}
-                                onClick={() => mutateSelectedElement({ type: 'style', styles: { textAlign: al.id } })}
-                              >
-                                {al.label}
-                              </button>
-                            ))}
-                          </SlidingTabs>
-                        </div>
-                      </div>
-
-                      <div className="ws-cd-sec">
-                        <div className="ws-cd-sec-head"><span>Size</span></div>
-                        <div className="ws-cd-prop-row">
-                          <span>Width</span>
-                          <div className="ws-cd-prop-pair">
-                            <input
-                              type="text"
-                              value={inspector.styles.width}
-                              onChange={e => mutateSelectedElement({ type: 'style', styles: { width: e.target.value } })}
-                            />
-                            <select
-                              value={inspector.styles.widthMode}
-                              onChange={e => mutateSelectedElement({ type: 'size-mode', axis: 'width', mode: e.target.value, value: inspector.styles.width })}
-                            >
-                              <option value="hug">Hug</option>
-                              <option value="fill">Fill (100%)</option>
-                              <option value="fixed">Fixed</option>
-                            </select>
-                          </div>
-                        </div>
-
-                        <div className="ws-cd-prop-row">
-                          <span>Height</span>
-                          <div className="ws-cd-prop-pair">
-                            <input
-                              type="text"
-                              value={inspector.styles.height}
-                              onChange={e => mutateSelectedElement({ type: 'style', styles: { height: e.target.value } })}
-                            />
-                            <select
-                              value={inspector.styles.heightMode}
-                              onChange={e => mutateSelectedElement({ type: 'size-mode', axis: 'height', mode: e.target.value, value: inspector.styles.height })}
-                            >
-                              <option value="hug">Hug</option>
-                              <option value="fill">Fill (100%)</option>
-                              <option value="fixed">Fixed</option>
-                            </select>
-                          </div>
-                        </div>
-
-                        <div className="ws-cd-prop-row">
-                          <span>Grow</span>
-                          <select
-                            value={String(inspector.styles.flexGrow || '0')}
-                            onChange={e => mutateSelectedElement({ type: 'style', styles: { flexGrow: e.target.value, flex: e.target.value === '1' ? '1' : '' } })}
-                          >
-                            <option value="0">0 (按内容高度)</option>
-                            <option value="1">1 (自动纵向撑满防留白)</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      <div className="ws-cd-sec">
-                        <div className="ws-cd-sec-head"><span>Layout</span></div>
-                        <div className="ws-cd-prop-row">
-                          <span>Padding</span>
-                          <input
-                            type="text"
-                            placeholder="如 24px 28px"
-                            value={inspector.styles.padding}
-                            onChange={e => mutateSelectedElement({ type: 'style', styles: { padding: e.target.value } })}
-                          />
-                        </div>
-                        <div className="ws-cd-prop-row">
-                          <span>Gap</span>
-                          <input
-                            type="text"
-                            placeholder="如 16px"
-                            value={inspector.styles.gap}
-                            onChange={e => mutateSelectedElement({ type: 'style', styles: { gap: e.target.value } })}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="ws-cd-sec">
-                        <div className="ws-cd-sec-head"><span>Appearance</span></div>
-                        <div className="ws-cd-prop-row">
-                          <span>Fill</span>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                            <div className="ws-cd-color-row">
-                              <input
-                                type="color"
-                                className="ws-cd-color-swatch"
-                                value={/^#[0-9A-F]{6}$/i.test(inspector.styles.backgroundColor) ? inspector.styles.backgroundColor : '#FFFFFF'}
-                                onChange={e => mutateSelectedElement({ type: 'style', styles: { backgroundColor: e.target.value } })}
-                              />
-                              <input
-                                type="text"
-                                placeholder="None"
-                                value={inspector.styles.backgroundColor || 'None'}
-                                onChange={e => {
-                                  const v = e.target.value.trim()
-                                  mutateSelectedElement({ type: 'style', styles: { backgroundColor: v === 'None' ? 'transparent' : v } })
-                                }}
-                              />
-                              <button
-                                type="button"
-                                className="ws-link"
-                                onClick={() => mutateSelectedElement({ type: 'style', styles: { backgroundColor: 'transparent' } })}
-                              >
-                                None
-                              </button>
-                            </div>
-                            <div className="ws-cd-swatches">
-                              {QUICK_FILL_COLORS.map(hex => (
-                                <button
-                                  key={hex}
-                                  type="button"
-                                  className={`ws-cd-dot ${inspector.styles.backgroundColor.toUpperCase() === hex ? 'is-on' : ''}`}
-                                  style={{ background: hex }}
-                                  title={hex}
-                                  onClick={() => mutateSelectedElement({ type: 'style', styles: { backgroundColor: hex } })}
-                                />
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="ws-cd-prop-row">
-                          <span>Opacity</span>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <input
-                              type="range"
-                              min={0}
-                              max={100}
-                              value={inspector.styles.opacity}
-                              onChange={e => mutateSelectedElement({ type: 'style', styles: { opacity: String(Number(e.target.value) / 100) } })}
-                            />
-                            <span style={{ minWidth: '36px', textAlign: 'right' }}>{inspector.styles.opacity}%</span>
-                          </div>
-                        </div>
-
-                        <div className="ws-cd-prop-row">
-                          <span>Radius (px)</span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={120}
-                            value={inspector.styles.borderRadius}
-                            onChange={e => mutateSelectedElement({ type: 'style', styles: { borderRadius: `${e.target.value}px` } })}
-                          />
-                        </div>
-                      </div>
-                    </>
-                  ) : null}
-
-                  <div className="ws-cd-sec">
-                    <div className="ws-cd-sec-head">
-                      <span>配图 / 截图位嵌入</span>
-                      {selectedCard.imageUrl || inspector?.imageSrc ? (
-                        <button
-                          type="button"
-                          className="ws-link"
-                          onClick={() => applyImageToCard('')}
-                        >
-                          移除配图
-                        </button>
-                      ) : null}
-                    </div>
-                    {articleImages.length > 0 ? (
-                      <div className="ws-derive-img-options">
-                        {articleImages.map((img, idx) => {
-                          const active = selectedCard.imageUrl === img.url || inspector?.imageSrc === img.url
-                          return (
-                            <button
-                              key={`${img.url}-${idx}`}
-                              type="button"
-                              className={`ws-derive-img-btn ${active ? 'is-on' : ''}`}
-                              title={img.caption || img.url}
-                              onClick={() => applyImageToCard(active ? '' : img.url, img.caption)}
-                            >
-                              <img src={apiUrl(img.url)} alt={img.caption || '文章配图'} />
-                              <span>{img.caption || (img.kind === 'cover' ? '文章封面' : '文内配图')}</span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    ) : null}
-                    <div className="ws-derive-img-actions">
-                      <input
-                        ref={imageInputRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,image/gif"
-                        hidden
-                        onChange={handleLocalImageSelect}
+                        className={`ws-cd-dot ${st.color.toUpperCase() === hex ? 'is-on' : ''}`}
+                        style={{ background: hex }}
+                        title={hex}
+                        aria-label={`文字颜色 ${hex}`}
+                        onClick={() => setStyle({ color: hex })}
                       />
-                      <button type="button" className="ws-btn" onClick={() => imageInputRef.current?.click()}>
-                        上传本地截图
-                      </button>
-                      <span className="ws-derive-img-status">
-                        {selectedCard.imageUrl ? '已绑定配图（可直接在画布上按住图片左右拖拽）' : '点击画布截图位或上方图片一键嵌入'}
-                      </span>
-                    </div>
-
-                    {selectedCard.imageUrl || inspector?.imageSrc ? (() => {
-                      const activeImageSrc = inspector?.imageSrc || selectedCard.imageUrl || ''
-                      const activeFraming = inspector?.imageFraming || selectedCard.imageFraming || {
-                        fit: 'cover',
-                        posX: 50,
-                        posY: 50,
-                        zoom: 100,
-                        panX: 0,
-                        panY: 0,
-                      }
-                      return (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '6px', paddingTop: '10px', borderTop: '1px dashed var(--line)' }}>
-                          <div className="ws-cd-sec-head">
-                            <span>插图构图与剪裁</span>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              {activeImageSrc ? (
-                                <button
-                                  type="button"
-                                  className="ws-btn is-primary"
-                                  style={{ fontSize: '11px', padding: '2px 9px', minHeight: '24px' }}
-                                  onClick={() => setCropImageSrc(apiUrl(activeImageSrc))}
-                                >
-                                  ✂️ 剪裁图片
-                                </button>
-                              ) : null}
-                              <button
-                                type="button"
-                                className="ws-link"
-                                onClick={() => updateCardImageFraming({ fit: 'cover', posX: 50, posY: 50, zoom: 100, panX: 0, panY: 0 })}
-                              >
-                                重置居中
-                              </button>
-                            </div>
-                          </div>
-
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
-                            <button
-                              type="button"
-                              className="ws-btn"
-                              style={{ fontSize: '11px', padding: '3px 8px' }}
-                              onClick={() => updateCardImageFraming({ fit: 'cover', posX: 0, panX: 0 })}
-                            >
-                              露最左 (0%)
-                            </button>
-                            <button
-                              type="button"
-                              className="ws-btn"
-                              style={{ fontSize: '11px', padding: '3px 8px' }}
-                              onClick={() => updateCardImageFraming({ fit: 'cover', posX: 50, panX: 0 })}
-                            >
-                              居中 (50%)
-                            </button>
-                            <button
-                              type="button"
-                              className="ws-btn"
-                              style={{ fontSize: '11px', padding: '3px 8px' }}
-                              onClick={() => updateCardImageFraming({ fit: 'cover', posX: 85, panX: 0 })}
-                            >
-                              往左拉·露右侧人物 (85%)
-                            </button>
-                            <button
-                              type="button"
-                              className="ws-btn"
-                              style={{ fontSize: '11px', padding: '3px 8px' }}
-                              onClick={() => updateCardImageFraming({ fit: 'cover', posX: 100, panX: 0 })}
-                            >
-                              露最右 (100%)
-                            </button>
-                            <button
-                              type="button"
-                              className="ws-btn"
-                              style={{ fontSize: '11px', padding: '3px 8px' }}
-                              onClick={() => updateCardImageFraming({ fit: 'contain', zoom: 100, panX: 0, panY: 0 })}
-                            >
-                              完整不裁切
-                            </button>
-                          </div>
-
-                          <div className="ws-cd-prop-row">
-                            <span>裁切模式</span>
-                            <select
-                              aria-label="插图裁切模式"
-                              value={activeFraming.fit}
-                              onChange={e => updateCardImageFraming({ fit: e.target.value })}
-                            >
-                              <option value="cover">填满框体 (Cover · 可左右拉动露人像)</option>
-                              <option value="contain">完整显示全图 (Contain · 不裁切)</option>
-                              <option value="fill">拉伸铺满 (Fill)</option>
-                            </select>
-                          </div>
-
-                          <div className="ws-cd-prop-row">
-                            <span>左右焦点</span>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <input
-                                type="range"
-                                aria-label="插图左右位置"
-                                min={0}
-                                max={100}
-                                value={activeFraming.posX}
-                                onChange={e => updateCardImageFraming({ posX: Number(e.target.value) })}
-                              />
-                              <span style={{ minWidth: '40px', textAlign: 'right' }}>{activeFraming.posX}%</span>
-                            </div>
-                          </div>
-
-                          <div className="ws-cd-prop-row">
-                            <span>上下焦点</span>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <input
-                                type="range"
-                                aria-label="插图上下位置"
-                                min={0}
-                                max={100}
-                                value={activeFraming.posY}
-                                onChange={e => updateCardImageFraming({ posY: Number(e.target.value) })}
-                              />
-                              <span style={{ minWidth: '40px', textAlign: 'right' }}>{activeFraming.posY}%</span>
-                            </div>
-                          </div>
-
-                          <div className="ws-cd-prop-row">
-                            <span>画面缩放</span>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <input
-                                type="range"
-                                aria-label="插图缩放比例"
-                                min={60}
-                                max={200}
-                                step={5}
-                                value={activeFraming.zoom}
-                                onChange={e => updateCardImageFraming({ zoom: Number(e.target.value) })}
-                              />
-                              <span style={{ minWidth: '40px', textAlign: 'right' }}>{activeFraming.zoom}%</span>
-                            </div>
-                          </div>
-
-                          <div className="ws-cd-prop-row">
-                            <span>水平平移</span>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <input
-                                type="range"
-                                aria-label="插图水平平移像素"
-                                min={-300}
-                                max={300}
-                                step={4}
-                                value={activeFraming.panX}
-                                onChange={e => updateCardImageFraming({ panX: Number(e.target.value) })}
-                              />
-                              <span style={{ minWidth: '46px', textAlign: 'right' }}>{activeFraming.panX}px</span>
-                            </div>
-                          </div>
-
-                          <div className="ws-cd-prop-row">
-                            <span>垂直平移</span>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <input
-                                type="range"
-                                aria-label="插图垂直平移像素"
-                                min={-300}
-                                max={300}
-                                step={4}
-                                value={activeFraming.panY}
-                                onChange={e => updateCardImageFraming({ panY: Number(e.target.value) })}
-                              />
-                              <span style={{ minWidth: '46px', textAlign: 'right' }}>{activeFraming.panY}px</span>
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    })() : null}
+                    ))}
                   </div>
-
-                  <details className="ws-cd-sec" open>
-                    <summary style={{ cursor: 'pointer', fontSize: '12px', fontWeight: 700, color: 'var(--ink)' }}>
-                      结构化文案表单（修改后可一键重排画布）
-                    </summary>
-                    <div className="ws-derive-xhs-editor" style={{ marginTop: '10px' }}>
-                      <label className="ws-field">
-                        <span>
-                          顶部角标
-                          <em className={`ws-derive-count ${charCount(selectedCard.badge ?? '') > badgeMax ? 'is-over' : ''}`}>
-                            {charCount(selectedCard.badge ?? '')} / {badgeMax}
-                          </em>
-                        </span>
-                        <input
-                          type="text"
-                          value={selectedCard.badge ?? ''}
-                          onChange={event => rebuildCardHtml(safeSelected, { ...selectedCard, badge: event.target.value })}
-                        />
-                      </label>
-
-                      <label className="ws-field">
-                        <span>
-                          卡片标题{selectedCard.kind === 'quote' ? '（可选）' : ''}
-                          <em className={`ws-derive-count ${charCount(selectedCard.heading) > DERIVE_LIMITS.xhs.heading ? 'is-over' : ''}`}>
-                            {charCount(selectedCard.heading)} / {DERIVE_LIMITS.xhs.heading}
-                          </em>
-                        </span>
-                        <input
-                          type="text"
-                          value={selectedCard.heading}
-                          onChange={event => rebuildCardHtml(safeSelected, { ...selectedCard, heading: event.target.value })}
-                        />
-                      </label>
-
-                      <label className="ws-field">
-                        <span>
-                          高光句 / 核心高亮（可选）
-                          <em className={`ws-derive-count ${charCount(selectedCard.accent ?? '') > accentMax ? 'is-over' : ''}`}>
-                            {charCount(selectedCard.accent ?? '')} / {accentMax}
-                          </em>
-                        </span>
-                        <input
-                          type="text"
-                          value={selectedCard.accent ?? ''}
-                          onChange={event => rebuildCardHtml(safeSelected, { ...selectedCard, accent: event.target.value })}
-                        />
-                      </label>
-
-                      {selectedCard.kind === 'cover' ? (
-                        <div className="ws-derive-tags-wrap">
-                          <div className="ws-derive-lines-head">
-                            <span>封面胶囊标签（最多 {coverTagMax} 个）</span>
-                            <span className="ws-derive-count">{(selectedCard.tags ?? []).length} / {coverTagMax}</span>
-                          </div>
-                          {(selectedCard.tags ?? []).length > 0 ? (
-                            <div className="ws-derive-tag-chips">
-                              {(selectedCard.tags ?? []).map(tag => (
-                                <span className="ws-derive-tag" key={tag}>
-                                  {tag}
-                                  <button
-                                    type="button"
-                                    aria-label={`移除封面标签 ${tag}`}
-                                    onClick={() => rebuildCardHtml(safeSelected, {
-                                      ...selectedCard,
-                                      tags: (selectedCard.tags ?? []).filter(t => t !== tag),
-                                    })}
-                                  >
-                                    ×
-                                  </button>
-                                </span>
-                              ))}
-                            </div>
-                          ) : null}
-                          {(selectedCard.tags ?? []).length < coverTagMax ? (
-                            <div className="ws-derive-line-row">
-                              <input
-                                type="text"
-                                placeholder="空格或逗号分隔后回车"
-                                value={coverTagInput}
-                                onChange={event => setCoverTagInput(event.target.value)}
-                                onKeyDown={event => {
-                                  if (event.key === 'Enter') {
-                                    event.preventDefault()
-                                    addCoverTagsFromInput()
-                                  }
-                                }}
-                              />
-                              <button type="button" className="ws-btn" onClick={addCoverTagsFromInput}>添加</button>
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : null}
-
-                      <div className="ws-derive-lines-edit">
-                        <div className="ws-derive-lines-head">
-                          <span>正文条目（每行 ≤ {DERIVE_LIMITS.xhs[selectedCard.kind]?.lineChars ?? 28} 字）</span>
-                          {selectedCard.lines.length < (DERIVE_LIMITS.xhs[selectedCard.kind]?.lines[1] ?? 5) ? (
-                            <button
-                              type="button"
-                              className="ws-link"
-                              onClick={() => rebuildCardHtml(safeSelected, {
-                                ...selectedCard,
-                                lines: [...selectedCard.lines, ''],
-                              })}
-                            >
-                              + 加一行
-                            </button>
-                          ) : null}
-                        </div>
-                        {CARD_LINE_HINTS[selectedCard.kind] ? (
-                          <p className="ws-derive-line-hint">{CARD_LINE_HINTS[selectedCard.kind]}</p>
-                        ) : null}
-                        {selectedCard.lines.map((line, lineIndex) => {
-                          const lineMax = DERIVE_LIMITS.xhs[selectedCard.kind]?.lineChars ?? 28
-                          const lineLen = charCount(line)
-                          return (
-                            <div className="ws-derive-line-row" key={lineIndex}>
-                              <input
-                                type="text"
-                                value={line}
-                                onChange={event => {
-                                  const next = selectedCard.lines.map((item, idx) => (idx === lineIndex ? event.target.value : item))
-                                  rebuildCardHtml(safeSelected, { ...selectedCard, lines: next })
-                                }}
-                              />
-                              <span className={`ws-derive-count ${lineLen > lineMax ? 'is-over' : ''}`}>{lineLen}/{lineMax}</span>
-                              {selectedCard.lines.length > (DERIVE_LIMITS.xhs[selectedCard.kind]?.lines[0] ?? 0) ? (
-                                <button
-                                  type="button"
-                                  className="ws-link"
-                                  onClick={() => rebuildCardHtml(safeSelected, {
-                                    ...selectedCard,
-                                    lines: selectedCard.lines.filter((_, idx) => idx !== lineIndex),
-                                  })}
-                                >
-                                  删
-                                </button>
-                              ) : null}
-                            </div>
-                          )
-                        })}
-                      </div>
-
-                      <label className="ws-field">
-                        <span>
-                          底部要点框 / 行动提示（可选）
-                          <em className={`ws-derive-count ${charCount(selectedCard.callout ?? '') > calloutMax ? 'is-over' : ''}`}>
-                            {charCount(selectedCard.callout ?? '')} / {calloutMax}
-                          </em>
-                        </span>
-                        <input
-                          type="text"
-                          value={selectedCard.callout ?? ''}
-                          onChange={event => rebuildCardHtml(safeSelected, { ...selectedCard, callout: event.target.value })}
-                        />
-                      </label>
-                    </div>
-                  </details>
-                </>
-              ) : null}
-
-              {inspectorTab === 'code' && selectedCard ? (
-                <>
-                  <div className="ws-cd-sec">
-                    <div className="ws-cd-sec-head">
-                      <span>第 {safeSelected + 1} 页 HTML 源码</span>
+                </div>
+              </div>
+            ),
+            align: () => (
+              <div className="ws-cd-prop-row" key="align">
+                <span>对齐</span>
+                <SlidingTabs activeKey={st.textAlign} className="ws-cd-seg">
+                  {[
+                    { id: 'left', label: '左' },
+                    { id: 'center', label: '中' },
+                    { id: 'right', label: '右' },
+                    { id: 'justify', label: '两端' },
+                  ].map(al => (
+                    <button
+                      key={al.id}
+                      type="button"
+                      className={st.textAlign === al.id ? 'is-on' : ''}
+                      onClick={() => setStyle({ textAlign: al.id })}
+                    >
+                      {al.label}
+                    </button>
+                  ))}
+                </SlidingTabs>
+              </div>
+            ),
+            width: () => (
+              <div className="ws-cd-prop-row" key="width">
+                <span>宽</span>
+                <div className="ws-cd-prop-pair">
+                  <input type="text" aria-label="宽" value={st.width} onChange={e => setStyle({ width: e.target.value })} />
+                  <select
+                    aria-label="宽度方式"
+                    value={st.widthMode}
+                    onChange={e => mutateSelectedElement({ type: 'size-mode', axis: 'width', mode: e.target.value, value: st.width })}
+                  >
+                    <option value="hug">随内容</option>
+                    <option value="fill">撑满（100%）</option>
+                    <option value="fixed">固定</option>
+                  </select>
+                </div>
+              </div>
+            ),
+            height: () => (
+              <div className="ws-cd-prop-row" key="height">
+                <span>高</span>
+                <div className="ws-cd-prop-pair">
+                  <input type="text" aria-label="高" value={st.height} onChange={e => setStyle({ height: e.target.value })} />
+                  <select
+                    aria-label="高度方式"
+                    value={st.heightMode}
+                    onChange={e => mutateSelectedElement({ type: 'size-mode', axis: 'height', mode: e.target.value, value: st.height })}
+                  >
+                    <option value="hug">随内容</option>
+                    <option value="fill">撑满（100%）</option>
+                    <option value="fixed">固定</option>
+                  </select>
+                </div>
+              </div>
+            ),
+            grow: () => (
+              <div className="ws-cd-prop-row" key="grow">
+                <span>撑满</span>
+                <select
+                  aria-label="纵向撑满"
+                  value={String(st.flexGrow || '0')}
+                  onChange={e => setStyle({ flexGrow: e.target.value, flex: e.target.value === '1' ? '1' : '' })}
+                >
+                  <option value="0">不撑满（按内容高度）</option>
+                  <option value="1">纵向撑满（防止留白）</option>
+                </select>
+              </div>
+            ),
+            padding: () => (
+              <div className="ws-cd-prop-row" key="padding">
+                <span>内边距</span>
+                <input type="text" aria-label="内边距" placeholder="如 24px 28px" value={st.padding} onChange={e => setStyle({ padding: e.target.value })} />
+              </div>
+            ),
+            gap: () => (
+              <div className="ws-cd-prop-row" key="gap">
+                <span>间距</span>
+                <input type="text" aria-label="间距" placeholder="如 16px" value={st.gap} onChange={e => setStyle({ gap: e.target.value })} />
+              </div>
+            ),
+            fill: () => (
+              <div className="ws-cd-prop-row" key="fill">
+                <span>背景</span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div className="ws-cd-color-row">
+                    <input
+                      type="color"
+                      aria-label="背景颜色"
+                      className="ws-cd-color-swatch"
+                      value={/^#[0-9A-F]{6}$/i.test(st.backgroundColor) ? st.backgroundColor : '#FFFFFF'}
+                      onChange={e => setStyle({ backgroundColor: e.target.value })}
+                    />
+                    <input
+                      type="text"
+                      aria-label="背景颜色值"
+                      placeholder="无"
+                      value={st.backgroundColor || ''}
+                      onChange={e => {
+                        const v = e.target.value.trim()
+                        setStyle({ backgroundColor: v === '' || v === '无' ? 'transparent' : v })
+                      }}
+                    />
+                    <button type="button" className="ws-link" onClick={() => setStyle({ backgroundColor: 'transparent' })}>
+                      无
+                    </button>
+                  </div>
+                  <div className="ws-cd-swatches">
+                    {QUICK_FILL_COLORS.map(hex => (
                       <button
+                        key={hex}
                         type="button"
-                        className="ws-link"
-                        onClick={() => rebuildCardHtml(safeSelected)}
-                      >
-                        重置为兜底模板
-                      </button>
-                    </div>
-                    <p className="ws-derive-line-hint">
-                      画布渲染在隔离 Shadow DOM 内，可直接编写 1080×1440 HTML，主色建议使用 var(--xhs-accent) 等变量以支持实时换肤。
-                    </p>
-                    <textarea
-                      className="ws-cd-code-editor"
-                      style={{ minHeight: '280px' }}
-                      aria-label="卡片 HTML 源码"
-                      value={selectedCardHtml}
-                      onChange={e => updateCard(safeSelected, { html: e.target.value })}
-                    />
+                        className={`ws-cd-dot ${st.backgroundColor.toUpperCase() === hex ? 'is-on' : ''}`}
+                        style={{ background: hex }}
+                        title={hex}
+                        aria-label={`背景颜色 ${hex}`}
+                        onClick={() => setStyle({ backgroundColor: hex })}
+                      />
+                    ))}
                   </div>
-                  <div className="ws-cd-sec">
-                    <div className="ws-cd-sec-head"><span>第 {safeSelected + 1} 页专属 CSS（可选）</span></div>
-                    <textarea
-                      className="ws-cd-code-editor"
-                      style={{ minHeight: '110px' }}
-                      aria-label="单页专属 CSS"
-                      placeholder=".my-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }"
-                      value={selectedCard.pageCss || ''}
-                      onChange={e => updateCard(safeSelected, { pageCss: e.target.value })}
-                    />
-                  </div>
-                  <div className="ws-cd-sec">
-                    <div className="ws-cd-sec-head"><span>整套共享样式 CSS（customCss）</span></div>
-                    <textarea
-                      className="ws-cd-code-editor"
-                      style={{ minHeight: '110px' }}
-                      aria-label="整套共享 CSS"
-                      placeholder=".story-kicker { color: var(--xhs-accent); font-weight: 800; }"
-                      value={draft.customCss || ''}
-                      onChange={e => updateDraft(prev => ({ ...prev, customCss: e.target.value }))}
-                    />
-                  </div>
-                </>
-              ) : null}
+                </div>
+              </div>
+            ),
+            opacity: () => (
+              <div className="ws-cd-prop-row" key="opacity">
+                <span>不透明度</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <input
+                    type="range"
+                    aria-label="不透明度"
+                    min={0}
+                    max={100}
+                    value={st.opacity}
+                    onChange={e => setStyle({ opacity: String(Number(e.target.value) / 100) })}
+                  />
+                  <span style={{ minWidth: '36px', textAlign: 'right' }}>{st.opacity}%</span>
+                </div>
+              </div>
+            ),
+            radius: () => (
+              <div className="ws-cd-prop-row" key="radius">
+                <span>圆角</span>
+                <input
+                  type="number"
+                  aria-label="圆角（px）"
+                  min={0}
+                  max={120}
+                  value={st.borderRadius}
+                  onChange={e => setStyle({ borderRadius: `${e.target.value}px` })}
+                />
+              </div>
+            ),
+          }
+          const renderRows = keys => <div className="ws-xe-prop-rows">{keys.map(k => rows[k]())}</div>
 
-              {inspectorTab === 'tweaks' ? (
-                <>
-                  <div className="ws-cd-sec">
-                    <div className="ws-cd-sec-head"><span>配色主题（实时换肤，不破坏页面版式）</span></div>
-                    <div className="ws-cd-preset-grid">
-                      {XHS_STYLE_PRESETS.map(p => (
+          function weightSelect() {
+            return (
+              <select aria-label="粗细" value={st.fontWeight} onChange={e => setStyle({ fontWeight: e.target.value })}>
+                <option value="400">常规</option>
+                <option value="500">中等</option>
+                <option value="600">半粗</option>
+                <option value="700">粗</option>
+                <option value="800">特粗</option>
+                <option value="900">最粗</option>
+              </select>
+            )
+          }
+          function fontStepper() {
+            return (
+              <div className="ws-xe-stepper">
+                <button type="button" aria-label="字号减小" onClick={() => stepFont(-1)}>{minusIcon}</button>
+                <input
+                  type="number"
+                  aria-label="字号（px）"
+                  min={12}
+                  max={120}
+                  value={st.fontSize}
+                  onChange={e => setStyle({ fontSize: `${e.target.value}px` })}
+                />
+                <button type="button" aria-label="字号增大" onClick={() => stepFont(1)}>{plusIcon}</button>
+              </div>
+            )
+          }
+          const deleteButton = (
+            <button type="button" className="ws-xe-danger" onClick={() => mutateSelectedElement({ type: 'delete-element' })}>
+              删除这个元素
+            </button>
+          )
+
+          const renderTextBlock = () => (
+            <section className="ws-xe-panel-sec" aria-label="文字">
+              <label className="ws-xe-field">
+                <span className="ws-xe-panel-label">选中的文字</span>
+                <textarea
+                  rows={2}
+                  aria-label="选中元素文本内容"
+                  value={inspector.text}
+                  onChange={e => mutateSelectedElement({ type: 'text', value: e.target.value })}
+                />
+              </label>
+              <div className="ws-xe-pair">
+                <div className="ws-xe-field">
+                  <span className="ws-xe-field-label">字号</span>
+                  {fontStepper()}
+                </div>
+                <label className="ws-xe-field">
+                  <span className="ws-xe-field-label">粗细</span>
+                  {weightSelect()}
+                </label>
+              </div>
+              <div className="ws-xe-chips" role="group" aria-label="快捷字号">
+                {[
+                  ['display', '大标题'],
+                  ['h1', '标题'],
+                  ['h2', '小标题'],
+                  ['body', '正文'],
+                  ['caption', '注释'],
+                ].map(([id, label]) => {
+                  const preset = TEXT_STYLE_PRESETS.find(p => p.id === id)
+                  const on = Number.parseFloat(preset.fontSize) === fontPx
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`ws-xe-chip${on ? ' is-on' : ''}`}
+                      aria-pressed={on}
+                      title={`${preset.fontSize}`}
+                      onClick={() => applyTextPreset(id)}
+                    >
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
+              {fold('更多样式：字体、颜色、对齐、间距、背景', renderRows(['textStyle', 'font', 'spacing', 'color', 'align', 'width', 'height', 'grow', 'padding', 'gap', 'fill', 'opacity', 'radius']), { inline: true })}
+              {deleteButton}
+            </section>
+          )
+
+          const renderBoxBlock = () => (
+            <section className="ws-xe-panel-sec" aria-label="元素样式">
+              <span className="ws-xe-panel-label">这一组的样式</span>
+              {renderRows(['fill', 'padding', 'gap', 'width', 'height', 'grow', 'radius', 'opacity'])}
+              {fold('更多样式：文字、字体、颜色、对齐', renderRows(['textStyle', 'font', 'weight', 'size', 'spacing', 'color', 'align']), { inline: true })}
+              {deleteButton}
+            </section>
+          )
+
+          // 配图绑在整页（selectedCard.imageUrl），截图位和「这一页的配图」共用这一块
+          const renderImageBlock = () => {
+            const activeImageSrc = inspector?.imageSrc || selectedCard.imageUrl || ''
+            const activeFraming = inspector?.imageFraming || selectedCard.imageFraming || {
+              fit: 'cover',
+              posX: 50,
+              posY: 50,
+              zoom: 100,
+              panX: 0,
+              panY: 0,
+            }
+            return (
+              <>
+                <section className="ws-xe-panel-sec" aria-label="配图">
+                  <span className="ws-xe-panel-label">放一张图进去</span>
+                  <div className="ws-xe-img-grid" role="radiogroup" aria-label="选一张文章里的图">
+                    {articleImages.map((img, idx) => {
+                      const active = selectedCard.imageUrl === img.url || inspector?.imageSrc === img.url
+                      const name = img.caption || (img.kind === 'cover' ? '文章封面' : '文内配图')
+                      return (
                         <button
-                          key={p.id}
+                          key={`${img.url}-${idx}`}
                           type="button"
-                          className={`ws-cd-preset-card ${(tweaks.preset || 'claude') === p.id ? 'is-on' : ''}`}
-                          onClick={() => switchStylePreset(p.id)}
+                          role="radio"
+                          aria-checked={active}
+                          aria-label={name}
+                          title={name}
+                          className={`ws-xe-img-tile${active ? ' is-on' : ''}`}
+                          onClick={() => applyImageToCard(active ? '' : img.url, img.caption)}
                         >
-                          <div className="ws-cd-preset-top">
-                            <span className="ws-cd-dot" style={{ background: p.accent, width: '12px', height: '12px' }} />
-                            <span>{p.label}</span>
-                          </div>
-                          <span className="ws-cd-preset-sub">{p.desc}</span>
+                          <img src={apiUrl(img.url)} alt="" />
+                        </button>
+                      )
+                    })}
+                    <button
+                      type="button"
+                      className="ws-xe-img-tile is-upload"
+                      aria-label="上传图片"
+                      title="上传图片"
+                      onClick={() => imageInputRef.current?.click()}
+                    >
+                      {plusIcon}
+                      <span>上传图片</span>
+                    </button>
+                  </div>
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    hidden
+                    onChange={handleLocalImageSelect}
+                  />
+                  <span className="ws-xe-panel-hint">文章封面和文内配图都在这里，也可以上传截图</span>
+                  <div className="ws-xe-row">
+                    <button
+                      type="button"
+                      className="ws-xe-btn is-outline"
+                      disabled={!selectedCard.imageUrl && !inspector?.imageSrc}
+                      onClick={() => setCropImageSrc(apiUrl(activeImageSrc))}
+                    >
+                      {cropIcon}
+                      剪裁
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-xe-btn is-muted"
+                      disabled={!selectedCard.imageUrl && !inspector?.imageSrc}
+                      onClick={() => applyImageToCard('')}
+                    >
+                      移除图片
+                    </button>
+                  </div>
+                </section>
+
+                {activeImageSrc ? (
+                  <section className="ws-xe-panel-sec" aria-label="构图">
+                    <span className="ws-xe-panel-label">怎么放</span>
+                    <div className="ws-xe-seg3" role="radiogroup" aria-label="显示方式">
+                      {[
+                        ['cover', '填满'],
+                        ['contain', '完整显示'],
+                        ['fill', '拉伸'],
+                      ].map(([fit, label]) => (
+                        <button
+                          key={fit}
+                          type="button"
+                          role="radio"
+                          aria-checked={activeFraming.fit === fit}
+                          className={activeFraming.fit === fit ? 'is-on' : ''}
+                          onClick={() => updateCardImageFraming({ fit })}
+                        >
+                          {label}
                         </button>
                       ))}
                     </div>
-                  </div>
-
-                  <div className="ws-cd-sec">
-                    <div className="ws-cd-sec-head"><span>全局调参 (Live Knobs)</span></div>
-                    <div className="ws-cd-prop-row">
-                      <span>主色调</span>
-                      <div className="ws-cd-color-row">
-                        <input
-                          type="color"
-                          className="ws-cd-color-swatch"
-                          value={themeVars['--xhs-accent']}
-                          onChange={e => updateTweaks({ accent: e.target.value })}
-                        />
-                        <div className="ws-cd-swatches">
-                          {['#6D3BF2', '#C85A32', '#2563EB', '#059669', '#E11D48', '#D97706'].map(hex => (
-                            <button
-                              key={hex}
-                              type="button"
-                              className={`ws-cd-dot ${themeVars['--xhs-accent'].toUpperCase() === hex ? 'is-on' : ''}`}
-                              style={{ background: hex }}
-                              onClick={() => updateTweaks({ accent: hex })}
-                            />
-                          ))}
-                        </div>
-                      </div>
+                    <div className="ws-xe-sliders">
+                      <span>缩放</span>
+                      <input type="range" aria-label="图片缩放" min={60} max={200} step={5} value={activeFraming.zoom} onChange={e => updateCardImageFraming({ zoom: Number(e.target.value) })} />
+                      <em>{activeFraming.zoom}%</em>
+                      <span>左右</span>
+                      <input type="range" aria-label="图片左右位置" min={0} max={100} value={activeFraming.posX} onChange={e => updateCardImageFraming({ posX: Number(e.target.value) })} />
+                      <em>{activeFraming.posX}%</em>
+                      <span>上下</span>
+                      <input type="range" aria-label="图片上下位置" min={0} max={100} value={activeFraming.posY} onChange={e => updateCardImageFraming({ posY: Number(e.target.value) })} />
+                      <em>{activeFraming.posY}%</em>
                     </div>
+                    <div className="ws-xe-chips" role="group" aria-label="快捷位置">
+                      <button type="button" className="ws-xe-chip" onClick={() => updateCardImageFraming({ fit: 'cover', posX: 0, panX: 0 })}>最左</button>
+                      <button type="button" className="ws-xe-chip" onClick={() => updateCardImageFraming({ fit: 'cover', posX: 50, panX: 0 })}>居中</button>
+                      <button type="button" className="ws-xe-chip" onClick={() => updateCardImageFraming({ fit: 'cover', posX: 85, panX: 0 })}>偏右</button>
+                      <button type="button" className="ws-xe-chip" onClick={() => updateCardImageFraming({ fit: 'cover', posX: 100, panX: 0 })}>最右</button>
+                      <button type="button" className="ws-xe-chip" onClick={() => updateCardImageFraming({ fit: 'contain', zoom: 100, panX: 0, panY: 0 })}>完整不裁切</button>
+                      <button type="button" className="ws-xe-chip" onClick={() => updateCardImageFraming({ fit: 'cover', posX: 50, posY: 50, zoom: 100, panX: 0, panY: 0 })}>重置</button>
+                    </div>
+                    {fold('微调位置', (
+                      <div className="ws-xe-sliders">
+                        <span>水平平移</span>
+                        <input type="range" aria-label="图片水平平移" min={-300} max={300} step={4} value={activeFraming.panX} onChange={e => updateCardImageFraming({ panX: Number(e.target.value) })} />
+                        <em>{activeFraming.panX}px</em>
+                        <span>垂直平移</span>
+                        <input type="range" aria-label="图片垂直平移" min={-300} max={300} step={4} value={activeFraming.panY} onChange={e => updateCardImageFraming({ panY: Number(e.target.value) })} />
+                        <em>{activeFraming.panY}px</em>
+                      </div>
+                    ), { inline: true })}
+                    <span className="ws-xe-panel-hint">也可以直接在卡片上按住图片拖动</span>
+                  </section>
+                ) : null}
+              </>
+            )
+          }
 
-                    <div className="ws-cd-prop-row">
-                      <span>画布底色</span>
-                      <div className="ws-cd-swatches">
-                        {[
-                          { hex: '#F7F7FA', label: '冷灰白' },
-                          { hex: '#FAF7F2', label: '暖米纸' },
-                          { hex: '#F6F8FC', label: '极客白' },
-                          { hex: '#FFFFFF', label: '纯白' },
-                        ].map(item => (
+          const renderCopyForm = () => (
+            <div className="ws-derive-xhs-editor">
+              <label className="ws-field">
+                <span>
+                  顶部角标
+                  <em className={`ws-derive-count ${charCount(selectedCard.badge ?? '') > badgeMax ? 'is-over' : ''}`}>
+                    {charCount(selectedCard.badge ?? '')} / {badgeMax}
+                  </em>
+                </span>
+                <input
+                  type="text"
+                  value={selectedCard.badge ?? ''}
+                  onChange={event => rebuildCardHtml(safeSelected, { ...selectedCard, badge: event.target.value })}
+                />
+              </label>
+
+              <label className="ws-field">
+                <span>
+                  卡片标题{selectedCard.kind === 'quote' ? '（可选）' : ''}
+                  <em className={`ws-derive-count ${charCount(selectedCard.heading) > DERIVE_LIMITS.xhs.heading ? 'is-over' : ''}`}>
+                    {charCount(selectedCard.heading)} / {DERIVE_LIMITS.xhs.heading}
+                  </em>
+                </span>
+                <input
+                  type="text"
+                  value={selectedCard.heading}
+                  onChange={event => rebuildCardHtml(safeSelected, { ...selectedCard, heading: event.target.value })}
+                />
+              </label>
+
+              <label className="ws-field">
+                <span>
+                  高光句（可选）
+                  <em className={`ws-derive-count ${charCount(selectedCard.accent ?? '') > accentMax ? 'is-over' : ''}`}>
+                    {charCount(selectedCard.accent ?? '')} / {accentMax}
+                  </em>
+                </span>
+                <input
+                  type="text"
+                  value={selectedCard.accent ?? ''}
+                  onChange={event => rebuildCardHtml(safeSelected, { ...selectedCard, accent: event.target.value })}
+                />
+              </label>
+
+              {selectedCard.kind === 'cover' ? (
+                <div className="ws-derive-tags-wrap">
+                  <div className="ws-derive-lines-head">
+                    <span>封面胶囊标签（最多 {coverTagMax} 个）</span>
+                    <span className="ws-derive-count">{(selectedCard.tags ?? []).length} / {coverTagMax}</span>
+                  </div>
+                  {(selectedCard.tags ?? []).length > 0 ? (
+                    <div className="ws-derive-tag-chips">
+                      {(selectedCard.tags ?? []).map(tag => (
+                        <span className="ws-derive-tag" key={tag}>
+                          {tag}
                           <button
-                            key={item.hex}
                             type="button"
-                            className="ws-btn"
-                            style={{ padding: '4px 8px', fontSize: '11px' }}
-                            onClick={() => updateTweaks({ surface: item.hex })}
+                            aria-label={`移除封面标签 ${tag}`}
+                            onClick={() => rebuildCardHtml(safeSelected, {
+                              ...selectedCard,
+                              tags: (selectedCard.tags ?? []).filter(t => t !== tag),
+                            })}
                           >
-                            {item.label}
+                            ×
                           </button>
-                        ))}
-                      </div>
+                        </span>
+                      ))}
                     </div>
-
-                    <div className="ws-cd-prop-row">
-                      <span>字号缩放</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <input
-                          type="range"
-                          min={0.85}
-                          max={1.2}
-                          step={0.05}
-                          value={tweaks.scale ?? 1}
-                          onChange={e => updateTweaks({ scale: Number(e.target.value) })}
-                        />
-                        <span style={{ minWidth: '40px', textAlign: 'right' }}>{Math.round((tweaks.scale ?? 1) * 100)}%</span>
-                      </div>
-                    </div>
-
-                    <div className="ws-cd-prop-row">
-                      <span>留白密度</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <input
-                          type="range"
-                          min={0.8}
-                          max={1.15}
-                          step={0.05}
-                          value={tweaks.density ?? 1}
-                          onChange={e => updateTweaks({ density: Number(e.target.value) })}
-                        />
-                        <span style={{ minWidth: '40px', textAlign: 'right' }}>{Math.round((tweaks.density ?? 1) * 100)}%</span>
-                      </div>
-                    </div>
-
-                    <div className="ws-cd-prop-row">
-                      <span>卡片圆角</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <input
-                          type="range"
-                          min={0}
-                          max={32}
-                          step={2}
-                          value={tweaks.radius ?? 20}
-                          onChange={e => updateTweaks({ radius: Number(e.target.value) })}
-                        />
-                        <span style={{ minWidth: '40px', textAlign: 'right' }}>{tweaks.radius ?? 20}px</span>
-                      </div>
-                    </div>
-
-                    <div className="ws-cd-prop-row">
-                      <span>全局字体</span>
-                      <select
-                        value={tweaks.font || 'noto'}
-                        onChange={e => updateTweaks({ font: e.target.value })}
-                      >
-                        <option value="noto">Noto Sans SC (现代黑体)</option>
-                        <option value="pingfang">PingFang SC (苹方)</option>
-                        <option value="serif">Noto Serif SC (杂志宋体)</option>
-                        <option value="mono">JetBrains Mono (极客等宽)</option>
-                      </select>
-                    </div>
-
-                    <div className="ws-cd-prop-row">
-                      <span>背景氛围装饰</span>
-                      <select
-                        value={tweaks.decor || 'auto'}
-                        onChange={e => {
-                          const nextDecor = e.target.value
-                          updateTweaks({
-                            decor: nextDecor,
-                            ...(nextDecor !== 'none' && (tweaks.decorScope || 'smart') === 'none' ? { decorScope: 'smart' } : {}),
-                          })
-                        }}
-                      >
-                        {XHS_DECOR_PRESETS.map(item => (
-                          <option key={item.id} value={item.id}>{item.label}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="ws-cd-prop-row">
-                      <span>装饰作用范围</span>
-                      <select
-                        value={tweaks.decorScope || 'smart'}
-                        onChange={e => updateTweaks({ decorScope: e.target.value })}
-                        disabled={(tweaks.decor || 'auto') === 'none'}
-                      >
-                        {XHS_DECOR_SCOPES.map(item => (
-                          <option key={item.id} value={item.id}>{item.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                </>
-              ) : null}
-
-              {inspectorTab === 'notes' ? (
-                <div className="ws-cd-sec">
-                  <div className="ws-derive-xhs-editor">
-                    <label className="ws-field">
-                      <span>
-                        笔记标题
-                        <em className={`ws-derive-count ${titleCount === 0 || titleCount > DERIVE_LIMITS.xhs.title ? 'is-over' : ''}`}>
-                          {titleCount} / {DERIVE_LIMITS.xhs.title}
-                        </em>
-                      </span>
+                  ) : null}
+                  {(selectedCard.tags ?? []).length < coverTagMax ? (
+                    <div className="ws-derive-line-row">
                       <input
                         type="text"
-                        value={draft.title}
-                        onChange={event => updateDraft(prev => ({ ...prev, title: event.target.value }))}
+                        placeholder="空格或逗号分隔后回车"
+                        value={coverTagInput}
+                        onChange={event => setCoverTagInput(event.target.value)}
+                        onKeyDown={event => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            addCoverTagsFromInput()
+                          }
+                        }}
                       />
-                    </label>
-
-                    <label className="ws-field">
-                      <span>
-                        正文配文
-                        <em className={`ws-derive-count ${bodyCount < DERIVE_LIMITS.xhs.body[0] || bodyCount > DERIVE_LIMITS.xhs.body[1] ? 'is-over' : ''}`}>
-                          {bodyCount} / {DERIVE_LIMITS.xhs.body[1]}
-                        </em>
-                      </span>
-                      <textarea
-                        rows={8}
-                        value={draft.body}
-                        onChange={event => updateDraft(prev => ({ ...prev, body: event.target.value }))}
-                      />
-                    </label>
-
-                    <div className="ws-derive-tags-wrap">
-                      <div className="ws-derive-lines-head">
-                        <span>标签（3–10 个）</span>
-                        <span className={`ws-derive-count ${draft.tags.length < 3 || draft.tags.length > 10 ? 'is-over' : ''}`}>
-                          {draft.tags.length} / {DERIVE_LIMITS.xhs.tags[1]}
-                        </span>
-                      </div>
-                      <div className="ws-derive-tag-chips">
-                        {draft.tags.map(tag => (
-                          <span className="ws-derive-tag" key={tag}>
-                            #{tag}
-                            <button type="button" aria-label={`移除标签 ${tag}`} onClick={() => removeTag(tag)}>×</button>
-                          </span>
-                        ))}
-                      </div>
-                      <div className="ws-derive-line-row">
-                        <input
-                          type="text"
-                          placeholder="输入标签，空格或逗号分隔后回车添加"
-                          value={tagInput}
-                          onChange={event => setTagInput(event.target.value)}
-                          onKeyDown={event => {
-                            if (event.key === 'Enter') {
-                              event.preventDefault()
-                              addTagsFromInput()
-                            }
-                          }}
-                        />
-                        <button type="button" className="ws-btn" onClick={addTagsFromInput}>添加</button>
-                      </div>
+                      <button type="button" className="ws-btn" onClick={addCoverTagsFromInput}>添加</button>
                     </div>
-                  </div>
+                  ) : null}
                 </div>
               ) : null}
+
+              <div className="ws-derive-lines-edit">
+                <div className="ws-derive-lines-head">
+                  <span>正文条目（每行 ≤ {DERIVE_LIMITS.xhs[selectedCard.kind]?.lineChars ?? 28} 字）</span>
+                  {selectedCard.lines.length < (DERIVE_LIMITS.xhs[selectedCard.kind]?.lines[1] ?? 5) ? (
+                    <button
+                      type="button"
+                      className="ws-link"
+                      onClick={() => rebuildCardHtml(safeSelected, {
+                        ...selectedCard,
+                        lines: [...selectedCard.lines, ''],
+                      })}
+                    >
+                      + 加一行
+                    </button>
+                  ) : null}
+                </div>
+                {CARD_LINE_HINTS[selectedCard.kind] ? (
+                  <p className="ws-derive-line-hint">{CARD_LINE_HINTS[selectedCard.kind]}</p>
+                ) : null}
+                {selectedCard.lines.map((line, lineIndex) => {
+                  const lineMax = DERIVE_LIMITS.xhs[selectedCard.kind]?.lineChars ?? 28
+                  const lineLen = charCount(line)
+                  return (
+                    <div className="ws-derive-line-row" key={lineIndex}>
+                      <input
+                        type="text"
+                        value={line}
+                        onChange={event => {
+                          const next = selectedCard.lines.map((item, idx) => (idx === lineIndex ? event.target.value : item))
+                          rebuildCardHtml(safeSelected, { ...selectedCard, lines: next })
+                        }}
+                      />
+                      <span className={`ws-derive-count ${lineLen > lineMax ? 'is-over' : ''}`}>{lineLen}/{lineMax}</span>
+                      {selectedCard.lines.length > (DERIVE_LIMITS.xhs[selectedCard.kind]?.lines[0] ?? 0) ? (
+                        <button
+                          type="button"
+                          className="ws-link"
+                          onClick={() => rebuildCardHtml(safeSelected, {
+                            ...selectedCard,
+                            lines: selectedCard.lines.filter((_, idx) => idx !== lineIndex),
+                          })}
+                        >
+                          删
+                        </button>
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </div>
+
+              <label className="ws-field">
+                <span>
+                  底部要点框（可选）
+                  <em className={`ws-derive-count ${charCount(selectedCard.callout ?? '') > calloutMax ? 'is-over' : ''}`}>
+                    {charCount(selectedCard.callout ?? '')} / {calloutMax}
+                  </em>
+                </span>
+                <input
+                  type="text"
+                  value={selectedCard.callout ?? ''}
+                  onChange={event => rebuildCardHtml(safeSelected, { ...selectedCard, callout: event.target.value })}
+                />
+              </label>
+
+              <button type="button" className="ws-xe-btn is-outline ws-xe-self-start" onClick={() => rebuildCardHtml(safeSelected)}>
+                按默认模板重排这一页
+              </button>
             </div>
-        </aside>
+          )
+
+          const submitRedesign = () => handleRedesignCard(safeSelected, cardPrompt, cardRefImages)
+          const redesignBody = (
+            <>
+              <span className="ws-xe-panel-hint">只改这一页，其他页不动</span>
+              <textarea
+                rows={3}
+                aria-label="这一页想怎么改"
+                maxLength={DERIVE_LIMITS.xhs.designPrompt}
+                placeholder="想怎么改？比如：标题再大一点，换成左右对比"
+                value={cardPrompt}
+                disabled={busy || archived}
+                onChange={e => setCardPrompt(e.target.value)}
+                onPaste={event => {
+                  const files = extractClipboardImageFiles(event)
+                  if (files.length) {
+                    event.preventDefault()
+                    void appendRefImages(files, { max: 2, currentCount: cardRefImages.length, setter: setCardRefImages, label: '单页重设计' })
+                  }
+                }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                    e.preventDefault()
+                    submitRedesign()
+                  }
+                }}
+              />
+              <input
+                ref={cardRefInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                hidden
+                onChange={event => {
+                  const files = event.target.files
+                  void appendRefImages(files, { max: 2, currentCount: cardRefImages.length, setter: setCardRefImages, label: '单页重设计' })
+                  event.target.value = ''
+                }}
+              />
+              {cardRefImages.length > 0 ? (
+                <>
+                  <div className="ws-cd-ref-strip is-compact" aria-label="已添加的参考图">
+                    {cardRefImages.map((src, idx) => (
+                      <div key={`${idx}-${src.slice(-16)}`} className="ws-cd-ref-thumb">
+                        <img src={src} alt={`参考图 ${idx + 1}`} />
+                        <button
+                          type="button"
+                          className="ws-cd-ref-remove"
+                          aria-label={`移除第 ${idx + 1} 张参考图`}
+                          disabled={busy}
+                          onClick={() => setCardRefImages(prev => prev.filter((_, i) => i !== idx))}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  {modelSupportsImages === false ? (
+                    <span className="ws-cd-vision-hint is-warn">
+                      当前模型看不了图，重做时会忽略参考图（换一个能识图的模型）
+                    </span>
+                  ) : null}
+                </>
+              ) : null}
+              <div className="ws-xe-row">
+                <button
+                  type="button"
+                  className="ws-xe-btn is-outline"
+                  disabled={busy || archived || cardRefImages.length >= 2}
+                  onClick={() => cardRefInputRef.current?.click()}
+                  title="最多 2 张，也可以在上面的输入框里直接粘贴截图"
+                >
+                  {imageIcon}
+                  添加参考图
+                </button>
+                <span className="ws-xe-panel-hint">{cardRefImages.length > 0 ? `${cardRefImages.length} / 2 张` : '最多 2 张'}</span>
+                <span className="ws-grow" />
+                <button
+                  type="button"
+                  className="ws-xe-btn is-outline"
+                  disabled={busy || archived}
+                  onClick={submitRedesign}
+                >
+                  {pending === `derive/xhs/card/${safeSelected}` ? '正在重做…' : '重做这页'}
+                </button>
+              </div>
+            </>
+          )
+
+          const layersBody = (
+            <>
+              <div className="ws-xe-row">
+                {collapsedTreeIds.size > 0 ? (
+                  <button type="button" className="ws-link" onClick={() => setCollapsedTreeIds(new Set())}>
+                    展开全部
+                  </button>
+                ) : null}
+                <button type="button" className="ws-link" onClick={() => setTallTree(v => !v)}>
+                  {tallTree ? '收起高度' : '展开大图层'}
+                </button>
+              </div>
+              <div
+                ref={treeWrapRef}
+                className={`ws-cd-tree-wrap ${tallTree ? 'is-tall' : ''}`}
+                aria-label="图层"
+              >
+                {renderLayerTreeNodes(
+                  layerTree,
+                  selectedElId,
+                  id => setSelectedElId(id),
+                  collapsedTreeIds,
+                  id => setCollapsedTreeIds(prev => {
+                    const next = new Set(prev)
+                    if (next.has(id)) next.delete(id)
+                    else next.add(id)
+                    return next
+                  }),
+                )}
+              </div>
+              <div className="ws-xe-chips">
+                <button type="button" className="ws-xe-chip" onClick={() => mutateSelectedElement({ type: 'insert-element', preset: 'text' })}>+ 文本</button>
+                <button type="button" className="ws-xe-chip" onClick={() => mutateSelectedElement({ type: 'insert-element', preset: 'pill' })}>+ 胶囊</button>
+                <button type="button" className="ws-xe-chip" onClick={() => mutateSelectedElement({ type: 'insert-element', preset: 'slot' })}>+ 截图位</button>
+                <button type="button" className="ws-xe-chip" onClick={() => mutateSelectedElement({ type: 'insert-element', preset: 'callout' })}>+ 结论框</button>
+              </div>
+            </>
+          )
+
+          const layoutBody = (
+            <>
+              <select
+                aria-label="页面版式"
+                value={selectedCard?.kind}
+                disabled={safeSelected === 0}
+                onChange={event => {
+                  const nextCard = { ...selectedCard, kind: event.target.value }
+                  rebuildCardHtml(safeSelected, nextCard)
+                }}
+              >
+                {kindOptions.map(k => (
+                  <option key={k} value={k}>{CARD_KIND_LABELS[k] ?? k}</option>
+                ))}
+              </select>
+              {safeSelected === 0 ? <span className="ws-xe-panel-hint">封面页的版式固定，不能换</span> : null}
+              <button type="button" className="ws-xe-btn is-outline ws-xe-self-start" onClick={() => rebuildCardHtml(safeSelected)}>
+                按这个版式重排这一页
+              </button>
+            </>
+          )
+
+          const codeBody = (
+            <>
+              <span className="ws-xe-panel-label">这一页的 HTML</span>
+              <span className="ws-xe-panel-hint">卡片尺寸 1080 × 1440，改完画布马上更新。颜色写成 var(--xhs-accent) 这类变量，换配色时会跟着变。</span>
+              <textarea
+                className="ws-cd-code-editor"
+                style={{ minHeight: '280px' }}
+                aria-label="这一页的 HTML"
+                value={selectedCardHtml}
+                onChange={e => updateCard(safeSelected, { html: e.target.value })}
+              />
+              <span className="ws-xe-panel-label">只给这一页用的 CSS（可不填）</span>
+              <textarea
+                className="ws-cd-code-editor"
+                style={{ minHeight: '110px' }}
+                aria-label="这一页专属 CSS"
+                placeholder=".my-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }"
+                value={selectedCard?.pageCss || ''}
+                onChange={e => updateCard(safeSelected, { pageCss: e.target.value })}
+              />
+              <span className="ws-xe-panel-label">整套共用的 CSS</span>
+              <span className="ws-xe-panel-hint">写在这里的样式对每一页都生效。</span>
+              <textarea
+                className="ws-cd-code-editor"
+                style={{ minHeight: '110px' }}
+                aria-label="整套共用 CSS"
+                placeholder=".story-kicker { color: var(--xhs-accent); font-weight: 800; }"
+                value={draft.customCss || ''}
+                onChange={e => updateDraft(prev => ({ ...prev, customCss: e.target.value }))}
+              />
+            </>
+          )
+
+          const notesBody = (
+            <section className="ws-xe-panel-sec" aria-label="笔记文案">
+              <div className="ws-derive-xhs-editor">
+                <label className="ws-field">
+                  <span>
+                    笔记标题
+                    <em className={`ws-derive-count ${titleCount === 0 || titleCount > DERIVE_LIMITS.xhs.title ? 'is-over' : ''}`}>
+                      {titleCount} / {DERIVE_LIMITS.xhs.title}
+                    </em>
+                  </span>
+                  <input
+                    type="text"
+                    value={draft.title}
+                    onChange={event => updateDraft(prev => ({ ...prev, title: event.target.value }))}
+                  />
+                </label>
+
+                <label className="ws-field">
+                  <span>
+                    正文
+                    <em className={`ws-derive-count ${bodyCount < DERIVE_LIMITS.xhs.body[0] || bodyCount > DERIVE_LIMITS.xhs.body[1] ? 'is-over' : ''}`}>
+                      {bodyCount} / {DERIVE_LIMITS.xhs.body[1]}
+                    </em>
+                  </span>
+                  <textarea
+                    rows={8}
+                    value={draft.body}
+                    onChange={event => updateDraft(prev => ({ ...prev, body: event.target.value }))}
+                  />
+                </label>
+
+                <div className="ws-derive-tags-wrap">
+                  <div className="ws-derive-lines-head">
+                    <span>标签（3–10 个）</span>
+                    <span className={`ws-derive-count ${draft.tags.length < 3 || draft.tags.length > 10 ? 'is-over' : ''}`}>
+                      {draft.tags.length} / {DERIVE_LIMITS.xhs.tags[1]}
+                    </span>
+                  </div>
+                  <div className="ws-derive-tag-chips">
+                    {draft.tags.map(tag => (
+                      <span className="ws-derive-tag" key={tag}>
+                        #{tag}
+                        <button type="button" aria-label={`移除标签 ${tag}`} onClick={() => removeTag(tag)}>×</button>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="ws-derive-line-row">
+                    <input
+                      type="text"
+                      placeholder="输入标签，空格或逗号分隔后回车添加"
+                      value={tagInput}
+                      onChange={event => setTagInput(event.target.value)}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          addTagsFromInput()
+                        }
+                      }}
+                    />
+                    <button type="button" className="ws-btn" onClick={addTagsFromInput}>添加</button>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="ws-xe-btn is-outline ws-xe-self-start"
+                  disabled={busy}
+                  onClick={() => copyText(xhsClipboardText(draft), '已复制小红书标题、正文与标签')}
+                >
+                  复制笔记文案
+                </button>
+              </div>
+            </section>
+          )
+
+          const isNotes = panelMode === 'notes'
+          const kindLabel = CARD_KIND_LABELS[selectedCard?.kind] ?? selectedCard?.kind ?? ''
+          return (
+            <aside className="ws-cd-inspector is-docked" aria-label={isNotes ? '笔记文案' : `第 ${safeSelected + 1} 页`}>
+              <div className="ws-xe-panel-head">
+                <div className="ws-xe-panel-titles">
+                  <strong>{isNotes ? '笔记文案' : `第 ${safeSelected + 1} 页 · ${kindLabel}`}</strong>
+                  <span>{isNotes ? '发布时用的标题、正文和标签' : subLine}</span>
+                </div>
+                <button
+                  type="button"
+                  className="ws-xe-icon-btn"
+                  title="收起面板（Esc）"
+                  aria-label="收起面板"
+                  onClick={() => setInspectorOpen(false)}
+                >
+                  {closeIcon}
+                </button>
+              </div>
+
+              <div className="ws-cd-inspector-body ws-view-enter" key={panelMode}>
+                {isNotes ? notesBody : selectedCard ? (
+                  <>
+                    {mode === 'text' ? renderTextBlock()
+                      : mode === 'image' ? renderImageBlock()
+                        : mode === 'box' ? renderBoxBlock()
+                          : (
+                            <section className="ws-xe-panel-sec" aria-label="这一页的文案">
+                              <span className="ws-xe-panel-label">这一页的文案</span>
+                              {renderCopyForm()}
+                            </section>
+                          )}
+                    {mode === 'image' ? (
+                      <section className="ws-xe-panel-sec" aria-label="截图位样式">
+                        {fold('更多样式：大小、背景、圆角、文字', renderRows(['width', 'height', 'grow', 'padding', 'fill', 'opacity', 'radius', 'textStyle', 'font', 'weight', 'size', 'spacing', 'color', 'align']), { inline: true })}
+                        {deleteButton}
+                      </section>
+                    ) : (
+                      <section className="ws-xe-panel-sec" aria-label="重做这页">
+                        <span className="ws-xe-panel-label">重做这页</span>
+                        {redesignBody}
+                      </section>
+                    )}
+                    <nav className="ws-xe-folds" aria-label="更多">
+                      {mode === 'image' ? fold('重做这页', redesignBody) : null}
+                      {fold('图层和添加元素（文本、胶囊、截图位、结论框）', layersBody)}
+                      {fold('换一种页面版式', layoutBody, { aside: kindLabel })}
+                      {mode === 'page' && st ? fold('整页样式', renderRows(['fill', 'padding', 'gap', 'width', 'height', 'grow', 'radius', 'opacity', 'textStyle', 'font', 'weight', 'size', 'spacing', 'color', 'align'])) : null}
+                      {mode !== 'page' ? fold('这一页的文案', renderCopyForm()) : null}
+                      {mode !== 'image' ? fold('这一页的配图', renderImageBlock()) : null}
+                      {fold('这一页的代码', codeBody)}
+                    </nav>
+                  </>
+                ) : null}
+              </div>
+            </aside>
+          )
+        })()}
         </div>
       ) : null}
 
@@ -4650,7 +4735,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                       </button>
                     )
                   })}
-                  <span className="ws-muted ws-small" style={{ marginLeft: 'auto' }}>↑↓ 切风格 · ←→ 翻页</span>
+                  <span className="ws-muted ws-small" style={{ marginLeft: 'auto' }}>上下键切风格 · 左右键翻页</span>
                 </div>
               ) : null}
               <div className="ws-derive-lightbox-body">
@@ -4667,7 +4752,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                     <div className="ws-cd-skel-block" />
                     <div className="ws-cd-skel-status" style={{ fontSize: '14px' }}>
                       {isCardActiveAt(activeLightbox)
-                        ? `✨ 正在精绘第 ${activeLightbox + 1} 页，完成后自动展示…`
+                        ? `正在精绘第 ${activeLightbox + 1} 页，完成后自动展示…`
                         : `排队等待精绘（第 ${activeLightbox + 1} 页），完成后自动展示…`}
                     </div>
                   </div>
@@ -4762,6 +4847,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                     disabled={lightboxPending}
                     onClick={() => {
                       setSelectedIndex(activeLightbox)
+                      setPanelMode('card')
                       setInspectorOpen(true)
                       closeLightbox()
                     }}
