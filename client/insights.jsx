@@ -415,7 +415,7 @@ export function InsightsView() {
   const importing = pending === 'insights/import'
 
   const head = (
-    <header className="ws-review-bar">
+    <header className="ws-review-bar" data-window-drag="">
       <div className="ws-pagehead"><b>复盘</b>{insights?.tendency
         ? <span>{insights.tendency.window.from} — {insights.tendency.window.to} · 阅读统计导入于 {stamp(insights.tendency.importedAt)}</span>
         : insights?.details?.length ? <span>已导入 {insights.details.length} 份单篇明细</span> : null}</div>

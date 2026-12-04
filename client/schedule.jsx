@@ -442,7 +442,7 @@ export function ScheduleView({ data }) {
   return (
     <main className="ws-sched">
       <div className="ws-sched-shell">
-        <header className="ws-sched-bar">
+        <header className="ws-sched-bar" data-window-drag="">
           <div className="ws-pagehead"><b>排期</b><span>{monday.getMonth() + 1} 月 {monday.getDate()} 日 – {sunday.getMonth() + 1} 月 {sunday.getDate()} 日{relation ? ` · ${relation}` : ''} · {zoneLabel(today)}</span></div>
           <nav className="ws-sched-weeknav" aria-label="切换周">
             <button type="button" className={`ws-sched-navbtn${flipDir < 0 ? ' is-drag-hover' : ''}`} aria-label="上一周" onClick={() => setWeekKey(dayKey(addDays(monday, -7)))} {...flipZone(-1)}><Icon name="chevronLeft" /></button>

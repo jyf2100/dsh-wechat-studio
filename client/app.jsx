@@ -3425,7 +3425,7 @@ function Rail({ module }) {
   const { containerRef, hasThumb, thumbProps } = useSlidingIndicator(module, { selector: 'button.is-on' })
   const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod|darwin/i.test(String(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || ''))
   return (
-    <nav ref={containerRef} className={`ws-rail ws-seg-host${hasThumb ? ' has-thumb' : ''}`} aria-label="模块">
+    <nav ref={containerRef} className={`ws-rail ws-seg-host${hasThumb ? ' has-thumb' : ''}`} aria-label="模块" data-window-drag="">
       <span {...thumbProps} className={`${thumbProps.className} ws-rail-thumb`} />
       {MODULES.map(item => (
         <button type="button" key={item.id} className={module === item.id ? 'is-on' : ''} aria-current={module === item.id ? 'page' : undefined} onClick={() => setState({ module: item.id, ...(item.id === 'paper' ? { paperHome: true } : {}) })}>
@@ -3990,7 +3990,7 @@ function DraftHome({ data }) {
   return (
     <main className="ws-draft-home">
       <div className="ws-home">
-        <header className="ws-home-bar">
+        <header className="ws-home-bar" data-window-drag="">
           <div className="ws-pagehead"><b>稿面</b><span>{prepDateline(now)}</span></div>
           <div className="ws-home-tools">
             <label className="ws-dh-search">
@@ -4208,10 +4208,14 @@ export function Studio({ onOpenPlugin }) {
   else if (item.id === 'schedule') content = <ScheduleView data={data} />
   else if (item.id === 'skills') content = <SkillsView />
   else content = <SoonView item={item} />
+  const hasTopBar = Boolean(data && item.id === 'paper' && !paperHome && data.current)
   return (
     <>
       <Rail module={item.id} />
-      <div className="ws-col ws-view-enter" key={surfaceKey}>{content}</div>
+      <div className="ws-col ws-view-enter" key={surfaceKey}>
+        {!hasTopBar ? <div className="ws-drag-strip" data-window-drag="" aria-hidden="true" /> : null}
+        {content}
+      </div>
       {dialog === 'revisions' && data?.current ? <RevisionDialog key={data.current.id} article={data.current} /> : null}
       {dialog === 'block-revision' && data?.current ? <RevisionDialog key={revisionBlockId} article={data.current} blockId={revisionBlockId} /> : null}
       {dialog === 'cover-history' && data?.current ? <CoverHistoryDialog key={data.current.id} article={data.current} /> : null}

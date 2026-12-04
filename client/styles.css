@@ -104,7 +104,10 @@ body[data-ds-dark-theme] .ws-root {
 .ws-page { flex: 1; overflow: auto; min-height: 0; width: 100%; background: var(--bg); padding: clamp(20px, 3cqw, 36px) clamp(18px, 3.2cqw, 38px) 52px; }
 .ws-page-title { font-size: 26px; line-height: 34px; font-weight: 700; }
 
-/* 顶栏 */
+/* 顶栏与窗口拖拽区 */
+.ws-drag-strip { flex: none; width: 100%; height: max(clamp(20px, 3cqw, 36px), min(var(--dsh-frame-leading-clearance, 0px), 1px) * 36); background: var(--bg); }
+.ws-drag-strip + :is(.ws-draft-home, .ws-page, .ws-sched, .ws-review) { padding-top: 0; }
+.ws-root [data-window-drag] :is(button, a, input, select, textarea, label, summary, [role="button"], [role="tab"], .ws-menu, .ws-unsaved-list) { -webkit-app-region: no-drag; }
 .ws-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 56px; padding: 8px 16px 8px max(20px, calc(var(--dsh-frame-leading-clearance, 0px) - 72px)); background: var(--bg); border-bottom: 1px solid var(--line); }
 .ws-pp-status, .ws-pp-text-btn, .ws-pp-warn { display: inline-flex; align-items: center; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--ink2); white-space: nowrap; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .ws-pp-status { gap: 8px; }
@@ -1318,7 +1321,7 @@ body[data-ds-dark-theme] .ws-sched { --sched-warn: #e2b93b; }
 .ws-sched-ring path { stroke: var(--line); }
 .ws-sched-ring path.is-done { stroke: var(--ok); }
 .ws-sched-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--calm-r-row); background: var(--hover); color: var(--ink); font-size: 12px; }
-.ws-sched-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: var(--calm-r-card); background: var(--card); color: var(--ink); box-shadow: 0 18px 48px rgb(0 0 0 / .22); }
+.ws-sched-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: var(--calm-r-card); background: var(--card); color: var(--ink); box-shadow: 0 18px 48px rgb(0 0 0 / .22); -webkit-app-region: no-drag; }
 .ws-sched-picker:not([open]) { display: none; }
 .ws-sched-picker::backdrop { background: rgb(0 0 0 / .35); }
 .ws-sched-picker > form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
@@ -3381,6 +3384,7 @@ dialog.ws-dialog.is-closing::backdrop {
   background: rgb(0 0 0 / .28);
   backdrop-filter: blur(2px);
   -webkit-backdrop-filter: blur(2px);
+  -webkit-app-region: no-drag;
   animation: ws-scrim-in var(--dur-base) var(--ease-out) both;
 }
 .ws-prep-drawer-scrim.is-closing {
@@ -3395,6 +3399,7 @@ dialog.ws-dialog.is-closing::backdrop {
   background: var(--card);
   border-left: 1px solid var(--line);
   box-shadow: -16px 0 48px rgb(0 0 0 / .16);
+  -webkit-app-region: no-drag;
   animation: ws-prep-drawer-in var(--dur-slow) var(--ease-in-out) both;
 }
 .ws-prep-drawer.is-closing {
