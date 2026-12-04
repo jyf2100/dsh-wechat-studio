@@ -59,6 +59,7 @@ export function renderReleaseNotes({
   tag,
   prevTag = '',
   pkgName = 'dsh-wechat-studio',
+  pluginName = 'wechat-studio',
   dshEngine = '',
   nodeEngine = '>=20',
   repo = 'lqshow/dsh-wechat-studio',
@@ -81,7 +82,17 @@ export function renderReleaseNotes({
   lines.push(distTag === 'next' ? `# 更新到最新预发布版` : `# 更新到最新版`)
   lines.push(`dsh plugin --profile web update ${pkgName}@${distTag}`)
   lines.push('```', '')
-  lines.push('或作为独立 CLI 使用（不依赖 DSH）：', '')
+  if (pluginName) {
+    lines.push('在 Antigravity 中安装或更新（原生 MCP App，免额外文本 API Key）：', '')
+    lines.push('```bash')
+    lines.push(`# 安装插件`)
+    lines.push(`agy plugin install https://github.com/${repo}`)
+    lines.push('')
+    lines.push(`# 已安装时重装更新`)
+    lines.push(`agy plugin uninstall ${pluginName} && agy plugin install https://github.com/${repo}`)
+    lines.push('```', '')
+  }
+  lines.push('或作为独立 CLI 使用（不依赖 DSH / Antigravity）：', '')
   lines.push('```bash')
   lines.push(`npm install -g ${pkgName}@${version}`)
   lines.push(`# 或免安装直接运行`)
@@ -92,6 +103,7 @@ export function renderReleaseNotes({
     `[npm v${version}](https://www.npmjs.com/package/${pkgName}/v/${version})`,
     nodeEngine ? `Node \`${nodeEngine}\`` : '',
     dshEngine ? `DSH \`${dshEngine}\`` : '',
+    pluginName ? `Antigravity Plugin \`${pluginName}\`` : '',
   ].filter(Boolean)
   if (metaParts.length) {
     lines.push(`> ${metaParts.join(' · ')}`, '')
@@ -276,6 +288,19 @@ export async function resolveGithubContributors({ repo, prevTag, tag, token, fet
   }
 }
 
+function readPluginName(cwd, pkgName) {
+  const manifestPath = join(cwd, '.antigravity-plugin', 'plugin.json')
+  if (existsSync(manifestPath)) {
+    try {
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      if (typeof manifest?.name === 'string' && manifest.name.trim()) return manifest.name.trim()
+    } catch {
+      // ignore invalid manifest and fall back
+    }
+  }
+  return pkgName === 'dsh-wechat-studio' ? 'wechat-studio' : ''
+}
+
 async function main() {
   const cwd = process.cwd()
   const opts = parseCliArgs(process.argv.slice(2))
@@ -283,6 +308,7 @@ async function main() {
   const tag = opts.tag || process.env.RELEASE_TAG || `v${pkg.version}`
   const prevTag = opts.prevTag !== undefined ? opts.prevTag : detectPrevTag(tag, cwd)
   const repo = opts.repo || parseRepoSlug(pkg)
+  const pluginName = readPluginName(cwd, pkg.name)
   const notesFile = opts.notesFile || join(cwd, 'docs', 'releases', `${tag}.md`)
   const customNotes = existsSync(notesFile) ? readFileSync(notesFile, 'utf8') : ''
   const { commits, contributors: gitContributors } = readGitCommits(prevTag, tag, cwd)
@@ -295,6 +321,7 @@ async function main() {
     tag,
     prevTag,
     pkgName: pkg.name,
+    pluginName,
     dshEngine: pkg.engines?.dsh ?? '',
     nodeEngine: pkg.engines?.node ?? '>=20',
     repo,

@@ -47,6 +47,9 @@ test('renderReleaseNotes 自动按提交类型分组，跳过发版 bump 并输�
 
   assert.match(md, /dsh plugin --profile web add dsh-wechat-studio@0\.3\.0/)
   assert.match(md, /dsh plugin --profile web update dsh-wechat-studio@latest/)
+  assert.match(md, /agy plugin install https:\/\/github\.com\/lqshow\/dsh-wechat-studio/)
+  assert.match(md, /agy plugin uninstall wechat-studio && agy plugin install https:\/\/github\.com\/lqshow\/dsh-wechat-studio/)
+  assert.match(md, /Antigravity Plugin `wechat-studio`/)
   assert.match(md, /npm install -g dsh-wechat-studio@0\.3\.0/)
   assert.match(md, /### Features\n\n- \*\*preflight\*\*: add preflight health check \(\[1111111\]/)
   assert.match(md, /### Fixes\n\n- \*\*settings\*\*: update developer platform link \(\[2222222\]/)
