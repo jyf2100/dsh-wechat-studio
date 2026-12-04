@@ -19,7 +19,7 @@ export function SkillsView() {
     <main className="ws-page">
       <div className="ws-sk">
         <header className="ws-sk-top">
-          <span className="ws-sk-wordmark">技能</span>
+          <div className="ws-pagehead"><b>技能</b><span>决定 AI 怎么写、怎么画</span></div>
         </header>
         <section className="ws-sk-summary" aria-label="概况">
           {overview

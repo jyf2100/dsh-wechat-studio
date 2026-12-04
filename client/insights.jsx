@@ -416,7 +416,9 @@ export function InsightsView() {
 
   const head = (
     <header className="ws-review-bar">
-      <span className="ws-review-wordmark">复盘</span>
+      <div className="ws-pagehead"><b>复盘</b>{insights?.tendency
+        ? <span>{insights.tendency.window.from} — {insights.tendency.window.to} · 阅读统计导入于 {stamp(insights.tendency.importedAt)}</span>
+        : insights?.details?.length ? <span>已导入 {insights.details.length} 份单篇明细</span> : null}</div>
       <div className="ws-review-tools">
         {insights?.tendency ? <SlidingTabs activeKey={range} className="ws-tabs ws-review-tabs" role="group" aria-label="文章发表范围">
           {RANGES.map(([id, label]) => <button type="button" key={id} className={range === id ? 'is-on' : ''} aria-pressed={range === id}
@@ -465,7 +467,6 @@ export function InsightsView() {
 
   return shell(<>
     <section className="ws-review-summary" aria-label="本期概况">
-      <span className="ws-review-dateline">{tendency ? `${tendency.window.from} — ${tendency.window.to} · 阅读统计导入于 ${stamp(tendency.importedAt)}` : `已导入 ${details.length} 份单篇明细`}</span>
       <h1 className="ws-review-headline">{overview.first}{overview.first && overview.second ? <br /> : null}{overview.second ? <span>{overview.second}</span> : null}</h1>
       {tendency && numCards.length ? <dl className="ws-review-nums">
         {numCards.map(([label, value]) => <div key={label}><dt>{label}</dt><dd><AnimatedNumber value={Number(value)} format={fmt} /></dd></div>)}

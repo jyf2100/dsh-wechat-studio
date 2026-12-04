@@ -4236,13 +4236,15 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                       {selectedCard.lines.length > (DERIVE_LIMITS.xhs[selectedCard.kind]?.lines[0] ?? 0) ? (
                         <button
                           type="button"
-                          className="ws-link"
+                          className="ws-derive-line-del"
+                          aria-label={`删除第 ${lineIndex + 1} 行`}
+                          title="删除这一行"
                           onClick={() => rebuildCardHtml(safeSelected, {
                             ...selectedCard,
                             lines: selectedCard.lines.filter((_, idx) => idx !== lineIndex),
                           })}
                         >
-                          删
+                          <svg {...svg} width={14} height={14}><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
                         </button>
                       ) : null}
                     </div>

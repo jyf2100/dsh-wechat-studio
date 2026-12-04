@@ -36,12 +36,9 @@ export function TodayStrip({ data }) {
     if (id !== data.current?.id && !await act('articles/select', { id })) return
     setState({ module: 'paper', paperHome: false, view: 'paper', editing: null, sideTabSeed: { articleId: id, tab: 'quality' } })
   }
-  const date = new Date(now)
-  const dateText = `${date.getMonth() + 1} 月 ${date.getDate()} 日 · ${new Intl.DateTimeFormat('zh-CN', { weekday: 'long' }).format(date)}`
   const { lead, rest } = todayHeadline({ items, total })
   return (
     <section className="ws-today" aria-label="今日">
-      <span className="ws-today-date">{dateText}</span>
       <h1 className="ws-today-headline">{lead}{rest ? <><br /><span>{rest}</span></> : null}</h1>
       {items.length ? (
         <ul className="ws-today-list">

@@ -29,7 +29,7 @@ import { MoreMenu, useKeepInView } from './style-row.jsx'
 import { modelLabel, nextFlaggedId, noteLabel, paperStatus } from './paper-model.js'
 import { MarkdownImportFields } from './markdown-import.jsx'
 import { AnimatedNumber, scrollBehavior, SlidingTabs, useDialogClose, usePresence, usePresenceValue, useSlidingIndicator } from './motion.jsx'
-import { isQuickCaptureShortcut } from './prep-model.js'
+import { isQuickCaptureShortcut, prepDateline } from './prep-model.js'
 import { PrepView, QuickCaptureModal, SourceBagCard } from './prep.jsx'
 import { ScheduleView } from './schedule.jsx'
 import { SkillsView } from './skills-page.jsx'
@@ -2178,7 +2178,7 @@ function SidePane({ article, tab, onTab, tabId, flagged, retest, ready, reviewTa
   const pendingCount = flagged + retest + (article.preflight?.counts?.blocking ?? 0)
   return <aside className="ws-side" aria-label="稿面工具">
     <div className="ws-side-tabs">
-      <SlidingTabs activeKey={tab} className="ws-tabs" role="tablist" aria-label="稿面工具">
+      <SlidingTabs activeKey={tab} className="ws-tabs is-refined" role="tablist" aria-label="稿面工具">
         {SIDE_TABS.map(([id, label], index) => <button key={id} type="button" role="tab" id={tabId + '-' + id}
           aria-controls={tabId + '-panel-' + id} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1}
           className={tab === id ? 'is-on' : ''} onClick={() => onTab(id)} onKeyDown={event => {
@@ -3781,7 +3781,7 @@ function PaperModule({ data }) {
         {view === 'paper' && article.blocks.length ? <ResumeButton key={`resume:${article.id}`} article={article} onJump={jumpToReview} /> : null}
         <UnsavedParagraphs key={`unsaved:${article.id}`} article={article} />
         <span className="ws-grow" />
-        <SlidingTabs activeKey={view} className="ws-tabs" role="tablist" aria-label="视图">
+        <SlidingTabs activeKey={view} className="ws-tabs is-refined" role="tablist" aria-label="视图">
           <button type="button" role="tab" aria-selected={view === 'paper'} className={view === 'paper' ? 'is-on' : ''} onClick={() => openArticleView(article, 'paper')}>稿面</button>
           <button type="button" role="tab" aria-selected={view === 'layout'} className={view === 'layout' ? 'is-on' : ''} onClick={() => openArticleView(article, 'layout')}>排版预览</button>
           <button type="button" role="tab" aria-selected={view === 'derive'} className={view === 'derive' ? 'is-on' : ''} onClick={() => setState({ view: 'derive', editing: null })}>一稿多发{hasUnsavedDeriveDrafts(article.id, deriveDrafts) ? <i className="ws-derive-tab-dot" aria-label="有未保存修改" /> : null}</button>
@@ -3991,7 +3991,7 @@ function DraftHome({ data }) {
     <main className="ws-draft-home">
       <div className="ws-home">
         <header className="ws-home-bar">
-          <span className="ws-home-wordmark">稿面</span>
+          <div className="ws-pagehead"><b>稿面</b><span>{prepDateline(now)}</span></div>
           <div className="ws-home-tools">
             <label className="ws-dh-search">
               <Icon name="search" size={14} />

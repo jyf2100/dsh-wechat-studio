@@ -280,7 +280,7 @@ export function PrepView({ data }) {
     <main className="ws-page ws-prep">
       <div className="ws-prep-shell">
         <header className="ws-prep-bar">
-          <span className="ws-prep-wordmark">备稿</span>
+          <div className="ws-pagehead"><b>备稿</b><span>{prepDateline(now)}</span></div>
           <div className="ws-prep-tools">
             <label className="ws-prep-search">
               <PrepIcon name="search" size={14} />
@@ -329,7 +329,6 @@ export function PrepView({ data }) {
         ) : null}
 
         <section className="ws-prep-summary" aria-label="今日概况">
-          <span className="ws-prep-dateline">{prepDateline(now)}</span>
           <h1 className="ws-prep-headline">
             {overview.first}
             {overview.second ? <><br /><span>{overview.second}</span></> : null}

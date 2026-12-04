@@ -443,7 +443,7 @@ export function ScheduleView({ data }) {
     <main className="ws-sched">
       <div className="ws-sched-shell">
         <header className="ws-sched-bar">
-          <span className="ws-sched-wordmark">排期</span>
+          <div className="ws-pagehead"><b>排期</b><span>{monday.getMonth() + 1} 月 {monday.getDate()} 日 – {sunday.getMonth() + 1} 月 {sunday.getDate()} 日{relation ? ` · ${relation}` : ''} · {zoneLabel(today)}</span></div>
           <nav className="ws-sched-weeknav" aria-label="切换周">
             <button type="button" className={`ws-sched-navbtn${flipDir < 0 ? ' is-drag-hover' : ''}`} aria-label="上一周" onClick={() => setWeekKey(dayKey(addDays(monday, -7)))} {...flipZone(-1)}><Icon name="chevronLeft" /></button>
             <button type="button" className="ws-sched-navbtn is-label" aria-current={week.isCurrent ? 'true' : undefined} onClick={() => setWeekKey(currentWeekKey)}>{week.isCurrent ? '本周' : '回到本周'}</button>
@@ -452,7 +452,6 @@ export function ScheduleView({ data }) {
           </nav>
         </header>
         <section className="ws-sched-summary" aria-label="周概况">
-          <span className="ws-sched-dateline">{monday.getMonth() + 1} 月 {monday.getDate()} 日 – {sunday.getMonth() + 1} 月 {sunday.getDate()} 日{relation ? ` · ${relation}` : ''} · {zoneLabel(today)}</span>
           <h1 className="ws-sched-headline">{week.isPast
             ? <>{weekWord}发了 <AnimatedNumber value={counts.published} /> 篇{counts.overdue ? <>，还有 <AnimatedNumber value={counts.overdue} /> 篇没确认。</> : '。'}</>
             : <>{weekWord}排了 <AnimatedNumber value={counts.scheduled} /> 篇，已发 <AnimatedNumber value={counts.published} /> 篇，<br />

@@ -6,6 +6,7 @@ import { act, copyRichText, copyText, setState, toast, useStudio } from './state
 import { applyCustomPlan, bannerStatus, customSwatch, nextPending, reviewSummary, sectionSubtitleStats, subtitleStatus } from './layout-panel-model.js'
 import { deriveCustomTheme, normalizeHex } from '../src/custom-theme.js'
 import { MoreMenu } from './style-row.jsx'
+import { SlidingTabs } from './motion.jsx'
 
 export async function runSectionSubtitles(article) {
   await act('headings/subtitles', { id: article.id })
@@ -25,14 +26,26 @@ function Section({ title, aside, children, className = '' }) {
   )
 }
 
-function ChoiceGrid({ label, cols, items, value, onPick, disabled, small }) {
+function ChoiceGrid({ label, cols, items, value, onPick, disabled }) {
+  const focusable = items.some(item => item.id === value) ? value : items[0]?.id
+  const onKeyDown = event => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key]
+    if (!step || disabled) return
+    event.preventDefault()
+    const buttons = [...event.currentTarget.querySelectorAll('[role="radio"]')]
+    const at = buttons.indexOf(document.activeElement)
+    const next = (at + step + buttons.length) % buttons.length
+    buttons[next]?.focus()
+    if (items[next] && items[next].id !== value) onPick(items[next].id)
+  }
   return (
-    <div role="radiogroup" aria-label={label} className={`ws-lp-grid is-c${cols}${small ? ' is-small' : ''}`}>
+    <SlidingTabs activeKey={value} selector='[aria-checked="true"]' role="radiogroup" aria-label={label} aria-disabled={disabled || undefined}
+      className={`ws-lp-seg is-c${cols}${disabled ? ' is-disabled' : ''}`} thumbClassName="ws-lp-seg-thumb" onKeyDown={onKeyDown}>
       {items.map(item => (
-        <button key={item.id} type="button" role="radio" aria-checked={value === item.id} className="ws-lp-chip" title={item.title}
-          disabled={disabled} onClick={() => { if (value !== item.id) onPick(item.id) }}>{item.name}</button>
+        <button key={item.id} type="button" role="radio" aria-checked={value === item.id} className="ws-lp-seg-item" title={item.title}
+          tabIndex={item.id === focusable ? 0 : -1} onClick={() => { if (!disabled && value !== item.id) onPick(item.id) }}>{item.name}</button>
       ))}
-    </div>
+    </SlidingTabs>
   )
 }
 
@@ -337,17 +350,17 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
               {bStatus.action ? <>{bStatus.text ? ' · ' : ''}<button type="button" className="ws-lp-text" disabled={Boolean(job)} onClick={() => act('banner/generate')}>{bStatus.action}</button></> : null}
             </span>
           ) : null}>
-            <ChoiceGrid label="开头横幅" cols={4} small value={banner.style} disabled={Boolean(job)}
+            <ChoiceGrid label="开头横幅" cols={4} value={banner.style} disabled={Boolean(job)}
               items={banner.choices.map(choice => ({ id: choice.id, name: choice.id === 'none' ? '不要' : choice.name }))}
               onPick={id => act('banner/style', { style: id })} />
           </Section>
           <Section title="配图框">
-            <ChoiceGrid label="配图框" cols={2} small value={imageFrame} disabled={pending === 'layout/image-frame'}
+            <ChoiceGrid label="配图框" cols={2} value={imageFrame} disabled={pending === 'layout/image-frame'}
               items={IMAGE_FRAME_STYLES.map(item => ({ id: item.id, name: item.id === 'default' ? '跟随风格' : item.name, title: item.desc }))}
               onPick={id => void act('layout/image-frame', { id: article.id, style: id })} />
           </Section>
           <Section title="文末标识">
-            <ChoiceGrid label="文末标识" cols={4} small value={endMark} disabled={pending === 'layout/end-mark'}
+            <ChoiceGrid label="文末标识" cols={4} value={endMark} disabled={pending === 'layout/end-mark'}
               items={END_MARK_STYLES.map(item => ({ id: item.id, name: item.id === 'none' ? '不加' : item.name, title: item.desc }))}
               onPick={id => void act('layout/end-mark', { id: article.id, style: id })} />
           </Section>
