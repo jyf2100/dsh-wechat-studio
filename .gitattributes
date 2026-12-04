@@ -1,6 +1,9 @@
 # Keep text bytes stable across platforms (golden tests and upstream hashes).
 * text=auto eol=lf
 
+# Allow blank lines at EOF while keeping other whitespace checks enabled.
+* whitespace=-blank-at-eof
+
 # PDF fixtures contain byte offsets and must never undergo text conversion.
 *.pdf binary
 
