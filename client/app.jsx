@@ -12,7 +12,8 @@ import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, resolveCoverStyleName } from '
 // 稿面：左边对话改稿，中间是稿子和纸边批注，右边是标题、朱雀质检和导出。
 import React from 'react'
 import { cardMarkdown, emphasisFormats, formatSelection, insertFormats } from './editor-format.js'
-import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadModels, loadRevisions, loadSettings, loadVersion, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, saveSettings, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, testWechat, testZhuque, toast, uploadImage, uploadPortrait, uploadReport, useAllTimeReads, useStudio } from './state.js'
+import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadRevisions, loadSettings, loadVersion, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, saveSettings, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, testWechat, testZhuque, toast, uploadImage, uploadPortrait, uploadReport, useAllTimeReads, useStudio } from './state.js'
+import { DshModelDialog } from './model-dialog.jsx'
 import { apiUrl, getHostBridge, getHostKind } from './runtime.js'
 import { deriveDigest, MAX_DIGEST } from '../src/wechat-meta.js'
 import { diffInline } from './text-diff.js'
@@ -67,6 +68,7 @@ const ICONS = {
   arrowDown: 'M8 3.5v9M4.5 9L8 12.5 11.5 9',
   info: 'M8 14a6 6 0 100-12 6 6 0 000 12zM8 7.5v3.5M8 5.2h.01',
   globe: 'M8 14a6 6 0 100-12 6 6 0 000 12zM2.2 8h11.6M8 2a9 9 0 010 12M8 2a9 9 0 000 12',
+  model: 'M8 2L13.5 8 8 14 2.5 8zM8 5.2L10.8 8 8 10.8 5.2 8z',
 }
 
 export function Icon({ name, size = 16 }) {
@@ -2775,56 +2777,8 @@ function AntigravityModelDialog() {
   )
 }
 
-function DshModelDialog() {
-  const [list, setList] = React.useState(null)
-  const [busy, setBusy] = React.useState(false)
-  React.useEffect(() => {
-    loadModels().then(setList).catch(err => setList({ providers: [], default: null, current: null, error: err.message }))
-  }, [])
-  const { closing, requestClose: close } = useDialogClose(() => setState({ dialog: null }))
-  const pick = async (provider, model) => {
-    setBusy(true)
-    const ok = await saveSettings({ model: { provider, model } })
-    setBusy(false)
-    if (ok) close()
-  }
-  const current = list?.current
-  const isOn = (provider, model) => current?.provider === provider && current?.model === model
-  return (
-    <div className={`ws-scrim${closing ? ' is-closing' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
-      <div className="ws-dialog" role="dialog" aria-modal="true" aria-label="模型">
-        <div className="ws-dialog-head">
-          <h2 className="ws-dialog-title">模型</h2>
-          <button type="button" className="ws-icon-btn" aria-label="关闭" onClick={close}><Icon name="close" /></button>
-        </div>
-        <div className="ws-model-group">
-          <div className="ws-chips">
-            <button type="button" disabled={busy} className={list && !current ? 'is-on' : ''} aria-pressed={Boolean(list && !current)} onClick={() => pick('', '')}>
-              跟随默认{list?.default?.model ? `（${list.default.model}）` : ''}
-            </button>
-          </div>
-          <p className="ws-muted ws-small">不指定时，写稿、改稿、出标题、做横幅都用 DeepSeek Harness 的默认模型，在那边换了这里跟着换。</p>
-        </div>
-        {!list ? <p className="ws-shimmer">正在读取可用模型…</p> : null}
-        {list?.error ? <p className="ws-warn">读取模型列表失败：{list.error}</p> : null}
-        {(list?.providers ?? []).map(p => (
-          <div className="ws-model-group" key={p.provider}>
-            <h3>{p.name}</h3>
-            <div className="ws-chips">
-              {p.models.map(m => (
-                <button type="button" key={m.id} disabled={busy} className={isOn(p.provider, m.id) ? 'is-on' : ''} aria-pressed={isOn(p.provider, m.id)} onClick={() => pick(p.provider, m.id)}>{m.name}</button>
-              ))}
-            </div>
-          </div>
-        ))}
-        {list && !list.error && !list.providers.length ? <p className="ws-muted">DeepSeek Harness 里还没有接入模型提供方，先到那边的设置里接一个。</p> : null}
-      </div>
-    </div>
-  )
-}
-
-function ModelDialog() {
-  return getHostKind() === 'antigravity' ? <AntigravityModelDialog /> : <DshModelDialog />
+function ModelDialog({ initialSlot = 'default' } = {}) {
+  return getHostKind() === 'antigravity' ? <AntigravityModelDialog /> : <DshModelDialog initialSlot={initialSlot} />
 }
 
 function AntigravityCollabDialog({ req }) {
@@ -3422,8 +3376,26 @@ const MODULES = [
 
 function Rail({ module }) {
   const update = useStudio(s => s.update)
+  const data = useStudio(s => s.data)
   const { containerRef, hasThumb, thumbProps } = useSlidingIndicator(module, { selector: 'button.is-on' })
   const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod|darwin/i.test(String(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || ''))
+  const hostBridge = getHostBridge()
+  const model = data
+    ? modelLabel(data, {
+      kind: getHostKind(),
+      canSend: Boolean(hostBridge?.canSendMessage?.()),
+      canHeadless: Boolean(hostBridge?.canRunHeadless?.()),
+      agyModel: hostBridge?.getAgyModel?.() || '',
+    })
+    : null
+  const customSlotCount = getHostKind() === 'antigravity'
+    ? 0
+    : Object.keys(data?.modelSlots ?? {}).length
+  const modelTitle = model
+    ? (model.warn
+      ? `${model.warnText}${data?.modelError ? `：${data.modelError}` : ''}`
+      : `AI 模型：${model.label}${customSlotCount ? `（另自定义 ${customSlotCount} 个场景）` : ''}`)
+    : 'AI 模型'
   return (
     <nav ref={containerRef} className={`ws-rail ws-seg-host${hasThumb ? ' has-thumb' : ''}`} aria-label="模块" data-window-drag="">
       <span {...thumbProps} className={`${thumbProps.className} ws-rail-thumb`} />
@@ -3444,6 +3416,16 @@ function Rail({ module }) {
       >
         <Icon name="quickNote" size={18} />
         <span>速记</span>
+      </button>
+      <button
+        type="button"
+        title={modelTitle}
+        aria-label="AI 模型"
+        onClick={() => setState({ dialog: 'model' })}
+      >
+        <Icon name="model" size={19} />
+        <span>模型</span>
+        {model?.warn ? <i className="ws-update-dot is-bad" aria-hidden="true" /> : null}
       </button>
       <button type="button" title={update ? `发现新版本 v${update.latest}` : '设置'} onClick={() => setState({ dialog: 'settings' })}>
         <Icon name="gear" size={20} /><span>设置</span>{update ? <i className="ws-update-dot" aria-hidden="true" /> : null}
@@ -3762,8 +3744,6 @@ function PaperModule({ data }) {
   })
   const moreItems = [
     ...(article.canUndo ? [{ label: '改稿对比', disabled: Boolean(article.job), onSelect: () => setState({ dialog: 'revisions' }) }] : []),
-    { label: `改稿模型 · ${model.label}`, onSelect: () => setState({ dialog: 'model' }) },
-    { label: '设置', onSelect: () => setState({ dialog: 'settings' }) },
   ]
   const stepSearch = delta => {
     if (!searchMatches.length) return
@@ -3794,7 +3774,7 @@ function PaperModule({ data }) {
         {article.canUndo ? <button type="button" className="ws-icon-btn" aria-label="撤销上一步" title="撤销上一步" disabled={Boolean(article.job)} onClick={() => act('undo')}><Icon name="undo" /></button> : null}
         <button type="button" className="ws-icon-btn" aria-label={chatOpen ? '收起改稿对话' : '打开改稿对话'} title={chatOpen ? '收起改稿对话' : '打开改稿对话'} aria-pressed={chatOpen} onClick={() => setState({ chatOpen: !chatOpen })}><Icon name="chat" /></button>
         {model.warn ? <button type="button" className="ws-pp-warn" title={model.title} onClick={() => setState({ dialog: 'model' })}>{model.warnText}</button> : null}
-        <MoreMenu label="稿面更多操作" items={moreItems} />
+        {moreItems.length ? <MoreMenu label="稿面更多操作" items={moreItems} /> : null}
       </header>
       {article.imageImport?.error ? (
         <div className="ws-banner is-error" role="status">
@@ -4229,7 +4209,7 @@ export function Studio({ onOpenPlugin }) {
       {customInlineWizard?.open ? <CustomInlineStyleWizard /> : null}
       {videoCardModal ? <VideoCardInsert {...videoCardModal} Icon={Icon} /> : null}
       {dialog === 'settings' ? <SettingsDialog onOpenPlugin={onOpenPlugin} /> : null}
-      {dialog === 'model' ? <ModelDialog /> : null}
+      {dialog === 'model' || dialog?.type === 'model' ? <ModelDialog initialSlot={dialog?.slot ?? 'default'} /> : null}
       {collabDialog ? <AntigravityCollabDialog req={collabDialog} /> : null}
       {collabWatch ? <CollabWatchBar watch={collabWatch} /> : null}
       {confirmDialog ? <ConfirmDialog req={confirmDialog} /> : null}

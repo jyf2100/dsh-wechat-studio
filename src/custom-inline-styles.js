@@ -795,7 +795,7 @@ export async function analyzeCustomInlineStyle(ctx, { referenceImages = [], requ
   }
   if (isRefine && !cleanAdjustment) throw httpError(400, '请填写想要调整的具体要求。')
   if (!isRefine && !images.length && !cleanRequirement) throw httpError(400, '请至少上传 1 张参考插图，或填写风格诉求。')
-  if (images.length && await modelVisionSupport(ctx) === false) {
+  if (images.length && await modelVisionSupport(ctx, 'inline-style-analyze') === false) {
     throw httpError(400, '当前所选模型不支持识图，请先切换到支持视觉的多模态模型，或移除参考图后仅用文字诉求创建。', { code: 'VISION_UNSUPPORTED' })
   }
 

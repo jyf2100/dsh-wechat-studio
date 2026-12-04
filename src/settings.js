@@ -4,6 +4,7 @@ import { DEFAULT_PERSONA, normalizePersona, PERSONA_GENDERS, PERSONA_OUTFITS } f
 import { findBlocked, loadCoverBlocklist } from './cover-prompt.js'
 import { writeJsonAtomic } from './fs-json.js'
 import { STYLES, THEMES } from './layout.js'
+import { MODEL_SLOT_IDS, normalizeModelSlots } from './model-slots.js'
 import { withFileLock } from './store.js'
 // 设置：存在 <DSH_HOME>/wechat-studio/settings.json（权限 600）。
 // 朱雀 API Key 只留在本机，接口从不把明文返回给页面，只说「有没有」和末四位。
@@ -24,7 +25,7 @@ function safeAvatarUrl(value) {
 }
 
 // 每篇都一样的固定句：检测时整行去掉，避免和正文混进同一个片段把分数拉高
-const DEFAULTS = { fixedLines: ['设为「星标」', '教你用AI干掉90%的重复劳动'], preflightWords: [], style: null, theme: null, zhuqueKey: '', zhuqueEndpoint: DEFAULT_ENDPOINT, model: { provider: '', model: '' } }
+const DEFAULTS = { fixedLines: ['设为「星标」', '教你用AI干掉90%的重复劳动'], preflightWords: [], style: null, theme: null, zhuqueKey: '', zhuqueEndpoint: DEFAULT_ENDPOINT, model: { provider: '', model: '' }, modelSlots: {} }
 
 const DEFAULT_BRAND = {
   author: '林月半子的AI笔记',
@@ -133,6 +134,7 @@ export async function readSettings(root) {
       headImg: safeAvatarUrl(saved.mp?.headImg),
     },
     model: saved.model?.provider && saved.model?.model ? { provider: String(saved.model.provider), model: String(saved.model.model) } : { provider: '', model: '' },
+    modelSlots: normalizeModelSlots(saved.modelSlots),
   }
 }
 
@@ -247,6 +249,27 @@ export async function updateSettings(root, body) {
     if (Boolean(provider) !== Boolean(model)) throw Object.assign(new Error('模型的提供方和名称要一起填'), { status: 400 })
     next.model = { provider, model }
   }
+  if (body.modelSlots && typeof body.modelSlots === 'object' && !Array.isArray(body.modelSlots)) {
+    const merged = { ...normalizeModelSlots(next.modelSlots) }
+    for (const [slotId, entry] of Object.entries(body.modelSlots)) {
+      if (!MODEL_SLOT_IDS.includes(slotId)) {
+        throw Object.assign(new Error(`不支持的模型场景：${slotId}`), { status: 400 })
+      }
+      if (entry === null) {
+        delete merged[slotId]
+        continue
+      }
+      if (typeof entry !== 'object' || Array.isArray(entry)) {
+        throw Object.assign(new Error('模型场景配置格式不正确'), { status: 400 })
+      }
+      const provider = typeof entry.provider === 'string' ? entry.provider.trim().slice(0, 200) : ''
+      const model = typeof entry.model === 'string' ? entry.model.trim().slice(0, 200) : ''
+      if (Boolean(provider) !== Boolean(model)) throw Object.assign(new Error('模型的提供方和名称要一起填'), { status: 400 })
+      if (provider && model) merged[slotId] = { provider, model }
+      else delete merged[slotId]
+    }
+    next.modelSlots = merged
+  }
   if (body.mp && typeof body.mp === 'object') {
     const prevAppId = next.mp.appId
     // appSecret 传空字符串表示清除；不传（undefined）表示保持不变
@@ -331,5 +354,6 @@ export function publicSettings(settings) {
     zhuqueEndpoint: settings.zhuqueEndpoint,
     zhuqueEndpointDefault: settings.zhuqueEndpoint === DEFAULT_ENDPOINT,
     model: settings.model,
+    modelSlots: settings.modelSlots ?? {},
   }
 }

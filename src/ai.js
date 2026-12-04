@@ -5,6 +5,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { extractBalancedJsonSlice, parseDataImageUri, repairLooseJson } from './derive-shared.js'
+import { normalizeModelSlots, slotForTask } from './model-slots.js'
 
 const BUNDLED = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills')
 const SESSION_ID = `dsh-wechat-studio-${randomUUID()}`
@@ -64,8 +65,10 @@ export async function skillSources(overrideDir) {
   }))
 }
 
-// 用户在插件里指定的模型；null 表示跟随 DeepSeek Harness 的默认模型
+// 用户在插件里指定的全局模型；null 表示跟随 DeepSeek Harness 的默认模型
 let override = null
+// 按场景（write / prep / derive / visual）单独覆盖的模型；未配置时自动继承全局默认
+let slotOverrides = {}
 
 export function setModelOverride(selection) {
   override = selection?.provider && selection?.model ? { provider: selection.provider, model: selection.model } : null
@@ -73,6 +76,14 @@ export function setModelOverride(selection) {
 
 export function modelOverride() {
   return override
+}
+
+export function setModelSlotOverrides(slots) {
+  slotOverrides = normalizeModelSlots(slots)
+}
+
+export function modelSlotOverrides() {
+  return { ...slotOverrides }
 }
 
 export function defaultSelection(ctx) {
@@ -84,16 +95,18 @@ export function defaultSelection(ctx) {
   }
 }
 
-/** 实际要用的模型：指定了就用指定的，否则跟随 DSH 默认。 */
-export function modelInfo(ctx) {
+/** 实际要用的模型：若该任务所属场景有独立覆盖则优先用之，否则走全局指定或跟随 DSH 默认。 */
+export function modelInfo(ctx, taskOrSlot = null) {
   if (!ctx.get('llm')) return null
+  const slot = slotForTask(taskOrSlot)
+  if (slot && slotOverrides[slot]) return slotOverrides[slot]
   return override ?? defaultSelection(ctx)
 }
 
 /** Configured output budget, when the host exposes exact model metadata. */
-export async function configuredModelMaxTokens(ctx) {
+export async function configuredModelMaxTokens(ctx, taskOrSlot = null) {
   try {
-    const info = modelInfo(ctx)
+    const info = modelInfo(ctx, taskOrSlot)
     if (!info) return null
     const resolved = await ctx.get('llm').resolveModelInfo?.(info.provider, info.model)
     const maxTokens = resolved?.defaultMaxTokens
@@ -136,9 +149,9 @@ export async function listModels(ctx) {
   return settled.filter(r => r.status === 'fulfilled').map(r => r.value).filter(p => p.models.length)
 }
 
-/** 查询当前激活模型是否声明支持识图：true 支持 / false 明确不支持 / null 未声明（运行时自适应）。 */
-export async function modelVisionSupport(ctx) {
-  const info = modelInfo(ctx)
+/** 查询当前激活模型（支持按任务/场景槽位）是否声明支持识图：true 支持 / false 明确不支持 / null 未声明（运行时自适应）。 */
+export async function modelVisionSupport(ctx, taskOrSlot = null) {
+  const info = modelInfo(ctx, taskOrSlot)
   if (!info) return null
   const llm = ctx.get('llm')
   if (typeof llm?.listModels !== 'function') return null
@@ -217,7 +230,7 @@ async function buildUserContent(ctx, user, images, attachmentCache = null) {
  * @returns {Promise<string>} 完整文本。
  */
 export async function callModel(ctx, { system, user, images = [], strictImages = false, task, maxTokens = 8000, signal, onText, onFinish, onImageFallback, visionSupport, attachmentCache }) {
-  const info = modelInfo(ctx)
+  const info = modelInfo(ctx, task)
   if (!info) {
     const isAntigravity = ctx.get?.('hostLabel') === 'antigravity'
     const message = isAntigravity
@@ -260,7 +273,7 @@ export async function callModel(ctx, { system, user, images = [], strictImages =
   try {
     let shouldSendImages = validImages.length > 0
     if (shouldSendImages) {
-      const vision = visionSupport !== undefined ? visionSupport : await modelVisionSupport(ctx)
+      const vision = visionSupport !== undefined ? visionSupport : await modelVisionSupport(ctx, task)
       if (vision === false) {
         if (strictImages) {
           throw Object.assign(

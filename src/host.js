@@ -4,7 +4,7 @@ import { COVER_PROVIDER_META, COVER_RESOLUTIONS, COVER_FORMATS, MAX_COVER_COUNT,
 import { dirname, join, resolve, sep } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
-import { defaultSelection, listModels, modelInfo, modelOverride, modelStatus, modelVisionSupport, setModelOverride, skillSources } from './ai.js'
+import { defaultSelection, listModels, modelInfo, modelOverride, modelSlotOverrides, modelStatus, modelVisionSupport, setModelOverride, setModelSlotOverrides, skillSources } from './ai.js'
 import { BANNER_CHOICES, BANNER_STYLES, DEFAULT_BANNER } from './banner.js'
 import { blockKind, clearSchedule, correctPublishedAt, createArticle, fixPlan, HOOK_IDS, isCheckable, listMeta, markPublished, newId, revisionChanges, setSchedule, snapshot, splitMarkdown, toMarkdown, touch, undo, unpublish } from './article.js'
 import { MAX_LOCAL_IMAGE, transferFeishuImages, uploadInlineImage, uploadLocalImage } from './cloudinary.js'
@@ -1031,7 +1031,7 @@ async function snapshotState(ctx, store, pipeline, prepStore, { selection = null
     readSettings(store.root),
     readInlineStyleCatalog(join(store.root, 'skills'), { storeRoot: store.root }),
     readStyleState(store.root),
-    modelVisionSupport(ctx),
+    modelVisionSupport(ctx, 'derive'),
     prepStore ? prepStore.read() : Promise.resolve(PREP_EMPTY),
   ])
   return {
@@ -1045,7 +1045,7 @@ async function snapshotState(ctx, store, pipeline, prepStore, { selection = null
     articles: state.articles.map(article => listMeta(article, { bannerReady: bannerView(article).ready })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     current: view(current, pipeline, store, inlineCatalog.styles.map(withInlineStylePreviewUrl), inlineCatalog.warnings, settings, prepStore ? prepState : PREP_EMPTY, state.articles, ownerId),
     prepPlaceholders: buildPrepPlaceholders(prepState),
-    model: info ? info.model : null, modelPinned: Boolean(modelOverride()), modelOk: modelStatus.ok, modelError: modelStatus.error, modelSupportsImages,
+    model: info ? info.model : null, modelPinned: Boolean(modelOverride()), modelSlots: modelSlotOverrides(), modelOk: modelStatus.ok, modelError: modelStatus.error, modelSupportsImages,
     storageProblems: [...store.problems, ...(prepStore?.problems ?? [])].map(p => p.message),
     lastCollab: state.lastCollab ?? null,
     pendingAssetCleanupCount: mergePendingAssets(state.pendingAssetCleanup).length,
@@ -1160,7 +1160,7 @@ export async function route(deps, req, res) {
     }
     if (path === 'version') return json(res, 200, await deps.versionChecker.check())
     if (path === 'settings') return json(res, 200, { ...publicSettings(await readSettings(store.root)), version: VERSION })
-    if (path === 'models') return json(res, 200, { providers: await listModels(ctx), default: defaultSelection(ctx), current: modelOverride() })
+    if (path === 'models') return json(res, 200, { providers: await listModels(ctx), default: defaultSelection(ctx), current: modelOverride(), slots: modelSlotOverrides() })
     if (path === 'skills') {
       const dir = join(store.root, 'skills')
       return json(res, 200, { dir, skills: await skillSources(dir) })
@@ -1176,7 +1176,7 @@ export async function route(deps, req, res) {
     if (path === 'cover-styles') {
       const [{ styles, warnings }, visionSupport] = await Promise.all([
         listCoverStyles(store.root),
-        modelVisionSupport(ctx),
+        modelVisionSupport(ctx, 'cover-style-analyze'),
       ])
       return json(res, 200, {
         styles: styles.map(withCoverStylePreviewUrl),
@@ -1228,7 +1228,7 @@ export async function route(deps, req, res) {
     if (path === 'inline-styles') {
       const [catalog, visionSupport] = await Promise.all([
         readInlineStyleCatalog(join(store.root, 'skills'), { storeRoot: store.root }),
-        modelVisionSupport(ctx),
+        modelVisionSupport(ctx, 'inline-style-analyze'),
       ])
       return json(res, 200, {
         styles: catalog.styles.map(withInlineStylePreviewUrl),
@@ -2360,9 +2360,12 @@ export async function route(deps, req, res) {
       await store.update(state => { mustFind(state, body.id).notice = null })
       return ok()
     case 'settings': {
-      const patch = deps.isolateModel ? (({ model: _ignored, ...rest }) => rest)(body) : body
+      const patch = deps.isolateModel ? (({ model: _ignored, modelSlots: _ignoredSlots, ...rest }) => rest)(body) : body
       const next = await updateSettings(store.root, patch)
-      if (!deps.isolateModel) setModelOverride(next.model)
+      if (!deps.isolateModel) {
+        setModelOverride(next.model)
+        setModelSlotOverrides(next.modelSlots)
+      }
       return json(res, 200, { ...publicSettings(next), version: VERSION })
     }
     case 'zhuque/test': {
@@ -3026,7 +3029,10 @@ export function createHandler(ctx, {
   })().catch(() => {})
   // 启动时恢复用户在插件里选过的模型（独立模型宿主如 Antigravity 不读取共享 settings.json.model）
   if (!isolateModel) {
-    readSettings(store.root).then(saved => setModelOverride(saved.model)).catch(() => {})
+    readSettings(store.root).then(saved => {
+      setModelOverride(saved.model)
+      setModelSlotOverrides(saved.modelSlots)
+    }).catch(() => {})
   }
   const handler = async (req, res) => {
     await startupReady

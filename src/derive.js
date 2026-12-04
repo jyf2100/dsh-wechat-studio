@@ -1125,8 +1125,8 @@ export async function generateDerivative(ctx, store, {
   const attachmentCache = new Map()
   const [xhsModelLimit, resolvedVisionSupport] = platform === 'xhs'
     ? await Promise.all([
-      configuredModelMaxTokens(ctx),
-      stage1ReferenceImages.length ? modelVisionSupport(ctx) : Promise.resolve(undefined),
+      configuredModelMaxTokens(ctx, 'derive-xhs-cards'),
+      stage1ReferenceImages.length ? modelVisionSupport(ctx, 'derive-xhs-cards') : Promise.resolve(undefined),
     ])
     : [null, undefined]
   let visionFallbackNote = ''

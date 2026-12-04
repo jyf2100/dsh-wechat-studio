@@ -926,7 +926,7 @@ export async function analyzeCustomCoverStyle(ctx, { referenceImages = [], requi
   }
 
   if (images.length > 0) {
-    const vision = await modelVisionSupport(ctx)
+    const vision = await modelVisionSupport(ctx, 'cover-style-analyze')
     if (vision === false) {
       throw httpError(400, '当前所选模型不支持识图，请先切换到支持视觉的多模态模型，或移除参考图后仅用文字诉求创建。', { code: 'VISION_UNSUPPORTED' })
     }

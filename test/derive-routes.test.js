@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createArticle } from '../src/article.js'
+import { setModelSlotOverrides } from '../src/ai.js'
 import { route } from '../src/host.js'
 import { updateSettings } from '../src/settings.js'
 import { Store } from '../src/store.js'
@@ -30,7 +31,7 @@ async function setup() {
   const seenContents = []
   const llm = {
     async listModels() {
-      return [{ id: 'm', name: 'M', inputModalities: modalities }]
+      return [{ id: 'm', name: 'M', inputModalities: modalities }, { id: 'vision', name: 'V', inputModalities: ['text', 'image'] }]
     },
     prepareCall() {
       return {
@@ -315,6 +316,19 @@ test('POST derive/generate 支持小红书 async=true 后台渐进式生成并�
     await new Promise(r => setTimeout(r, 30))
   }
   assert.fail('xhsJob 未在预期时间内完成')
+})
+
+test('GET state 的 modelSupportsImages 按一稿多发场景的模型判断，而不是全局模型', async () => {
+  const { request, setModalities } = await setup()
+  setModalities(['text'])
+  try {
+    setModelSlotOverrides({ derive: { provider: 'p', model: 'vision' } })
+    const st = await request('state')
+    assert.equal(st.status, 200)
+    assert.equal(st.body.modelSupportsImages, true)
+  } finally {
+    setModelSlotOverrides({})
+  }
 })
 
 test('GET state 透出 modelSupportsImages，且 derive/generate 与 derive/redesign-card 透传参考图并限制数量', async () => {
