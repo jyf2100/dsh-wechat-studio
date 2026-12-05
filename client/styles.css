@@ -9431,8 +9431,10 @@ button.ws-ed-proof-item:hover { text-decoration: underline; text-underline-offse
   color: var(--ink2);
 }
 .ws-ccw-count {
+  flex: none;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: var(--ink3, var(--ink2));
 }
 .ws-ccw-field :is(input, textarea) {
@@ -9729,6 +9731,7 @@ button.ws-ed-proof-item:hover { text-decoration: underline; text-underline-offse
     overflow: visible;
   }
   .ws-ccw-foot { flex-wrap: wrap; }
+  .ws-ccw-foot-right { margin-left: auto; }
 }
 @media (max-width: 600px) {
   .ws-ccw-head {
@@ -11790,5 +11793,662 @@ dialog.ws-prm-dialog {
   }
   .ws-format-section.is-cols-3 .ws-fp-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---------- 新建文章弹层（稿件导入台 × 实时预检档案 / 选题简报） ---------- */
+.ws-new-dialog {
+  width: min(980px, calc(100vw - 36px));
+  max-width: 980px;
+  height: min(82dvh, 620px);
+  max-height: min(86dvh, 720px);
+}
+.ws-new-tabs {
+  margin-left: 2px;
+}
+
+.ws-new-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 0.88fr);
+  overflow: hidden;
+}
+
+.ws-new-editor-col {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--card);
+  border-right: 1px solid var(--line);
+}
+.ws-new-dossier {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background-color: var(--bg);
+  background-image: radial-gradient(color-mix(in srgb, var(--ink2) 20%, transparent) 0.85px, transparent 0.85px);
+  background-size: 16px 16px;
+}
+:is(.ws-new-editor-col, .ws-new-dossier) > * { flex: none; }
+
+.ws-new-editor-col > .ws-ccw-group-head {
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.ws-new-editor-col > .ws-ccw-group-head > label {
+  white-space: nowrap;
+}
+.ws-new-inline-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+}
+.ws-new-inline-ops .ws-wsw-add-btn {
+  white-space: nowrap;
+  flex: none;
+}
+.ws-new-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.ws-new-upload-btn:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: color-mix(in srgb, var(--ink) 28%, var(--line));
+}
+
+.ws-new-md-shell {
+  position: relative;
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  overflow: hidden;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.ws-new-md-shell:focus-within {
+  border-color: var(--ink);
+  background: var(--card);
+}
+.ws-new-md-shell.is-dragging {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.ws-new-md-textarea {
+  width: 100%;
+  flex: 1 0 auto;
+  min-height: 280px;
+  padding: 14px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.72;
+  resize: vertical;
+}
+.ws-root .ws-new-md-textarea:focus,
+.ws-root .ws-new-md-textarea:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+.ws-new-drop-overlay {
+  position: absolute;
+  inset: 10px;
+  border-radius: 9px;
+  border: 1.5px dashed var(--accent);
+  background: color-mix(in srgb, var(--card) 92%, transparent);
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  pointer-events: none;
+}
+
+.ws-new-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--ink2);
+}
+.ws-new-file-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-new-topic-input {
+  height: 42px;
+  font-size: 15px;
+  font-weight: 550;
+}
+.ws-new-material-textarea {
+  min-height: 210px;
+  line-height: 1.7;
+}
+
+.ws-new-card {
+  display: grid;
+  gap: 8px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.045);
+}
+.ws-new-card-eyebrow {
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .12em;
+  color: var(--ink3, var(--ink2));
+}
+.ws-new-card-title {
+  margin: 0;
+  font-family: var(--dh-serif);
+  font-size: 18px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.ws-new-card-title.is-empty {
+  color: var(--ink3, var(--ink2));
+  font-weight: 500;
+}
+.ws-new-card-excerpt {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink2);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.ws-new-card-meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-new-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.ws-new-metrics > div {
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  display: grid;
+  gap: 4px;
+}
+.ws-new-metrics dt {
+  font-size: 11px;
+  color: var(--ink2);
+}
+.ws-new-metrics dd {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.2;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.ws-new-metrics dd small {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink2);
+}
+
+.ws-new-transfer {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 11px 13px;
+  border: 1px solid color-mix(in srgb, var(--ok) 28%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ok) 8%, var(--card));
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ok);
+}
+.ws-new-transfer.is-pending {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ws-new-transfer > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.ws-new-empty-card {
+  position: relative;
+  padding: 36px 20px;
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  background: repeating-linear-gradient(-45deg, transparent 0 9px, color-mix(in srgb, var(--ink) 2.5%, transparent) 9px 10px), var(--card);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+}
+.ws-new-empty-card::after {
+  content: '';
+  position: absolute;
+  inset: 10px;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--ink2) 32%, transparent);
+  background:
+    linear-gradient(currentColor, currentColor) top left / 10px 1px,
+    linear-gradient(currentColor, currentColor) top right / 10px 1px,
+    linear-gradient(currentColor, currentColor) bottom left / 10px 1px,
+    linear-gradient(currentColor, currentColor) bottom right / 10px 1px,
+    linear-gradient(currentColor, currentColor) top left / 1px 10px,
+    linear-gradient(currentColor, currentColor) top right / 1px 10px,
+    linear-gradient(currentColor, currentColor) bottom left / 1px 10px,
+    linear-gradient(currentColor, currentColor) bottom right / 1px 10px;
+  background-repeat: no-repeat;
+}
+.ws-new-empty-card strong {
+  font-family: var(--dh-serif);
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ws-new-empty-card small {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink2);
+}
+
+.ws-new-style-box {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+.ws-new-style-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.ws-new-style-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink3, var(--ink2));
+  opacity: .55;
+}
+.ws-new-style-dot.is-on {
+  background: var(--ok);
+  opacity: 1;
+}
+.ws-new-style-box p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink2);
+}
+.ws-new-style-btn {
+  justify-self: start;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+  padding: 2px 0;
+}
+.ws-new-style-btn:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 820px) {
+  .ws-new-dialog {
+    height: auto;
+    max-height: min(88dvh, 720px);
+  }
+  .ws-new-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    align-content: start;
+    overflow: auto;
+  }
+  .ws-new-editor-col,
+  .ws-new-dossier {
+    min-height: auto;
+    overflow: visible;
+    border-right: 0;
+  }
+  .ws-new-editor-col {
+    border-bottom: 1px solid var(--line);
+  }
+  .ws-new-md-textarea {
+    min-height: 200px;
+  }
+}
+@media (max-width: 400px) {
+  .ws-new-editor-col,
+  .ws-new-dossier {
+    padding: 16px;
+  }
+}
+
+/* ---------- 新建选题袋弹层（配置栏 × 牛皮纸封签实景） ---------- */
+dialog.ws-bag-dialog {
+  width: min(880px, calc(100vw - 36px));
+  max-width: 880px;
+  height: min(76dvh, 520px);
+  max-height: min(86dvh, 620px);
+  margin: auto;
+  color: var(--ink);
+  color-scheme: inherit;
+}
+dialog.ws-bag-dialog:not([open]) { display: none; }
+dialog.ws-bag-dialog::backdrop { background: rgb(0 0 0 / .38); }
+
+.ws-bag-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.92fr);
+  overflow: hidden;
+}
+
+.ws-bag-form-col {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  background: var(--card);
+  border-right: 1px solid var(--line);
+}
+.ws-bag-stage {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 22px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background-color: var(--bg);
+  background-image: radial-gradient(color-mix(in srgb, var(--ink2) 20%, transparent) 0.85px, transparent 0.85px);
+  background-size: 16px 16px;
+}
+:is(.ws-bag-form-col, .ws-bag-stage) > * { flex: none; }
+
+.ws-bag-date-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ws-bag-date-input {
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.ws-bag-date-input:focus {
+  outline: 0;
+  border-color: var(--ink);
+  background: var(--card);
+}
+.ws-bag-presets {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ws-bag-preset {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--ink2);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.ws-bag-preset:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--ink) 28%, var(--line));
+  color: var(--ink);
+}
+.ws-bag-preset.is-on {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+}
+.ws-bag-sched-hint {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
+}
+.ws-bag-sched-hint > i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.ws-bag-kind-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink2);
+  white-space: nowrap;
+}
+.ws-bag-kind-pill.is-sponsored {
+  border-color: color-mix(in srgb, var(--dh-terracotta) 36%, var(--line));
+  background: var(--cinnabar-soft);
+  color: var(--dh-terracotta);
+}
+
+.ws-bag-stage-center {
+  flex: 1 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 0;
+}
+
+/* 档案袋封签实景 */
+.ws-bag-envelope {
+  width: 100%;
+  max-width: 344px;
+  display: flex;
+  flex-direction: column;
+}
+.ws-bag-tab {
+  align-self: flex-start;
+  margin-left: 14px;
+  padding: 4px 12px 3px;
+  border: 1px solid var(--kraft-line, var(--line));
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: var(--kraft, var(--panel));
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .1em;
+  color: var(--ink2);
+}
+.ws-bag-envelope.is-sponsored .ws-bag-tab {
+  border-color: color-mix(in srgb, var(--dh-terracotta) 35%, var(--kraft-line, var(--line)));
+  background: var(--cinnabar-soft);
+  color: var(--dh-terracotta);
+}
+.ws-bag-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--kraft-line, var(--line));
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.065), 0 1px 3px rgba(15, 23, 42, 0.035);
+  transition: border-color var(--dur-base) var(--ease-out);
+}
+.ws-bag-envelope.is-sponsored .ws-bag-sheet {
+  border-color: color-mix(in srgb, var(--dh-terracotta) 35%, var(--kraft-line, var(--line)));
+}
+.ws-bag-sheet-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ws-bag-serial {
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .14em;
+  color: var(--ink3, var(--ink2));
+}
+.ws-bag-due-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ok);
+}
+.ws-bag-due-muted {
+  font-size: 11px;
+  color: var(--ink3, var(--ink2));
+}
+.ws-bag-sheet-title {
+  margin: 0;
+  min-height: 54px;
+  font-family: var(--dh-serif);
+  font-size: 19px;
+  line-height: 1.42;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.ws-bag-sheet-title.is-empty {
+  color: var(--ink3, var(--ink2));
+  font-weight: 500;
+}
+.ws-bag-partner-stamp {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px dashed color-mix(in srgb, var(--dh-terracotta) 38%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cinnabar-soft) 55%, var(--card));
+  font-size: 12px;
+}
+.ws-bag-partner-stamp > span {
+  color: var(--dh-terracotta);
+  font-weight: 600;
+  flex: none;
+}
+.ws-bag-partner-stamp > strong {
+  color: var(--ink);
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-bag-sheet-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 11px;
+  border-top: 1px solid var(--hair, var(--line));
+  font-size: 11.5px;
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 820px) {
+  dialog.ws-bag-dialog {
+    height: auto;
+    max-height: min(88dvh, 700px);
+  }
+  .ws-bag-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    align-content: start;
+    overflow: auto;
+  }
+  .ws-bag-form-col,
+  .ws-bag-stage {
+    min-height: auto;
+    overflow: visible;
+    border-right: 0;
+  }
+  .ws-bag-form-col {
+    border-bottom: 1px solid var(--line);
+  }
+}
+@media (max-width: 400px) {
+  .ws-bag-form-col,
+  .ws-bag-stage {
+    padding: 16px;
   }
 }

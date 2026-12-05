@@ -17,6 +17,29 @@ function parseListTokens(raw) {
     .filter(Boolean)
 }
 
+function offsetDateStr(days) {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() + days)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function formatBagDateLabel(dateStr) {
+  if (!dateStr) return ''
+  const [y, m, d] = dateStr.split('-').map(Number)
+  if (!y || !m || !d) return dateStr
+  const now = new Date()
+  now.setHours(0, 0, 0, 0)
+  const target = new Date(y, m - 1, d)
+  const diff = Math.round((target.getTime() - now.getTime()) / 86400000)
+  const base = `${m} 月 ${d} 日`
+  if (diff === 0) return `${base} · 今天`
+  if (diff === 1) return `${base} · 明天`
+  if (diff > 1 && diff <= 30) return `${base} · 还剩 ${diff} 天`
+  if (diff < 0) return `${base} · 已过 ${Math.abs(diff)} 天`
+  return `${y}/${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')}`
+}
+
 export function CreateBagDialog({ initialTitle = '', noteIds = null, onCreated, onClose }) {
   const { closing, requestClose } = useDialogClose(onClose)
   const [type, setType] = React.useState('topic')
@@ -24,24 +47,16 @@ export function CreateBagDialog({ initialTitle = '', noteIds = null, onCreated, 
   const [targetDate, setTargetDate] = React.useState('')
   const [partner, setPartner] = React.useState('')
   const [submitting, setSubmitting] = React.useState(false)
+  const dialogRef = React.useRef(null)
   const titleRef = React.useRef(null)
   const headingId = React.useId()
 
   React.useEffect(() => {
+    const dialog = dialogRef.current
+    if (dialog && !dialog.open) dialog.showModal()
     requestAnimationFrame(() => titleRef.current?.focus())
+    return () => { if (dialog?.open) dialog.close() }
   }, [])
-
-  React.useEffect(() => {
-    const onKey = event => {
-      if (event.key === 'Escape' && !submitting) {
-        event.preventDefault()
-        event.stopPropagation()
-        requestClose()
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [requestClose, submitting])
 
   const submit = async event => {
     event.preventDefault()
@@ -93,80 +108,202 @@ export function CreateBagDialog({ initialTitle = '', noteIds = null, onCreated, 
     }
   }
 
+  const isSponsored = type === 'sponsored'
+  const datePresets = React.useMemo(() => [
+    { label: '3 天后', value: offsetDateStr(3) },
+    { label: '7 天后', value: offsetDateStr(7) },
+    { label: '14 天后', value: offsetDateStr(14) },
+  ], [])
+  const dateLabel = formatBagDateLabel(targetDate)
+
   return (
-    <div
-      className={`ws-scrim${closing ? ' is-closing' : ''}`}
-      onClick={e => { if (e.target === e.currentTarget && !submitting) requestClose() }}
+    <dialog
+      ref={dialogRef}
+      className={`ws-dialog ws-ccw ws-bag-dialog${closing ? ' is-closing' : ''}`}
+      aria-labelledby={headingId}
+      onCancel={e => { e.preventDefault(); if (!submitting) requestClose() }}
+      onMouseDown={e => { if (e.target === e.currentTarget && !submitting) requestClose() }}
     >
-      <form className="ws-dialog ws-prep-modal" role="dialog" aria-modal="true" aria-labelledby={headingId} onSubmit={submit}>
-        <div className="ws-dialog-head">
-          <h2 id={headingId} className="ws-dialog-title">
-            {noteIds?.length ? `合成新选题袋（${noteIds.length} 条纸条）` : '新建选题袋'}
-          </h2>
-          <button type="button" className="ws-prep-icon-btn" aria-label="关闭" disabled={submitting} onClick={requestClose}>
+      <form className="ws-ccw-form" onSubmit={submit}>
+        <header className="ws-ccw-head">
+          <div className="ws-ccw-head-main">
+            <h2 id={headingId} className="ws-ccw-title">
+              {noteIds?.length ? `合成新选题袋（${noteIds.length} 条纸条）` : '新建选题袋'}
+            </h2>
+            <SlidingTabs activeKey={type} className="ws-tabs ws-new-tabs" role="tablist" aria-label="袋子类型">
+              <button type="button" role="tab" disabled={submitting} aria-selected={!isSponsored} className={!isSponsored ? 'is-on' : ''} onClick={() => setType('topic')}>
+                普通选题
+              </button>
+              <button type="button" role="tab" disabled={submitting} aria-selected={isSponsored} className={isSponsored ? 'is-on' : ''} onClick={() => setType('sponsored')}>
+                商单
+              </button>
+            </SlidingTabs>
+          </div>
+          <button type="button" className="ws-icon-btn ws-ccw-close" aria-label="关闭" disabled={submitting} onClick={requestClose}>
             <PrepIcon name="close" />
           </button>
-        </div>
+        </header>
 
-        <div className="ws-prep-type-row">
-          <SlidingTabs activeKey={type} className="ws-tabs ws-prep-seg" role="tablist" aria-label="袋子类型">
-            <button type="button" role="tab" aria-selected={type === 'topic'} className={type === 'topic' ? 'is-on' : ''} onClick={() => setType('topic')}>
-              普通选题
-            </button>
-            <button type="button" role="tab" aria-selected={type === 'sponsored'} className={type === 'sponsored' ? 'is-on' : ''} onClick={() => setType('sponsored')}>
-              商单
-            </button>
-          </SlidingTabs>
-          <span className="ws-muted ws-small">
-            {type === 'sponsored' ? '自带甲方要点卡，成稿后自动对接商单防踩坑体检' : '随时可一键切换为商单'}
-          </span>
-        </div>
+        <div className="ws-ccw-step2">
+          <div className="ws-bag-split">
+            <div className="ws-bag-form-col">
+              <section className="ws-ccw-group">
+                <div className="ws-ccw-group-head">
+                  <span>选题方向</span>
+                  <em>DIRECTION</em>
+                </div>
+                <label className="ws-ccw-field">
+                  <span className="ws-ccw-field-head">
+                    <span>写一句方向或暂定标题</span>
+                    <small className="ws-ccw-count">{title.trim().length} / 120</small>
+                  </span>
+                  <input
+                    ref={titleRef}
+                    className="ws-new-topic-input"
+                    value={title}
+                    maxLength={120}
+                    required
+                    disabled={submitting}
+                    placeholder={isSponsored ? '例如：Cursor 2.0 重构实战：真实提效还是营销话术？' : '写一句方向或暂定标题…'}
+                    onChange={e => setTitle(e.target.value)}
+                  />
+                </label>
+              </section>
 
-        <label className="ws-field">
-          <span>选题方向</span>
-          <input
-            ref={titleRef}
-            value={title}
-            maxLength={120}
-            required
-            placeholder={type === 'sponsored' ? '例如：Cursor 2.0 重构实战：真实提效还是营销话术？' : '写一句方向或暂定标题…'}
-            onChange={e => setTitle(e.target.value)}
-          />
-        </label>
+              {isSponsored ? (
+                <section className="ws-ccw-group">
+                  <div className="ws-ccw-group-head">
+                    <span>合作方 / 产品名</span>
+                    <em>PARTNER</em>
+                  </div>
+                  <label className="ws-ccw-field">
+                    <span className="ws-ccw-field-head">
+                      <span>选填 · 建袋后可贴甲方原文一键提炼要点卡</span>
+                      <small className="ws-ccw-count">{partner.trim().length} / 60</small>
+                    </span>
+                    <input
+                      value={partner}
+                      maxLength={60}
+                      disabled={submitting}
+                      placeholder="例如：Cursor / 飞书 / 某产品"
+                      onChange={e => setPartner(e.target.value)}
+                    />
+                  </label>
+                </section>
+              ) : null}
 
-        {type === 'sponsored' ? (
-          <label className="ws-field">
-            <span>合作方 / 产品名（选填，可在抽屉继续完善要点卡）</span>
-            <input
-              value={partner}
-              maxLength={60}
-              placeholder="例如：Cursor / 飞书 / 某产品"
-              onChange={e => setPartner(e.target.value)}
-            />
-          </label>
-        ) : null}
+              <section className="ws-ccw-group">
+                <div className="ws-ccw-group-head">
+                  <span>目标交稿 / 发稿日（选填）</span>
+                  {targetDate ? (
+                    <button type="button" className="ws-wsw-add-btn" disabled={submitting} onClick={() => setTargetDate('')}>
+                      清除日期
+                    </button>
+                  ) : (
+                    <em>DEADLINE</em>
+                  )}
+                </div>
+                <div className="ws-bag-date-row">
+                  <input
+                    type="date"
+                    className="ws-bag-date-input"
+                    aria-label="目标交稿或发稿日"
+                    value={targetDate}
+                    min="2000-01-01"
+                    max="2100-12-31"
+                    disabled={submitting}
+                    onChange={e => setTargetDate(e.target.value)}
+                  />
+                  <div className="ws-bag-presets" role="group" aria-label="快捷日期">
+                    {datePresets.map(preset => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className={`ws-bag-preset${targetDate === preset.value ? ' is-on' : ''}`}
+                        disabled={submitting}
+                        onClick={() => setTargetDate(targetDate === preset.value ? '' : preset.value)}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {targetDate ? (
+                  <p className="ws-bag-sched-hint">
+                    <i aria-hidden="true" />
+                    将在「排期」视图自动占位 · {dateLabel}
+                  </p>
+                ) : null}
+              </section>
+            </div>
 
-        <label className="ws-field">
-          <span>
-            目标交稿 / 发稿日（选填）
-            {targetDate ? <em className="ws-prep-sched-dot">● 将在排期占位</em> : null}
-          </span>
-          <div className="ws-prep-date-inline">
-            <input type="date" value={targetDate} min="2000-01-01" max="2100-12-31" onChange={e => setTargetDate(e.target.value)} />
-            {targetDate ? (
-              <button type="button" className="ws-prep-text-btn" onClick={() => setTargetDate('')}>清除日期</button>
-            ) : null}
+            <aside className="ws-bag-stage" aria-label="选题袋封签预览">
+              <div className="ws-ccw-stage-bar">
+                <span className="ws-ccw-kicker">DOSSIER PREVIEW · 封签实景</span>
+                <span className={`ws-bag-kind-pill${isSponsored ? ' is-sponsored' : ''}`}>
+                  {isSponsored ? '商单袋' : '普通选题'}
+                </span>
+              </div>
+
+              <div className="ws-bag-stage-center">
+                <div className={`ws-bag-envelope${isSponsored ? ' is-sponsored' : ''}`}>
+                  <div className="ws-bag-tab">
+                    <span>{isSponsored ? '商单 · BRIEF' : '选题袋 · TOPIC'}</span>
+                  </div>
+                  <div className="ws-bag-sheet">
+                    <div className="ws-bag-sheet-top">
+                      <span className="ws-bag-serial">{isSponsored ? 'SPONSORED' : 'EDITORIAL'}</span>
+                      {targetDate ? (
+                        <span className="ws-bag-due-badge">● 排期占位</span>
+                      ) : (
+                        <span className="ws-bag-due-muted">未设截稿日</span>
+                      )}
+                    </div>
+                    <h3 className={`ws-bag-sheet-title${title.trim() ? '' : ' is-empty'}`}>
+                      {title.trim() || '写一句方向或暂定标题…'}
+                    </h3>
+                    {isSponsored ? (
+                      <div className="ws-bag-partner-stamp">
+                        <span>合作方</span>
+                        <strong>{partner.trim() || '待补充合作方'}</strong>
+                      </div>
+                    ) : null}
+                    <div className="ws-bag-sheet-foot">
+                      <span>{noteIds?.length ? `收入 ${noteIds.length} 条纸条` : '0 条纸条 · 随时可丢素材'}</span>
+                      <span>{dateLabel || '无固定日期'}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <p className="ws-ccw-stage-note">
+                {isSponsored
+                  ? '自带甲方要点卡（支持 PDF / Word 一键提炼），成稿后自动对接商单防踩坑体检。'
+                  : '随时可在袋内一键切换为商单；建袋后可直接往里丢纸条、截图与链接。'}
+              </p>
+            </aside>
           </div>
-        </label>
 
-        <div className="ws-dialog-foot">
-          <button type="button" className="ws-prep-btn is-ghost" disabled={submitting} onClick={requestClose}>取消</button>
-          <button type="submit" className="ws-prep-btn is-primary" disabled={submitting || !title.trim()}>
-            {submitting ? '正在创建…' : '创建并打开'}
-          </button>
+          <footer className="ws-ccw-foot">
+            <div className="ws-ccw-foot-left">
+              <span className="ws-ccw-foot-note">
+                {noteIds?.length
+                  ? `将把已选的 ${noteIds.length} 条自由纸条收进新选题袋`
+                  : isSponsored
+                    ? '建袋后自动打开抽屉，可直接补充甲方要点卡'
+                    : '创建后自动打开选题袋抽屉'}
+              </span>
+            </div>
+            <div className="ws-ccw-foot-right">
+              <button type="button" className="ws-btn" disabled={submitting} onClick={requestClose}>取消</button>
+              <button type="submit" className="ws-btn is-primary" disabled={submitting || !title.trim()}>
+                {submitting ? '正在创建…' : noteIds?.length ? '合成并打开' : '创建并打开'}
+              </button>
+            </div>
+          </footer>
         </div>
       </form>
-    </div>
+    </dialog>
   )
 }
 

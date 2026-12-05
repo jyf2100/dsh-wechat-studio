@@ -3365,11 +3365,23 @@ export function NewDialog() {
   const isAntigravity = getHostKind() === 'antigravity'
   const useAntigravityWrite = tab === 'write' && isAntigravity && !hasDirectModel
   const { closing, requestClose } = useDialogClose(() => setState({ dialog: null, newDialogDraft: null }))
-  const close = () => { if (!locked) requestClose() }
+  const close = React.useCallback(() => { if (!locked) requestClose() }, [locked, requestClose])
+
+  React.useEffect(() => {
+    const onKey = e => {
+      if (e.key === 'Escape') close()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [close])
+
   const openStyleFromNew = () => {
     setState({ newDialogDraft: { tab, topic, material, markdown } })
     openStyleWizard(1, { returnTo: 'new' })
   }
+  const canSubmit = !locked && (tab === 'paste' ? Boolean(markdown.trim()) : Boolean(topic.trim()))
+  const materialChars = Array.from(material.trim().replace(/\s/g, '')).length
+
   const submit = async event => {
     event.preventDefault()
     if (busy || readingRef.current) return
@@ -3395,40 +3407,155 @@ export function NewDialog() {
     setBusy(false)
     if (ok) setState({ dialog: null, newDialogDraft: null, module: 'paper', paperHome: false, view: 'paper', editing: null })
   }
+
   return (
     <div className={`ws-scrim${closing ? ' is-closing' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
-      <form className={`ws-dialog ${tab === 'paste' ? 'ws-import-dialog' : ''}`} role="dialog" aria-modal="true" aria-label="新建文章" onSubmit={submit}>
-        <div className="ws-dialog-head">
-          <SlidingTabs activeKey={tab} className="ws-tabs" role="tablist">
-            <button type="button" role="tab" disabled={locked} aria-selected={tab === 'paste'} className={tab === 'paste' ? 'is-on' : ''} onClick={() => setTab('paste')}>贴入已有文章</button>
-            <button type="button" role="tab" disabled={locked} aria-selected={tab === 'write'} className={tab === 'write' ? 'is-on' : ''} onClick={() => setTab('write')}>从选题写</button>
-          </SlidingTabs>
-          <button type="button" className="ws-icon-btn" aria-label="关闭" onClick={close}><Icon name="close" /></button>
-        </div>
-        {tab === 'paste' ? (
-          <MarkdownImportFields Icon={Icon} value={markdown} onChange={setMarkdown} locked={locked} reading={reading} onReadingChange={handleReadingChange} />
-        ) : (
-          <>
-            <label className="ws-field"><span>选题</span>
-              <input type="text" required value={topic} placeholder="一句话说清这篇要写什么" onChange={e => setTopic(e.target.value)} />
-            </label>
-            <label className="ws-field"><span>素材（可选）</span>
-              <textarea rows={8} value={material} placeholder="聊天记录、笔记、数据、你的原话。正文只会用这里出现过的事实，缺的地方会留 [可补] 占位。" onChange={e => setMaterial(e.target.value)} />
-            </label>
-            {!hasPersonalWriterStyle ? (
-              <p className="ws-muted ws-small ws-style-inline-hint">
-                当前按内置默认风格写作 · <button type="button" className="ws-link" disabled={locked} onClick={openStyleFromNew}>生成我的风格</button>
-              </p>
-            ) : null}
-          </>
-        )}
-        <div className="ws-dialog-foot">
-          <button type="button" className="ws-btn" onClick={close}>取消</button>
-          <button type="submit" className="ws-btn is-primary" disabled={locked || (tab === 'paste' && !markdown.trim())}>
-            {busy
-              ? (tab === 'paste' ? '正在导入…' : useAntigravityWrite ? '正在发送…' : '正在创建…')
-              : (tab === 'paste' ? '放上稿面' : useAntigravityWrite ? '发给 Antigravity 写稿' : '开始写')}
+      <form
+        className="ws-dialog ws-ccw ws-new-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="新建文章"
+        onSubmit={submit}
+        onKeyDown={e => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && canSubmit) {
+            e.preventDefault()
+            void submit(e)
+          }
+        }}
+      >
+        <header className="ws-ccw-head">
+          <div className="ws-ccw-head-main">
+            <h2 className="ws-ccw-title">新建文章</h2>
+            <SlidingTabs activeKey={tab} className="ws-tabs ws-new-tabs" role="tablist">
+              <button type="button" role="tab" disabled={locked} aria-selected={tab === 'paste'} className={tab === 'paste' ? 'is-on' : ''} onClick={() => setTab('paste')}>贴入已有文章</button>
+              <button type="button" role="tab" disabled={locked} aria-selected={tab === 'write'} className={tab === 'write' ? 'is-on' : ''} onClick={() => setTab('write')}>从选题写</button>
+            </SlidingTabs>
+          </div>
+          <button type="button" className="ws-icon-btn ws-ccw-close" aria-label="关闭" disabled={locked} onClick={close}>
+            <Icon name="close" />
           </button>
+        </header>
+
+        <div className="ws-ccw-step2">
+          {tab === 'paste' ? (
+            <MarkdownImportFields
+              Icon={Icon}
+              value={markdown}
+              onChange={setMarkdown}
+              locked={locked}
+              reading={reading}
+              onReadingChange={handleReadingChange}
+              studio
+            />
+          ) : (
+            <div className="ws-new-split">
+              <div className="ws-new-editor-col">
+                <section className="ws-ccw-group">
+                  <div className="ws-ccw-group-head">
+                    <span>选题方向</span>
+                    <em>TOPIC</em>
+                  </div>
+                  <label className="ws-ccw-field">
+                    <span className="ws-ccw-field-head">
+                      <span>一句话说清这篇要写什么</span>
+                      <small className="ws-ccw-count">{topic.trim().length} / 120</small>
+                    </span>
+                    <input
+                      type="text"
+                      className="ws-new-topic-input"
+                      required
+                      maxLength={120}
+                      disabled={locked}
+                      value={topic}
+                      placeholder="比如：为什么我把 Agent 权限从提示词挪进了运行时"
+                      onChange={e => setTopic(e.target.value)}
+                    />
+                  </label>
+                </section>
+
+                <section className="ws-ccw-group">
+                  <div className="ws-ccw-group-head">
+                    <span>事实与素材（可选）</span>
+                    {material ? (
+                      <button type="button" className="ws-wsw-add-btn" disabled={locked} onClick={() => setMaterial('')}>清空</button>
+                    ) : (
+                      <em>MATERIAL</em>
+                    )}
+                  </div>
+                  <label className="ws-ccw-field">
+                    <span className="ws-sr">素材（可选）</span>
+                    <textarea
+                      className="ws-new-material-textarea"
+                      rows={9}
+                      disabled={locked}
+                      value={material}
+                      placeholder={'聊天记录、笔记、实测数据、你的原话。\n正文只会使用这里出现过的事实，缺失的地方会自动留 [可补] 占位。'}
+                      onChange={e => setMaterial(e.target.value)}
+                    />
+                  </label>
+                </section>
+              </div>
+
+              <aside className="ws-new-dossier" aria-label="起草规格">
+                <div className="ws-ccw-stage-bar">
+                  <span className="ws-ccw-kicker">WRITING BRIEF · 起草规格</span>
+                  <span className={`ws-gal-status-pill${topic.trim() ? ' is-ready' : ''}`}>
+                    <i aria-hidden="true" />
+                    {topic.trim() ? '已就绪' : '待填选题'}
+                  </span>
+                </div>
+
+                <div className="ws-new-card">
+                  <span className="ws-new-card-eyebrow">WORKING TITLE · 拟定方向</span>
+                  <h3 className={`ws-new-card-title${topic.trim() ? '' : ' is-empty'}`}>
+                    {topic.trim() || '等待输入选题…'}
+                  </h3>
+                  <p className="ws-new-card-meta">
+                    {materialChars ? `已提供 ${materialChars.toLocaleString('zh-CN')} 字事实素材` : '纯选题起草 · 事实缺失处将自动标 [可补]'}
+                  </p>
+                </div>
+
+                <div className="ws-new-style-box">
+                  <div className="ws-new-style-head">
+                    <span className={`ws-new-style-dot${hasPersonalWriterStyle ? ' is-on' : ''}`} aria-hidden="true" />
+                    <strong>{hasPersonalWriterStyle ? '已启用个人写作口吻' : '当前按内置默认风格写作'}</strong>
+                  </div>
+                  <p>
+                    {hasPersonalWriterStyle
+                      ? '本次起草会自动套用你在「技能」中启用的个人写作风格与标题习惯。'
+                      : '投喂 1–5 篇过往文章，即可提炼出你自己的专属写作口吻。'}
+                  </p>
+                  {!hasPersonalWriterStyle ? (
+                    <button type="button" className="ws-new-style-btn" disabled={locked} onClick={openStyleFromNew}>
+                      生成我的风格 →
+                    </button>
+                  ) : null}
+                </div>
+
+                <p className="ws-ccw-stage-note">
+                  成稿后直接进入稿面，可逐段质检、对话改稿并一键排版发往公众号。
+                </p>
+              </aside>
+            </div>
+          )}
+
+          <footer className="ws-ccw-foot">
+            <div className="ws-ccw-foot-left">
+              <span className="ws-ccw-foot-note">
+                {tab === 'paste'
+                  ? (markdown.trim() ? '⌘ / Ctrl + Enter 放上稿面' : '支持粘贴 Markdown 或直接拖入 .md 文件')
+                  : (topic.trim() ? '⌘ / Ctrl + Enter 开始起草' : '填写选题后即可开始起草')}
+              </span>
+            </div>
+            <div className="ws-ccw-foot-right">
+              <button type="button" className="ws-btn" disabled={locked} onClick={close}>取消</button>
+              <button type="submit" className="ws-btn is-primary" disabled={!canSubmit}>
+                {busy
+                  ? (tab === 'paste' ? '正在导入…' : useAntigravityWrite ? '正在发送…' : '正在创建…')
+                  : (tab === 'paste' ? '放上稿面' : useAntigravityWrite ? '发给 Antigravity 写稿' : '开始写')}
+              </button>
+            </div>
+          </footer>
         </div>
       </form>
     </div>
