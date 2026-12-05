@@ -33,29 +33,52 @@ async function pdfText(buffer) {
   }
 }
 
+function plainText(buffer) {
+  if (buffer.includes(0)) {
+    throw fail('文件内容不是纯文本，请检查原文件。', 400)
+  }
+  let text
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+  } catch {
+    throw fail('文件不是有效的 UTF-8 文本，请另存为 UTF-8 后再导入。', 400)
+  }
+  return {
+    text: text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim(),
+    warning: '',
+  }
+}
+
 export async function readBriefFile(buffer, name) {
   if (buffer.length > MAX_BRIEF_FILE_BYTES) throw fail('文件不能超过 10 MB。', 413)
   const isPdf = /\.pdf$/i.test(name)
   const isWord = /\.docx$/i.test(name)
-  if (!isPdf && !isWord) throw fail('请选择 PDF 或 Word（.docx）文件。', 400)
-  const signature = isPdf ? '%PDF-' : 'PK\x03\x04'
-  if (buffer.subarray(0, signature.length).toString('latin1') !== signature) {
-    throw fail('文件格式与扩展名不符，请检查原文件。', 400)
+  const isText = /\.(md|markdown|txt)$/i.test(name)
+  if (!isPdf && !isWord && !isText) {
+    throw fail('请选择 PDF、Word（.docx）、Markdown（.md）或纯文本（.txt）文件。', 400)
+  }
+  if (!isText) {
+    const signature = isPdf ? '%PDF-' : 'PK\x03\x04'
+    if (buffer.subarray(0, signature.length).toString('latin1') !== signature) {
+      throw fail('文件格式与扩展名不符，请检查原文件。', 400)
+    }
   }
 
   let result
   try {
     if (isPdf) result = await pdfText(buffer)
-    else {
+    else if (isWord) {
       const { docxToText } = await import('../dist/docx-text.mjs')
       result = { text: await docxToText(buffer), warning: '' }
+    } else {
+      result = plainText(buffer)
     }
   } catch (err) {
     if (err.status) throw err
     if (err.name === 'PasswordException') throw fail('PDF 已加密，请解锁后重新导入。')
-    throw fail(`无法读取${isPdf ? ' PDF' : ' Word'} 文件，请检查文件是否完整。`)
+    throw fail(`无法读取${isPdf ? ' PDF' : isWord ? ' Word' : '文本'}文件，请检查文件是否完整。`)
   }
-  if (!result.text.trim()) throw fail('Word 文件中没有可提取的文字。')
+  if (!result.text.trim()) throw fail(`${isWord ? 'Word ' : '文本'}文件中没有可提取的文字。`)
   if (result.text.length > PREP_LIMITS.maxRawText) {
     throw fail('提取出的原文超过 20,000 字，请缩短文档或复制所需内容后再提炼。')
   }

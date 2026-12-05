@@ -3590,9 +3590,9 @@ body[data-ds-dark-theme] .ws-video-swatch.is-on {
 .ws-prep-dr-brief .ws-prep-token-box { min-height: 36px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: -8px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; box-shadow: none; transition: background-color var(--dur-fast) var(--ease-out); }
 .ws-prep-dr-brief .ws-prep-token-box:focus-within { background: var(--hover); box-shadow: none; }
 .ws-prep-dr-brief .ws-prep-token-box input { flex: 1; min-width: 80px; height: 28px; padding: 0; border: 0; background: transparent; color: var(--ink); font-size: 13px; outline: 0; }
-.ws-prep-dr-brief .ws-prep-brief-pill { height: 28px; gap: 2px; padding: 0 2px 0 10px; border: 0; border-radius: 6px; background: var(--bg); color: var(--ink); font-size: 13px; }
+.ws-prep-dr-brief .ws-prep-brief-pill { height: auto; min-height: 28px; align-items: flex-start; gap: 4px; padding: 4px 4px 4px 10px; border: 0; border-radius: 6px; background: var(--bg); color: var(--ink); font-size: 13px; line-height: 20px; }
 .ws-prep-dr-brief .ws-prep-brief-pill.is-taboo { background: var(--bg); color: var(--bad); }
-.ws-prep-dr-brief .ws-prep-brief-pill button { width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border-radius: 4px; color: var(--ink2); font-size: 15px; }
+.ws-prep-dr-brief .ws-prep-brief-pill button { flex: none; width: 20px; height: 20px; display: grid; place-items: center; padding: 0; border-radius: 4px; color: var(--ink2); font-size: 15px; }
 .ws-prep-dr-brief .ws-prep-brief-pill button:hover { background: var(--hover); color: var(--ink); }
 
 /* 备料 */
@@ -3829,7 +3829,7 @@ body[data-ds-dark-theme] .ws-video-swatch.is-on {
   color: var(--ink);
   overflow-wrap: anywhere;
 }
-.ws-prep-brief-pill span { overflow-wrap: anywhere; }
+.ws-prep-brief-pill span { min-width: 0; overflow-wrap: anywhere; }
 .ws-prep-brief-pill button {
   color: var(--ink2);
   font-size: 13px;

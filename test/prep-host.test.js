@@ -764,4 +764,21 @@ test('甲方原文文件导入提取 PDF 和 Word 内容，不调用模型或写
   assert.equal(hugeXml.status, 422)
   assert.equal((await upload('假文档.docx', pdf)).status, 400)
   assert.equal((await upload('旧版.doc', wordFile('原文'))).status, 400)
+
+  const mdResult = await upload('合作说明.md', Buffer.from('\uFEFF# 甲方 Brief\r\n\r\n- 核心卖点：更快\r\n', 'utf8'))
+  assert.equal(mdResult.status, 200)
+  assert.equal(mdResult.body.text, '# 甲方 Brief\n\n- 核心卖点：更快')
+
+  const markdownResult = await upload('brief.MARKDOWN', Buffer.from('必带链接：https://example.com', 'utf8'))
+  assert.equal(markdownResult.status, 200)
+  assert.equal(markdownResult.body.text, '必带链接：https://example.com')
+
+  const txtResult = await upload('群聊纪要.txt', Buffer.from('合作方：Acme\n禁用词：第一', 'utf8'))
+  assert.equal(txtResult.status, 200)
+  assert.equal(txtResult.body.text, '合作方：Acme\n禁用词：第一')
+
+  assert.equal((await upload('空白.md', Buffer.from('  \n\t ', 'utf8'))).status, 422)
+  assert.equal((await upload('超长.txt', Buffer.from('字'.repeat(20_001), 'utf8'))).status, 422)
+  assert.equal((await upload('伪装二进制.md', Buffer.from([0x48, 0x69, 0x00, 0x21]))).status, 400)
+  assert.equal((await upload('非法编码.txt', Buffer.from([0xff, 0xfe, 0x80]))).status, 400)
 })

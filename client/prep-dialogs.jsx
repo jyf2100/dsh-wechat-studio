@@ -278,7 +278,7 @@ export function CreateBagDialog({ initialTitle = '', noteIds = null, onCreated, 
 
               <p className="ws-ccw-stage-note">
                 {isSponsored
-                  ? '自带甲方要点卡（支持 PDF / Word 一键提炼），成稿后自动对接商单防踩坑体检。'
+                  ? '自带甲方要点卡（支持 PDF / Word / MD / TXT 一键提炼），成稿后自动对接商单防踩坑体检。'
                   : '随时可在袋内一键切换为商单；建袋后可直接往里丢纸条、截图与链接。'}
               </p>
             </aside>
@@ -336,13 +336,11 @@ export function ExtractBriefDialog({ bag, onApplied, onClose }) {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [requestClose, importing, extracting, applying])
 
-  const importFile = async event => {
-    const file = event.currentTarget.files?.[0]
-    event.currentTarget.value = ''
-    if (!file || importing) return
+  const importBriefFile = async file => {
+    if (!file || importing || extracting) return
     setImportFeedback(null)
-    if (!/\.(pdf|docx)$/i.test(file.name) || file.size > 10 * 1024 * 1024) {
-      setImportFeedback({ error: '请选择不超过 10 MB 的 PDF 或 Word（.docx）文件。' })
+    if (!/\.(pdf|docx|md|markdown|txt)$/i.test(file.name) || file.size > 10 * 1024 * 1024) {
+      setImportFeedback({ error: '请选择不超过 10 MB 的 PDF、Word（.docx）、Markdown（.md）或 TXT 文件。' })
       return
     }
     setImporting(true)
@@ -360,6 +358,19 @@ export function ExtractBriefDialog({ bag, onApplied, onClose }) {
     } finally {
       setImporting(false)
     }
+  }
+
+  const importFile = event => {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    void importBriefFile(file)
+  }
+
+  const onDropFile = event => {
+    const file = event.dataTransfer?.files?.[0]
+    if (!file) return
+    event.preventDefault()
+    void importBriefFile(file)
   }
 
   const runExtract = async event => {
@@ -450,7 +461,7 @@ export function ExtractBriefDialog({ bag, onApplied, onClose }) {
           {!isPreview ? (
             <div className="ws-ex-head-copy">
               <h2 id={headingId} className="ws-ex-title">贴甲方原文提炼</h2>
-              <p className="ws-ex-sub">粘贴合作说明、群聊要点或导入 PDF / Word，预览核对后再回填要点卡。</p>
+              <p className="ws-ex-sub">粘贴合作说明、群聊要点或导入 PDF / Word / Markdown / TXT，预览核对后再回填要点卡。</p>
             </div>
           ) : (
             <div className="ws-ex-hero-row">
@@ -466,7 +477,11 @@ export function ExtractBriefDialog({ bag, onApplied, onClose }) {
 
         {!isPreview ? (
           <form className="ws-ex-form" onSubmit={runExtract}>
-            <div className="ws-ex-input-body">
+            <div
+              className="ws-ex-input-body"
+              onDragOver={e => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault() }}
+              onDrop={onDropFile}
+            >
               <label className="ws-ex-field">
                 <span className="ws-ex-field-head">
                   <span>甲方原文</span>
@@ -485,7 +500,7 @@ export function ExtractBriefDialog({ bag, onApplied, onClose }) {
                 />
               </label>
               <div className="ws-ex-import-bar">
-                <input ref={fileRef} type="file" accept=".pdf,.docx" hidden onChange={importFile} />
+                <input ref={fileRef} type="file" accept=".pdf,.docx,.md,.markdown,.txt" hidden onChange={importFile} />
                 <button
                   type="button"
                   className="ws-prep-btn is-ghost ws-ex-import-btn"
@@ -493,14 +508,14 @@ export function ExtractBriefDialog({ bag, onApplied, onClose }) {
                   onClick={() => fileRef.current?.click()}
                 >
                   <PrepIcon name="upload" size={14} />
-                  <span>{importing ? '正在读取文件…' : '上传 PDF / Word'}</span>
+                  <span>{importing ? '正在读取文件…' : '上传文件'}</span>
                 </button>
                 {importFeedback?.error ? (
                   <p className="ws-warn ws-ex-feedback" role="alert">{importFeedback.error}</p>
                 ) : importFeedback?.message ? (
                   <p className="ws-small ws-muted ws-ex-feedback" role="status">{importFeedback.message}</p>
                 ) : (
-                  <span className="ws-small ws-muted ws-ex-feedback">支持 .pdf / .docx，单文件不超过 10 MB</span>
+                  <span className="ws-small ws-muted ws-ex-feedback">支持 .pdf / .docx / .md / .txt，可拖入，不超过 10 MB</span>
                 )}
               </div>
             </div>
