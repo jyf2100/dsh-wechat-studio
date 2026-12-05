@@ -68,3 +68,92 @@ test('已带图注的图片后隔空行的短段落保持正文排版，不被�
   assert.doesNotMatch(html, /text-align:center;[^>]*>我是谁<\/p>/)
   assert.match(html, /<p style="[^"]*">我是谁<\/p>/)
 })
+
+test('极简二级标题不渲染自动序号，保留左对齐标题、可选副标题和底线', () => {
+  const { html } = renderFragment('## 阅读秩序 | Reading Order\n\n## 内容本身', { style: 'min', theme: 'ink', outro: 'false' })
+  assert.match(html, /<p style="margin:0;font-size:20px;font-weight:800;color:#111827;line-height:1\.45;">阅读秩序<\/p>/)
+  assert.match(html, />READING ORDER<\/p>/)
+  assert.match(html, />内容本身<\/p>/)
+  assert.match(html, /border-bottom:2px solid #111827;/)
+  assert.doesNotMatch(html, />0[12]</)
+})
+
+test('新增 5 套艺术典藏正文风格（画廊/瑞士/报刊/宋韵/黑金）全元素渲染合规且与 src/layout.js 同步', async () => {
+  const { STYLES: SRC_STYLES, STYLE_NAMES } = await import('../src/layout.js')
+  const artIds = ['muse', 'swiss', 'press', 'song', 'noir']
+  assert.deepEqual(Object.keys(STYLES), SRC_STYLES)
+  for (const id of artIds) {
+    assert.ok(STYLES[id], `引擎缺少风格 ${id}`)
+    assert.equal(STYLE_NAMES[id], STYLES[id].name, `src/layout.js 中 ${id} 名称不一致`)
+  }
+  const md = [
+    '# 艺术排版测试',
+    '',
+    '一段正文含 **加粗**、==高亮==、++下划线++、*斜体* 与 `code()`。',
+    '',
+    '## 一、空间与比例 | PROPORTION',
+    '',
+    '### 第一步：建立网格',
+    '',
+    '### 材质与留白',
+    '',
+    '#### 细部说明',
+    '',
+    '> 普通引用段落。',
+    '',
+    '> [!QUOTE] 拿掉一切多余装饰后，结构本身就是艺术品。',
+    '',
+    '> [!TIP] 提示卡片正文。',
+    '',
+    '- 无序一条',
+    '  - 嵌套一条',
+    '',
+    '1. 有序一条',
+    '2. 有序二条',
+    '',
+    '| 列一 | 列二 |',
+    '| --- | --- |',
+    '| 值一 | 值二 |',
+    '',
+    '---',
+    '',
+    '![画作说明](https://mmbiz.qpic.cn/demo.png)',
+    '',
+    '```prompt 风格提示词',
+    '【角色】设计总监',
+    '```',
+  ].join('\n')
+
+  for (const id of artIds) {
+    const res = renderFragment(md, { style: id, theme: 'navy', outro: 'true', endMark: 'colophon' })
+    assert.equal(res.style, id)
+    assert.equal(res.issues.length, 0, `${id} 风格不应有自查告警：${res.issues.join('；')}`)
+    assert.doesNotMatch(res.html, /#0A0B0[1-5]/, `${id} 风格不应残留占位色`)
+    const svgs = res.html.match(/<svg[\s\S]*?<\/svg>/g) ?? []
+    for (const svg of svgs) {
+      assert.doesNotMatch(svg, /\s(id|class)="|<style|<script|Gradient/, `${id} 风格的 SVG 含公众号禁用属性`)
+    }
+  }
+
+  // 专项回归：宋韵去泛国风（卷一 + 收紧字距 + 高对比图注）、画廊高对比度、黑金固定香槟金 + 4px 圆角 + 偏轴构图
+  const songRes = renderFragment(md, { style: 'song', theme: 'forest', outro: 'true' })
+  assert.match(songRes.html, />卷一</)
+  assert.doesNotMatch(songRes.html, />卷 壹</)
+  assert.match(songRes.html, /letter-spacing:0\.45px;color:#26221E;/)
+  assert.match(songRes.html, /color:#5C5449;[^>]*>· 画作说明 ·</)
+
+  const museRes = renderFragment(md, { style: 'muse', theme: 'ink', outro: 'true' })
+  assert.match(museRes.html, /color:#1F1E1C;/)
+  assert.match(museRes.html, /color:#5E5B55;[^>]*><span[^>]*>PLATE · <\/span>画作说明</)
+
+  const noirBlue = renderFragment(md, { style: 'noir', theme: 'blue', outro: 'true', endMark: 'colophon' })
+  assert.match(noirBlue.html, /#C8B08A/)
+  assert.doesNotMatch(noirBlue.html, /#A6BBE2/, '黑金切到科技蓝时不应变成蓝灰线色')
+  assert.match(noirBlue.html, /border-radius:4px;/)
+  assert.doesNotMatch(noirBlue.html, /border-radius:14px;/)
+  assert.match(noirBlue.html, /text-align:left;/)
+
+  assert.deepEqual(STYLES.muse.themes, ['ink', 'morandi'])
+  assert.deepEqual(STYLES.song.themes, ['forest', 'cocoa'])
+  assert.deepEqual(STYLES.noir.themes, ['navy'])
+})

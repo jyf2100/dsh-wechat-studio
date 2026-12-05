@@ -69,7 +69,7 @@ export function parseImageFrameAlt(alt) {
  */
 export function renderTabImageHtml({ src, alt = '', theme = {}, captionHtml } = {}) {
   const T = { ...DEFAULT_THEME, ...theme }
-  const isDark = T.st === 'dark'
+  const isDark = T.st === 'dark' || T.st === 'noir'
   const frameBg = isDark ? '#1C212B' : '#F4F5F7'
   const frameBorder = isDark ? '#2C3444' : '#E2E5EB'
   const tabInk = isDark ? '#E6EAF0' : '#18181B'

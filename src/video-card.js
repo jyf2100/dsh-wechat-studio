@@ -227,7 +227,7 @@ function renderApertureInner(card, slotStyle, previewSlotHtml = '') {
 
 // 01. 原色钛金属 · Titanium（id: cinema）
 function renderTitaniumCard(card, T, previewSlotHtml) {
-  const isDark = T.st === 'dark'
+  const isDark = T.st === 'dark' || T.st === 'noir'
   const shellBg = isDark
     ? 'linear-gradient(180deg,#252528 0%,#1C1C1F 56%,#161619 100%)'
     : 'linear-gradient(180deg,#F7F5F1 0%,#EFEDE8 56%,#E6E3DC 100%)'
@@ -298,7 +298,7 @@ function renderTitaniumCard(card, T, previewSlotHtml) {
 
 // 02. 典藏白页 · Gallery（id: editorial）— Apple Newsroom 标题前置导读构图
 function renderGalleryCard(card, T, previewSlotHtml) {
-  const isDark = T.st === 'dark'
+  const isDark = T.st === 'dark' || T.st === 'noir'
   const cardBg = isDark ? '#1C1C1E' : '#FFFFFF'
   const cardBorder = isDark ? '#2C2C2E' : '#EAEAEF'
   const cardShadow = isDark
@@ -357,7 +357,7 @@ function renderGalleryCard(card, T, previewSlotHtml) {
 
 // 03. 悬浮视窗 · Air（id: studio）— Apple.com Bento 柔雾托盘 + 全出血纯白浮卡
 function renderAirCard(card, T, previewSlotHtml) {
-  const isDark = T.st === 'dark'
+  const isDark = T.st === 'dark' || T.st === 'noir'
   const trayBg = isDark ? '#141416' : '#F5F5F7'
   const trayBorder = isDark ? '#26262A' : '#EAEAEF'
   const innerBg = isDark ? '#1E1E22' : '#FFFFFF'

@@ -28,20 +28,26 @@ export const THEMES = {
   cocoa: theme('可可棕', '#603F2C', '#F9F7F5', '#EEE5DF', '#C8B7A9', '#F8E3B0'),
   dusty: theme('豆沙粉', '#9D5C61', '#FBF6F6', '#F5E2E2', '#D5B0AF', '#F9E6BF'),
 }
-// 10 套风格：不只换颜色，标题、强调、引用、列表、分隔线、图片的结构都不同。r 是卡片圆角
+// 15 套风格：不只换颜色，标题、强调、引用、列表、分隔线、图片的结构都不同。r 是卡片圆角
 export const STYLES = {
-  std: { name: '标准', r: 14, desc: 'PART 大标题 + 荧光笔 + 圆角卡片' },
-  mag: { name: '杂志', r: 2, desc: '宋体标题居中、细线、留白多' },
-  min: { name: '极简', r: 0, desc: '黑白为主、无底色、左对齐' },
-  geek: { name: '极客', r: 6, desc: '等宽字标签、虚线框、终端感' },
-  bold: { name: '醒目', r: 16, desc: '大色块标题、粗圆角、强对比' },
-  neo: { name: '质感', r: 16, desc: '巨型数字和大引号做底纹、细线描边、柔和阴影、浅色金句卡' },
-  note: { name: '手账', r: 6, desc: '便签贴纸编号、荧光笔、虚线和纸胶带' },
-  zen: { name: '雅致', r: 2, desc: '印章编号、宋体标题居中、双线金句' },
-  bento: { name: '卡片', r: 20, desc: '大圆角色块、胶囊编号、轻盈扁平' },
-  dark: { name: '暗夜', r: 14, desc: '深色底、亮色强调，科技感' },
+  std: { name: '标准', r: 14, desc: 'PART 大标题 + 荧光笔 + 圆角卡片', themes: ['orange', 'blue'] },
+  mag: { name: '杂志', r: 2, desc: '宋体标题居中、细线、留白多', themes: ['ink', 'morandi'] },
+  min: { name: '极简', r: 0, desc: '黑白为主、无底色、不加额外编号、左对齐', themes: ['ink', 'mist'] },
+  geek: { name: '极客', r: 6, desc: '等宽字标签、虚线框、终端感', themes: ['blue', 'ink'] },
+  bold: { name: '醒目', r: 16, desc: '大色块标题、粗圆角、强对比', themes: ['orange', 'rose'] },
+  neo: { name: '质感', r: 16, desc: '巨型数字和大引号做底纹、细线描边、柔和阴影、浅色金句卡', themes: ['orange', 'navy'] },
+  note: { name: '手账', r: 6, desc: '便签贴纸编号、荧光笔、虚线和纸胶带', themes: ['amber', 'matcha'] },
+  zen: { name: '雅致', r: 2, desc: '印章编号、宋体标题居中、双线金句', themes: ['forest', 'morandi'] },
+  bento: { name: '卡片', r: 20, desc: '大圆角色块、胶囊编号、轻盈扁平', themes: ['blue', 'teal'] },
+  dark: { name: '暗夜', r: 14, desc: '深色底、亮色强调，科技感', themes: ['navy', 'petrol'] },
+  muse: { name: '画廊', r: 2, desc: '美术馆画册风、罗马编号、十字准星细线与画框留白', themes: ['ink', 'morandi'] },
+  swiss: { name: '瑞士', r: 0, desc: '国际主义网格、零圆角、非对称巨号数字与高对比结构线', themes: ['ink', 'orange'] },
+  press: { name: '报刊', r: 0, desc: '独立刊物新闻纸底、粗细双栏刊头与克制书报质感', themes: ['ink', 'cocoa'] },
+  song: { name: '宋韵', r: 0, desc: '宣纸宋版书韵、双边卷次牌记、版心鱼尾与古典留白', themes: ['forest', 'cocoa'], autoTheme: true },
+  noir: { name: '黑金', r: 4, desc: '暖黑曜石画册、偏轴象牙白标题与低饱和香槟金细线', themes: ['navy'], autoTheme: true },
 }
 const NEW_ST = ['note', 'zen', 'bento', 'dark']
+const ART_ST = ['muse', 'swiss', 'press', 'song', 'noir']
 // 正文先用占位色渲染一次，换配色时由页面里的脚本替换，不用每种配色各渲染一遍
 const TOK = { main: '#0A0B01', soft: '#0A0B02', tint: '#0A0B03', line: '#0A0B04', mark: '#0A0B05' }
 const INK = '#111827', BODY = '#3F3F46', GRAY = '#6B7280', MUTE = '#94A3B8', BORDER = '#E5E7EB'
@@ -62,6 +68,7 @@ function warn(x) {
 // ---------------- inline ----------------
 function strongCss(T) {
   const st = T.st
+  if (ART_ST.includes(st)) return artStrong(T)
   if (NEW_ST.includes(st)) return xStrong(T)
   if (st === 'neo') return `font-weight:800;color:${INK};background:linear-gradient(100deg,${T.mark},${T.tint});padding:2px 6px;border-radius:4px;`
   if (st === 'mag') return `font-weight:700;color:${T.main};`
@@ -75,25 +82,30 @@ function inline(s, T, notes) {
   const keep = []
   const stash = h => { keep.push(h); return `\x00${keep.length - 1}\x00` }
   // 行内代码、图片、链接先收起来，里面的 * _ = 不会被当成标记
-  s = re('`([^`]+)`').sub(m => stash(`<code style="font-family:${MONO};font-size:0.9em;background:${T.soft};color:${T.main};padding:2px 5px;border-radius:4px;">${esc(m[1])}</code>`), s)
+  const codeStyle = T.st === 'noir'
+    ? `font-family:${MONO};font-size:0.88em;background:#23201D;color:${NOIR_GOLD};border:1px solid #35302B;padding:2px 6px;border-radius:3px;`
+    : `font-family:${MONO};font-size:0.9em;background:${T.soft};color:${T.main};padding:2px 5px;border-radius:4px;`
+  s = re('`([^`]+)`').sub(m => stash(`<code style="${codeStyle}">${esc(m[1])}</code>`), s)
   s = re(String.raw`!\[${IMAGE_ALT}\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)`).sub(m => stash(`<img src="${m[2]}" style="max-width:100%;vertical-align:middle;"/>`), s)
   const link = m => {
     const text = esc(m[1]), url = m[2]
+    const lc = T.st === 'noir' ? NOIR_GOLD : T.main
+    const lu = T.st === 'noir' ? NOIR_GOLD_SOFT : T.line
     if (url.includes('mp.weixin.qq.com')) {
-      return stash(`<a href="${url}" style="color:${T.main};text-decoration:none;border-bottom:1px solid ${T.line};">${text}</a>`)
+      return stash(`<a href="${url}" style="color:${lc};text-decoration:none;border-bottom:1px solid ${lu};">${text}</a>`)
     }
     notes.push([m[1], url])
-    return stash(`<span style="color:${T.main};border-bottom:1px solid ${T.line};">${text}</span><sup style="color:${T.main};font-size:11px;">[${notes.length}]</sup>`)
+    return stash(`<span style="color:${lc};border-bottom:1px solid ${lu};">${text}</span><sup style="color:${lc};font-size:11px;">[${notes.length}]</sup>`)
   }
   s = re(String.raw`\[([^\]]+)\]\(<?([^)\s>]+)>?\)`).sub(link, s)
   s = esc(s)
   s = re(String.raw`\*\*(?=\S)(.+?)(?<=\S)\*\*`).sub(m => `<strong style="${strongCss(T)}">${m[1]}</strong>`, s)
   const chip = T.st === 'min' ? INK : T.main
-  const chipCss = NEW_ST.includes(T.st) ? xChip(T) : `background:${chip};color:#FFFFFF;font-weight:700;padding:2px 6px;border-radius:3px;`
+  const chipCss = ART_ST.includes(T.st) ? artChip(T) : NEW_ST.includes(T.st) ? xChip(T) : `background:${chip};color:#FFFFFF;font-weight:700;padding:2px 6px;border-radius:3px;`
   s = re(String.raw`==(?=\S)(.+?)(?<=\S)==`).sub(m => `<span style="${chipCss}">${m[1]}</span>`, s)
   s = re(String.raw`\+\+(?=\S)(.+?)(?<=\S)\+\+|&lt;u&gt;(.+?)&lt;/u&gt;`).sub(m => `<span style="${underlineCss(T)}">${m[1] || m[2]}</span>`, s)
   s = re(String.raw`~~(?=\S)(.+?)(?<=\S)~~`).sub(m => `<span style="text-decoration:line-through;color:#9CA3AF;">${m[1]}</span>`, s)
-  s = re(String.raw`(?<![*\w])\*(?![\s*])(.+?)(?<![\s*])\*(?![*\w])`).sub(m => `<em style="font-style:normal;color:${T.main};">${m[1]}</em>`, s)
+  s = re(String.raw`(?<![*\w])\*(?![\s*])(.+?)(?<![\s*])\*(?![*\w])`).sub(m => `<em style="font-style:normal;color:${T.st === 'noir' ? NOIR_GOLD : T.main};">${m[1]}</em>`, s)
   const plain = re(String.raw`<[^>]+>|\x00\d+\x00`).sub('', s)
   for (const mk of ['**', '==']) {
     if (plain.includes(mk)) warn(`有一处 ${mk} 没配成对，照原样显示了：「${slice(strip(plain), 0, 24)}…」。是标记就补齐，本来就是原文符号则不用管`)
@@ -103,6 +115,7 @@ function inline(s, T, notes) {
 
 function pCss(T) {
   const st = T.st
+  if (ART_ST.includes(st)) return artPCss(st)
   if (NEW_ST.includes(st)) return xPCss(st)
   if (st === 'mag') return 'margin:0 0 24px;font-size:16px;line-height:2;letter-spacing:1px;color:#333333;text-align:justify;'
   if (st === 'min') return 'margin:0 0 20px;font-size:15px;line-height:1.85;letter-spacing:0.3px;color:#2B2B2B;text-align:left;'
@@ -114,6 +127,7 @@ function pCss(T) {
 function h2Part(n, title, sub, T) {
   const st = T.st, M = T.main
   if (st === 'neo') return neoH2(n, title, sub, T)
+  if (ART_ST.includes(st)) return artH2(n, title, sub, T)
   if (NEW_ST.includes(st)) return xH2(n, title, sub, T)
   const subp = (col, extra = '') => (sub ? `<p style="margin:6px 0 0;font-size:11px;letter-spacing:2px;color:${col};line-height:1.4;${extra}">${esc(sub.toUpperCase())}</p>` : '')
   if (st === 'mag') {
@@ -123,9 +137,8 @@ function h2Part(n, title, sub, T) {
       + subp(MUTE) + `<span style="display:inline-block;width:32px;height:1px;background:${M};margin-top:14px;"></span></section>`
   }
   if (st === 'min') {
-    return `<section style="margin:48px 0 24px;padding-bottom:10px;border-bottom:2px solid ${INK};display:flex;align-items:flex-end;">`
-      + `<section style="flex:1;min-width:0;"><p style="margin:0;font-size:20px;font-weight:800;color:${INK};line-height:1.45;">${title}</p>` + subp(MUTE) + '</section>'
-      + `<span style="flex-shrink:0;margin-left:12px;font-size:13px;font-weight:700;color:${M};font-family:${MONO};line-height:1.8;">${pad(n)}</span></section>`
+    return `<section style="margin:48px 0 24px;padding-bottom:10px;border-bottom:2px solid ${INK};">`
+      + `<p style="margin:0;font-size:20px;font-weight:800;color:${INK};line-height:1.45;">${title}</p>` + subp(MUTE) + '</section>'
   }
   if (st === 'geek') {
     return `<section style="margin:46px 0 24px;padding-bottom:12px;border-bottom:1.5px dashed ${T.line};">`
@@ -156,6 +169,7 @@ function h3(title, T) {
   const st = T.st, M = T.main
   const m = re(String.raw`^(第[一二三四五六七八九十\d]+步|Step\s*\d+)\s*[：:、.，,]?\s*(.*)$`).match(title)
   if (st === 'neo') return neoH3(m, title, T)
+  if (ART_ST.includes(st)) return artH3(m, title, T)
   if (NEW_ST.includes(st)) return xH3(m, title, T)
   if (m) {
     const chip = { mag: `border:1px solid ${M};color:${M};`, geek: `background:${T.soft};color:${M};font-family:${MONO};border-radius:5px;`, bold: `background:${M};color:#FFFFFF;` }[st] ?? `background:${INK};color:#FFFFFF;`
@@ -171,7 +185,7 @@ function h3(title, T) {
     + `<span style="font-size:18px;font-weight:800;color:${INK};">${title}</span></section>`
 }
 
-const h4 = (title, T) => `<p style="margin:24px 0 10px;font-size:16px;font-weight:800;color:${T.st === 'dark' ? '#FFFFFF' : INK};line-height:1.6;">${title}</p>`
+const h4 = (title, T) => ART_ST.includes(T.st) ? artH4(title, T) : `<p style="margin:24px 0 10px;font-size:16px;font-weight:800;color:${T.st === 'dark' ? '#FFFFFF' : INK};line-height:1.6;">${title}</p>`
 
 /** 黑底 terminal：所有风格保持一致 */
 function terminal(lines) {
@@ -184,7 +198,11 @@ function terminal(lines) {
 /** 长提示词：黑色 PROMPT 标签 + 文件名，正文限高可滑动 */
 function promptBox(lines, title, T) {
   const body = []
-  const mark = t => re('(【[^】]+】)').sub(m => `<strong style="color:${T.main};">${m[1]}</strong>`, t)
+  const mark = t => re('(【[^】]+】)').sub(m => `<strong style="color:${T.st === 'noir' ? NOIR_GOLD : T.main};">${m[1]}</strong>`, t)
+  if (ART_ST.includes(T.st)) {
+    for (const l of lines) body.push(mark(esc(l) || ' '))
+    return artPrompt(body, title, T)
+  }
   if (NEW_ST.includes(T.st)) {
     for (const l of lines) body.push(mark(esc(l) || ' '))
     return xPrompt(body, title, T)
@@ -217,6 +235,7 @@ function dashedBox(title, icon, inner, T, height = 320) {
 function quote(textHtml, T) {
   const st = T.st, M = T.main
   if (st === 'neo') return neoQuote(textHtml, T)
+  if (ART_ST.includes(st)) return artQuote(textHtml, T)
   if (NEW_ST.includes(st)) return xQuote(textHtml, T)
   if (st === 'mag') {
     return `<section style="margin:32px 0;padding:22px 14px 16px;border-top:1px solid ${T.line};border-bottom:1px solid ${T.line};text-align:center;">`
@@ -242,6 +261,7 @@ function quote(textHtml, T) {
 function golden(textHtml, T) {
   const st = T.st, M = T.main
   if (st === 'neo') return neoGolden(textHtml, T)
+  if (ART_ST.includes(st)) return artGolden(textHtml, T)
   if (NEW_ST.includes(st)) return xGolden(textHtml, T)
   if (st === 'mag') {
     return `<section style="margin:40px 0;text-align:center;">` + quoteSvg(M, 1, 36, '0 auto')
@@ -273,6 +293,7 @@ function callout(kind, textHtml, T) {
   const lab = get(CALLOUT_LABELS, kind, kind)
   const wn = kind === 'WARN', col = wn ? '#D97706' : T.main
   const body = `<section style="font-size:15px;line-height:1.85;color:${BODY};">${textHtml}</section>`
+  if (ART_ST.includes(st)) return artCallout(kind, textHtml, T)
   if (NEW_ST.includes(st)) return xCallout(kind, textHtml, T)
   if (st === 'neo') {
     return `<section style="margin:28px 0;border:1px solid ${wn ? '#F3DDB4' : T.tint};border-radius:16px;background:${wn ? '#FFFCF5' : '#FFFFFF'};padding:18px 20px 16px;box-shadow:0 10px 30px rgba(17,24,39,0.06);">`
@@ -302,7 +323,14 @@ function image(src, alt, T, imageFrame = 'default') {
   if (imageFrame === 'tab') {
     return renderTabImageHtml({ src, alt, theme: T, captionHtml: note => caption(esc(note), T, 10, 0) })
   }
-  const fr = { mag: 'border-radius:0;', min: 'border-radius:0;', geek: `border-radius:6px;border:1px solid ${BORDER};box-sizing:border-box;`, bold: 'border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,0.10);' }[T.st] ?? 'border-radius:8px;'
+  const fr = {
+    mag: 'border-radius:0;', min: 'border-radius:0;', geek: `border-radius:6px;border:1px solid ${BORDER};box-sizing:border-box;`, bold: 'border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,0.10);',
+    muse: 'border-radius:0;padding:8px;background:#FFFFFF;border:1px solid #E6E3DC;box-sizing:border-box;',
+    swiss: 'border-radius:0;border:1px solid #111111;box-sizing:border-box;',
+    press: 'border-radius:0;padding:5px;background:#FFFFFF;border:1px solid #D6D0C4;box-sizing:border-box;',
+    song: 'border-radius:0;padding:7px;background:#FFFFFF;border:1px solid #DDD5C1;box-sizing:border-box;',
+    noir: 'border-radius:4px;padding:5px;background:#1A1816;border:1px solid #2E2B26;box-sizing:border-box;',
+  }[T.st] ?? 'border-radius:8px;'
   if (T.st === 'neo') {
     const cap = alt && !isPlainAlt(alt) ? caption(esc(alt), T, 14, 0) : ''
     return `<section style="margin:26px 0;text-align:center;"><img src="${src}" style="display:inline-block;width:100%;max-width:100%;vertical-align:top;border-radius:14px;box-shadow:0 12px 32px rgba(17,24,39,0.10);"/>${cap}</section>`
@@ -315,9 +343,9 @@ function image(src, alt, T, imageFrame = 'default') {
 function gallery({ label, items }, T) {
   const total = items.length
   const slideW = total === 1 ? '100%' : '86%'
-  const imgR = { mag: '0', min: '0', neo: '8px', bold: '10px' }[T.st] ?? '4px'
+  const imgR = { mag: '0', min: '0', neo: '8px', bold: '10px', muse: '0', swiss: '0', press: '0', song: '0', noir: '4px' }[T.st] ?? '4px'
   const { badgeBg, badgeText, countColor, dotActive, dotIdle } = galleryColors(T.st, T)
-  const badgeFont = T.st === 'zen' ? `font-family:${SERIF_CN};` : ''
+  const badgeFont = ['zen', 'muse', 'press', 'song', 'noir'].includes(T.st) ? `font-family:${SERIF_CN};` : ''
   const head = `<section style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;">`
     + `<span style="display:inline-block;overflow-wrap:anywhere;background:${badgeBg};color:${badgeText};font-size:11px;font-weight:800;letter-spacing:1.5px;padding:4px 10px;border-radius:3px;line-height:1.2;${badgeFont}">${esc(label || DEFAULT_GALLERY_LABEL)}</span>`
     + `<span style="flex-shrink:0;font-size:12px;color:${countColor};letter-spacing:0.5px;">${total} 张${total > 1 ? ' · 左右滑动 →' : ''}</span></section>`
@@ -351,6 +379,7 @@ function gallery({ label, items }, T) {
 /** 图注：灰色小字。跟在图片或视频下面的一行短说明 */
 function caption(textHtml, T, top = -12, bottom = 24) {
   const st = T.st
+  if (ART_ST.includes(st)) return artCaption(textHtml, T, top, bottom)
   if (st === 'neo') {
     return `<p style="margin:${top + 2}px 0 ${bottom}px;text-align:center;line-height:1.6;"><span style="display:inline-block;width:14px;height:1px;background:${T.line};vertical-align:middle;margin-right:8px;"></span>`
       + `<span style="color:${MUTE};font-size:12px;letter-spacing:0.5px;vertical-align:middle;">${textHtml}</span>`
@@ -363,6 +392,7 @@ function caption(textHtml, T, top = -12, bottom = 24) {
 /** items: [层级, 序号或 null, 文字]。序号沿用原文写的数字 */
 function listBlock(items, T, notes) {
   const st = T.st, M = T.main, fs = ['min', 'geek'].includes(st) ? '15px' : '16px', rows = []
+  if (ART_ST.includes(st)) return artListBlock(items, T, notes)
   for (const [lv, num, text] of items) {
     let mk
     if (num === null) {
@@ -388,6 +418,7 @@ function listBlock(items, T, notes) {
 
 function table(rows, T, notes) {
   const st = T.st, head = ix(rows, 0), n = head.length
+  if (ART_ST.includes(st)) return artTable(rows, T, notes)
   const body = rows.slice(1).map(r => [...r, ...Array(n).fill('')].slice(0, n))
   if (st === 'neo') {
     const th = head.map(c => `<th style="padding:12px 14px;font-weight:800;text-align:left;font-size:12px;letter-spacing:1px;background:${T.soft};color:${T.main};border-bottom:1px solid ${T.tint};">${inline(c, T, notes)}</th>`).join('')
@@ -413,6 +444,7 @@ function table(rows, T, notes) {
 
 function hr(T) {
   const st = T.st, M = T.main, box = '<section style="margin:40px 0;text-align:center;line-height:1;">'
+  if (ART_ST.includes(st)) return artHr(T)
   if (NEW_ST.includes(st)) return xHr(T)
   if (st === 'mag') {
     const ln = `<span style="display:inline-block;width:44px;height:1px;background:${T.line};vertical-align:middle;"></span>`
@@ -438,6 +470,7 @@ function videoSlot(name, T) {
 const AUTHOR = '林月半子的AI笔记', SLOGAN = '我是林月半子，教你用AI干掉90%的重复劳动', CTA = '点个关注，下一篇见 →'
 
 function authorCard(T, meta) {
+  if (ART_ST.includes(T.st)) return artAuthor(T, meta)
   if (NEW_ST.includes(T.st)) return xAuthor(T, meta)
   if (T.st === 'neo') {
     return `<section style="margin:52px 0 16px;padding:22px;border:1px solid ${T.tint};border-radius:18px;background:#FFFFFF;box-shadow:0 12px 32px rgba(17,24,39,0.07);display:flex;align-items:center;">`
@@ -553,6 +586,9 @@ function underlineCss(T) {
     neo: `border-bottom:2px solid ${T.line};padding-bottom:2px;`, note: `border-bottom:2px dashed ${M};padding-bottom:2px;`,
     zen: `border-bottom:1px solid ${M};padding-bottom:3px;`, bento: `border-bottom:2px solid ${M};padding-bottom:1px;`,
     dark: `color:#E6EAF0;border-bottom:2px solid ${T.line};padding-bottom:1px;`,
+    muse: `border-bottom:1px solid ${M};padding-bottom:3px;`, swiss: `border-bottom:2.5px solid #111111;padding-bottom:1px;`,
+    press: `border-bottom:2px double ${M};padding-bottom:2px;`, song: `border-bottom:1.5px dotted ${M};padding-bottom:3px;`,
+    noir: `color:#FAF7F2;border-bottom:1px solid ${NOIR_GOLD};padding-bottom:3px;`,
   }[st] ?? `border-bottom:2px solid ${M};padding-bottom:1px;`
 }
 
@@ -727,6 +763,406 @@ function darkFix(h) {
     ['background:#F8FAFC', `background:${DK_PANEL}`], ['border:1px solid #E5E7EB', `border:1px solid ${DK_BORDER}`],
     ['border-top:1px solid #F1F2F4', `border-top:1px solid ${DK_BORDER}`], ['border-bottom:1px solid #E5E7EB', `border-bottom:1px solid ${DK_BORDER}`],
     ['color:#52607A', 'color:#9FB0C3']]
+  for (let k = 0; k < parts.length; k += 2) {
+    for (const [a, b] of rep) parts[k] = parts[k].split(a).join(b)
+  }
+  return parts.join('')
+}
+
+// ================= 5 套艺术典藏风格：画廊 muse / 瑞士 swiss / 报刊 press / 宋韵 song / 黑金 noir =================
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII']
+const NOIR_BG = '#11100F', NOIR_PANEL = '#191715', NOIR_BORDER = '#2D2925', NOIR_INK = '#F5F2EC', NOIR_BODY = '#D4CFC7', NOIR_MUTE = '#A0998E'
+const NOIR_GOLD = '#C8B08A', NOIR_GOLD_SOFT = '#8F7D60'
+
+const romanNum = n => (n >= 1 && n <= ROMAN.length ? ROMAN[n - 1] : String(n))
+
+function museRuleSvg(accent, rule = '#DCD8CE') {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 12" width="220" height="12" style="display:block;margin:0 auto;overflow:visible;">`
+    + `<line x1="0" y1="6" x2="96" y2="6" stroke="${rule}" stroke-width="1"/>`
+    + `<line x1="124" y1="6" x2="220" y2="6" stroke="${rule}" stroke-width="1"/>`
+    + `<line x1="4" y1="2.5" x2="4" y2="9.5" stroke="${rule}" stroke-width="1"/>`
+    + `<line x1="216" y1="2.5" x2="216" y2="9.5" stroke="${rule}" stroke-width="1"/>`
+    + `<polygon points="110,1.5 114.5,6 110,10.5 105.5,6" fill="${accent}"/>`
+    + `</svg>`
+}
+
+function museCrossSvg(color) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 11 11" width="11" height="11" style="display:inline-block;vertical-align:middle;flex-shrink:0;">`
+    + `<line x1="5.5" y1="0.5" x2="5.5" y2="10.5" stroke="${color}" stroke-width="1"/>`
+    + `<line x1="0.5" y1="5.5" x2="10.5" y2="5.5" stroke="${color}" stroke-width="1"/>`
+    + `</svg>`
+}
+
+function songFishtailSvg(accent, line) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 16" width="180" height="16" style="display:block;margin:0 auto;overflow:visible;">`
+    + `<line x1="0" y1="8" x2="66" y2="8" stroke="${line}" stroke-width="1"/>`
+    + `<line x1="114" y1="8" x2="180" y2="8" stroke="${line}" stroke-width="1"/>`
+    + `<line x1="18" y1="11" x2="62" y2="11" stroke="${line}" stroke-width="0.6" opacity="0.65"/>`
+    + `<line x1="118" y1="11" x2="162" y2="11" stroke="${line}" stroke-width="0.6" opacity="0.65"/>`
+    + `<polygon points="70,3 90,8 70,13 75,8" fill="${accent}"/>`
+    + `<polygon points="110,3 90,8 110,13 105,8" fill="${accent}"/>`
+    + `<circle cx="90" cy="8" r="2.2" fill="#FAF7F0"/>`
+    + `</svg>`
+}
+
+function pressOrnamentSvg(accent, ink = '#1C1917') {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 8" width="72" height="8" style="display:block;margin:0 auto;overflow:visible;">`
+    + `<circle cx="16" cy="4" r="1.6" fill="${ink}" opacity="0.7"/>`
+    + `<circle cx="36" cy="4" r="2.1" fill="${accent}"/>`
+    + `<circle cx="56" cy="4" r="1.6" fill="${ink}" opacity="0.7"/>`
+    + `</svg>`
+}
+
+function noirRuleSvg(accent = NOIR_GOLD, rule = '#2E2A25') {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 6" width="260" height="6" style="display:block;max-width:100%;overflow:visible;">`
+    + `<rect x="0" y="2.25" width="28" height="1.5" fill="${accent}"/>`
+    + `<line x1="36" y1="3" x2="260" y2="3" stroke="${rule}" stroke-width="1"/>`
+    + `</svg>`
+}
+
+function artPCss(st) {
+  return {
+    muse: 'margin:0 0 24px;font-size:15.5px;line-height:2.05;letter-spacing:0.6px;color:#1F1E1C;text-align:justify;',
+    swiss: 'margin:0 0 20px;font-size:15.5px;line-height:1.85;letter-spacing:0.25px;color:#1A1A1C;text-align:left;',
+    press: 'margin:0 0 22px;font-size:16px;line-height:2;letter-spacing:0.55px;color:#292524;text-align:justify;',
+    song: 'margin:0 0 22px;font-size:16px;line-height:2;letter-spacing:0.45px;color:#26221E;text-align:justify;',
+    noir: `margin:0 0 24px;font-size:15.5px;line-height:2;letter-spacing:0.6px;color:${NOIR_BODY};text-align:justify;`,
+  }[st]
+}
+
+function artStrong(T) {
+  const st = T.st
+  if (st === 'muse') return `font-weight:700;color:#141311;border-bottom:1.5px solid ${T.line};padding-bottom:1px;`
+  if (st === 'swiss') return `font-weight:800;color:#0E0E0F;background:${T.tint};padding:1px 5px;`
+  if (st === 'press') return `font-weight:700;color:${T.main};font-family:${SERIF_CN};`
+  if (st === 'song') return `font-weight:700;color:${T.main};background:linear-gradient(transparent 72%,${T.tint} 72%);padding:0 2px;`
+  return `font-weight:700;color:#FAF7F2;border-bottom:1.5px solid ${NOIR_GOLD};padding-bottom:1px;`
+}
+
+function artChip(T) {
+  const st = T.st
+  if (st === 'muse') return 'background:#1C1B19;color:#FCFCFA;font-weight:600;padding:2px 8px;letter-spacing:0.8px;'
+  if (st === 'swiss') return `background:${T.main};color:#FFFFFF;font-weight:800;padding:2px 7px;letter-spacing:0.5px;`
+  if (st === 'press') return `background:#1C1917;color:#FBF8F1;font-weight:700;padding:2px 8px;font-family:${SERIF_CN};`
+  if (st === 'song') return `background:${T.main};color:#FAF7F0;font-weight:700;padding:2px 9px;font-family:${SERIF_CN};letter-spacing:0.8px;`
+  return `background:${NOIR_GOLD};color:${NOIR_BG};font-weight:800;padding:2px 8px;border-radius:2px;`
+}
+
+function artH2(n, title, sub, T) {
+  const st = T.st, M = T.main, L = T.line
+  if (st === 'muse') {
+    return `<section style="margin:58px 0 34px;text-align:center;">`
+      + `<section style="display:flex;align-items:center;justify-content:center;gap:12px;margin:0 0 14px;">`
+      + museCrossSvg('#A6A095')
+      + `<span style="font-family:${SERIF};font-size:12px;letter-spacing:4px;color:${M};font-weight:600;line-height:1;">PLATE ${romanNum(n)}</span>`
+      + museCrossSvg('#A6A095')
+      + `</section>`
+      + `<p style="margin:0;font-size:22px;font-weight:700;color:#161513;line-height:1.55;font-family:${SERIF_CN};letter-spacing:1.8px;">${title}</p>`
+      + (sub ? `<p style="margin:10px 0 0;font-size:10.5px;letter-spacing:3px;color:#68645D;line-height:1.4;">${esc(sub.toUpperCase())}</p>` : '')
+      + `<section style="margin-top:16px;">${museRuleSvg(M)}</section></section>`
+  }
+  if (st === 'swiss') {
+    return `<section style="margin:54px 0 28px;padding:16px 0;border-top:3px solid #111111;border-bottom:1px solid #E5E5E7;display:flex;align-items:stretch;">`
+      + `<section style="flex-shrink:0;padding-right:16px;margin-right:16px;border-right:1px solid #111111;display:flex;align-items:center;">`
+      + `<span style="font-size:46px;line-height:0.92;font-weight:900;color:${M};font-family:Helvetica,Arial,sans-serif;letter-spacing:-2px;">${pad(n)}</span></section>`
+      + `<section style="flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;">`
+      + `<p style="margin:0 0 6px;font-size:10.5px;font-weight:700;letter-spacing:2px;color:#71717A;font-family:${MONO};line-height:1.3;">SECTION ${pad(n)}${sub ? ' // ' + esc(sub.toUpperCase()) : ''}</p>`
+      + `<p style="margin:0;font-size:21px;font-weight:900;color:#0E0E0F;line-height:1.38;letter-spacing:-0.3px;">${title}</p></section></section>`
+  }
+  if (st === 'press') {
+    return `<section style="margin:54px 0 28px;border-top:2.5px solid #1C1917;padding-top:3px;">`
+      + `<section style="border-top:1px solid #1C1917;border-bottom:1px solid #D6D0C4;padding:11px 0 14px;">`
+      + `<section style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;">`
+      + `<span style="font-family:${SERIF};font-size:11px;font-weight:700;letter-spacing:2.5px;color:${M};line-height:1.2;">NO. ${pad(n)} · CHAPTER</span>`
+      + (sub ? `<span style="font-family:${SERIF};font-size:10.5px;letter-spacing:2px;color:#67605A;line-height:1.2;">${esc(sub.toUpperCase())}</span>` : '')
+      + `</section>`
+      + `<p style="margin:0;font-size:23px;font-weight:700;color:#1C1917;line-height:1.45;font-family:${SERIF_CN};letter-spacing:0.6px;">${title}</p>`
+      + `</section></section>`
+  }
+  if (st === 'song') {
+    const cn = n <= 10 ? ix(CN_NUM, n - 1) : String(n)
+    return `<section style="margin:56px 0 30px;padding-bottom:14px;border-bottom:1px solid #DFD7C4;display:flex;align-items:flex-start;gap:14px;">`
+      + `<section style="flex-shrink:0;padding:2px;border:1px solid ${M};background:#FAF7F0;">`
+      + `<section style="padding:3px 7px;border:1px solid ${L};background:#FFFFFF;font-family:${SERIF_CN};font-size:12px;font-weight:700;letter-spacing:1.5px;color:${M};line-height:1.35;">卷${cn}</section></section>`
+      + `<section style="flex:1;min-width:0;">`
+      + `<p style="margin:0;font-size:22px;font-weight:700;letter-spacing:1.2px;color:#1F1B18;line-height:1.48;font-family:${SERIF_CN};">${title}</p>`
+      + (sub ? `<p style="margin:6px 0 0;font-family:${SERIF};font-size:10.5px;letter-spacing:2.2px;color:#5C5449;line-height:1.4;">${esc(sub.toUpperCase())}</p>` : '')
+      + `</section></section>`
+  }
+  return `<section style="margin:56px 0 30px;text-align:left;">`
+    + `<section style="display:flex;align-items:center;gap:10px;margin:0 0 12px;">`
+    + `<span style="display:inline-block;width:22px;height:1.5px;background:${NOIR_GOLD};"></span>`
+    + `<span style="font-family:${SERIF};font-size:11px;font-weight:600;letter-spacing:3px;color:${NOIR_GOLD};line-height:1;">NO. ${pad(n)}</span>`
+    + (sub ? `<span style="font-family:${MONO};font-size:10px;letter-spacing:2px;color:${NOIR_MUTE};line-height:1;">/ ${esc(sub.toUpperCase())}</span>` : '')
+    + `</section>`
+    + `<section style="padding-left:14px;border-left:1.5px solid ${NOIR_GOLD};">`
+    + `<p style="margin:0;font-size:23px;font-weight:700;letter-spacing:1.2px;color:${NOIR_INK};line-height:1.45;font-family:${SERIF_CN};">${title}</p>`
+    + `</section></section>`
+}
+
+function artH3(m, title, T) {
+  const st = T.st, M = T.main
+  if (m) {
+    const cfg = {
+      muse: { chip: `border:1px solid ${M};color:${M};font-family:${SERIF};border-radius:0;`, ink: '#161513', font: `font-family:${SERIF_CN};` },
+      swiss: { chip: `background:#111111;color:#FFFFFF;font-family:${MONO};border-radius:0;letter-spacing:1px;`, ink: '#0E0E0F', font: '' },
+      press: { chip: `background:#1C1917;color:#FBF8F1;font-family:${SERIF_CN};border-radius:0;`, ink: '#1C1917', font: `font-family:${SERIF_CN};` },
+      song: { chip: `border:1px solid ${M};color:${M};background:#FFFFFF;font-family:${SERIF_CN};border-radius:0;`, ink: '#1F1B18', font: `font-family:${SERIF_CN};` },
+      noir: { chip: `border:1px solid ${NOIR_GOLD};color:${NOIR_GOLD};background:${NOIR_PANEL};font-family:${MONO};border-radius:2px;`, ink: NOIR_INK, font: `font-family:${SERIF_CN};` },
+    }[st]
+    return `<section style="margin:32px 0 14px;display:flex;align-items:center;">`
+      + `<span style="flex-shrink:0;display:inline-block;font-size:12px;font-weight:700;padding:4px 12px;margin-right:12px;${cfg.chip}">${m[1]}</span>`
+      + `<span style="font-size:18px;font-weight:800;color:${cfg.ink};line-height:1.5;${cfg.font}">${m[2]}</span></section>`
+  }
+  if (st === 'muse') {
+    return `<section style="margin:36px 0 14px;display:flex;align-items:center;">`
+      + `<span style="flex-shrink:0;color:${M};font-size:11px;margin-right:10px;line-height:1;">◇</span>`
+      + `<span style="font-size:18px;font-weight:700;color:#161513;font-family:${SERIF_CN};letter-spacing:0.8px;line-height:1.5;">${title}</span></section>`
+  }
+  if (st === 'swiss') {
+    return `<section style="margin:34px 0 14px;padding-bottom:8px;border-bottom:1px solid #E5E5E7;display:flex;align-items:center;">`
+      + `<span style="flex-shrink:0;display:inline-block;width:8px;height:8px;background:${M};margin-right:10px;"></span>`
+      + `<span style="font-size:18px;font-weight:900;color:#0E0E0F;line-height:1.45;">${title}</span></section>`
+  }
+  if (st === 'press') {
+    return `<section style="margin:34px 0 14px;"><span style="font-family:${SERIF};font-size:18px;font-weight:700;color:${M};margin-right:8px;">§</span>`
+      + `<span style="font-size:18px;font-weight:700;color:#1C1917;font-family:${SERIF_CN};line-height:1.5;">${title}</span></section>`
+  }
+  if (st === 'song') {
+    return `<section style="margin:34px 0 14px;padding-left:12px;border-left:3px double ${M};">`
+      + `<span style="font-size:18px;font-weight:700;color:#1F1B18;font-family:${SERIF_CN};letter-spacing:0.8px;line-height:1.5;">${title}</span></section>`
+  }
+  return `<section style="margin:36px 0 14px;display:flex;align-items:center;">`
+    + `<span style="flex-shrink:0;display:inline-block;width:12px;height:1.5px;background:${NOIR_GOLD};margin-right:10px;"></span>`
+    + `<span style="font-size:18px;font-weight:700;color:${NOIR_INK};font-family:${SERIF_CN};letter-spacing:0.8px;line-height:1.5;">${title}</span></section>`
+}
+
+function artH4(title, T) {
+  if (T.st === 'noir') return `<p style="margin:24px 0 10px;font-size:16px;font-weight:700;color:${NOIR_INK};font-family:${SERIF_CN};letter-spacing:0.6px;line-height:1.6;">${title}</p>`
+  if (T.st === 'swiss') return `<p style="margin:24px 0 10px;font-size:15.5px;font-weight:900;color:#0E0E0F;line-height:1.55;">${title}</p>`
+  return `<p style="margin:24px 0 10px;font-size:16px;font-weight:700;color:#1C1917;font-family:${SERIF_CN};letter-spacing:0.6px;line-height:1.6;">${title}</p>`
+}
+
+function artQuote(textHtml, T) {
+  const st = T.st, M = T.main
+  if (st === 'muse') {
+    return `<section style="margin:32px 0;padding:5px;background:#FFFFFF;border:1px solid #E2DED5;">`
+      + `<section style="padding:16px 20px;background:#FCFCFA;border:1px solid ${T.tint};">`
+      + `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="14" height="14" style="display:block;margin:0 0 10px;"><path d="M1 13V1H13" fill="none" stroke="${M}" stroke-width="1.5"/></svg>`
+      + `<section style="font-size:15.5px;line-height:2;color:#262523;letter-spacing:0.6px;font-family:${SERIF_CN};">${textHtml}</section></section></section>`
+  }
+  if (st === 'swiss') {
+    return `<section style="margin:28px 0;padding:14px 18px 16px;background:${T.soft};border-left:4px solid #111111;">`
+      + `<p style="margin:0 0 8px;font-size:10.5px;font-weight:800;letter-spacing:2px;color:${M};font-family:${MONO};line-height:1;">[ QUOTE ]</p>`
+      + `<section style="font-size:15.5px;line-height:1.85;color:#1A1A1C;">${textHtml}</section></section>`
+  }
+  if (st === 'press') {
+    return `<section style="margin:28px 0;padding:15px 18px;background:#F4EFE4;border-left:2.5px solid ${M};">`
+      + `<section style="font-size:16px;line-height:1.95;color:#292524;font-family:${SERIF_CN};letter-spacing:0.45px;">${textHtml}</section></section>`
+  }
+  if (st === 'song') {
+    return `<section style="margin:30px 0;padding:15px 18px;background:#F4EFE3;border-left:3px double ${M};">`
+      + `<section style="font-size:16px;line-height:2;color:#2B2621;font-family:${SERIF_CN};letter-spacing:0.45px;">${textHtml}</section></section>`
+  }
+  return `<section style="margin:30px 0;padding:14px 20px 18px;background:${NOIR_PANEL};border:1px solid ${NOIR_BORDER};border-left:2.5px solid ${NOIR_GOLD};border-radius:4px;">`
+    + quoteSvg(NOIR_GOLD, 0.5, 28, '2px 0 8px')
+    + `<section style="font-size:15.5px;line-height:2;color:#E6E1D9;font-family:${SERIF_CN};letter-spacing:0.5px;">${textHtml}</section></section>`
+}
+
+function artGolden(textHtml, T) {
+  const st = T.st, M = T.main, L = T.line
+  if (st === 'muse') {
+    const bracket = flip => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 12" width="260" height="12" style="display:block;margin:0 auto;overflow:visible;">`
+      + `<path d="${flip ? 'M1 1V11H259V1' : 'M1 11V1H259V11'}" fill="none" stroke="#D6D2C8" stroke-width="1"/>`
+      + `<circle cx="130" cy="${flip ? 11 : 1}" r="2.5" fill="${M}"/></svg>`
+    return `<section style="margin:44px 0;text-align:center;">${bracket(false)}`
+      + `<p style="margin:20px 16px;font-size:20px;line-height:1.9;font-weight:700;color:#161513;font-family:${SERIF_CN};letter-spacing:1.2px;">${textHtml}</p>`
+      + `${bracket(true)}</section>`
+  }
+  if (st === 'swiss') {
+    return `<section style="margin:38px 0;padding:22px 20px 22px 22px;background:#FFFFFF;border-top:3px solid #111111;border-bottom:1px solid #111111;border-left:6px solid ${M};">`
+      + `<p style="margin:0;font-size:22px;line-height:1.55;font-weight:900;color:#0E0E0F;letter-spacing:-0.3px;text-align:left;">${textHtml}</p></section>`
+  }
+  if (st === 'press') {
+    return `<section style="margin:38px 0;padding:20px 6px 22px;border-top:1.5px solid #1C1917;border-bottom:1px solid #C8C1B4;text-align:left;">`
+      + `<p style="margin:0 0 8px;font-family:${SERIF};font-size:12px;font-weight:700;letter-spacing:2px;color:${M};line-height:1;">§</p>`
+      + `<p style="margin:0;font-size:21px;line-height:1.8;font-weight:700;color:#1C1917;font-family:${SERIF_CN};letter-spacing:0.6px;">${textHtml}</p></section>`
+  }
+  if (st === 'song') {
+    return `<section style="margin:42px 0;padding:4px;border:1.5px solid ${M};background:#FAF7F0;">`
+      + `<section style="padding:20px 20px 22px;border:1px solid ${L};background:#FFFFFF;text-align:left;">`
+      + `<p style="margin:0;font-size:20px;line-height:1.85;font-weight:700;color:#1F1B18;font-family:${SERIF_CN};letter-spacing:1.2px;">${textHtml}</p>`
+      + `</section></section>`
+  }
+  return `<section style="margin:40px 0;padding:22px 22px 24px;background:#181614;border:1px solid #2D2925;border-left:3px solid ${NOIR_GOLD};border-radius:4px;text-align:left;">`
+    + `<p style="margin:0 0 10px;font-family:${MONO};font-size:10px;font-weight:700;letter-spacing:2.5px;color:${NOIR_GOLD};line-height:1;">— EXCERPT</p>`
+    + `<p style="margin:0;font-size:21px;line-height:1.75;font-weight:700;color:#FAF7F2;font-family:${SERIF_CN};letter-spacing:1px;">${textHtml}</p>`
+    + `</section>`
+}
+
+function artCallout(kind, textHtml, T) {
+  const st = T.st, lab = get(CALLOUT_LABELS, kind, kind)
+  const wn = kind === 'WARN', col = wn ? '#D97706' : T.main
+  if (st === 'muse') {
+    return `<section style="margin:28px 0;padding:16px 20px;background:#FFFFFF;border:1px solid #E2DED5;border-top:2px solid ${col};">`
+      + `<p style="margin:0 0 10px;line-height:1;"><span style="display:inline-block;width:5px;height:5px;background:${col};vertical-align:middle;margin-right:8px;"></span>`
+      + `<span style="font-family:${SERIF_CN};font-size:12px;font-weight:700;letter-spacing:3px;color:${col};vertical-align:middle;">${lab}</span></p>`
+      + `<section style="font-size:15px;line-height:1.95;color:#1F1E1C;">${textHtml}</section></section>`
+  }
+  if (st === 'swiss') {
+    return `<section style="margin:28px 0;border:1.5px solid #111111;background:#FFFFFF;">`
+      + `<p style="margin:0;padding:6px 14px;background:${wn ? '#D97706' : '#111111'};color:#FFFFFF;font-family:${MONO};font-size:11px;font-weight:800;letter-spacing:2px;line-height:1.4;">${lab}</p>`
+      + `<section style="padding:14px 16px;font-size:15px;line-height:1.85;color:#1A1A1C;">${textHtml}</section></section>`
+  }
+  if (st === 'press') {
+    return `<section style="margin:28px 0;padding:4px;background:#F4EFE4;border:1px solid #1C1917;">`
+      + `<section style="padding:14px 16px;border:1px solid #D6D0C4;">`
+      + `<p style="margin:0 0 8px;font-family:${SERIF_CN};font-size:13px;font-weight:700;letter-spacing:2.5px;color:${col};">${lab}</p>`
+      + `<section style="font-size:15px;line-height:1.9;color:#292524;">${textHtml}</section></section></section>`
+  }
+  if (st === 'song') {
+    return `<section style="margin:28px 0;padding:16px 18px;background:#FFFFFF;border:1px solid ${T.line};border-left:4px solid ${col};">`
+      + `<p style="margin:0 0 10px;line-height:1;"><span style="display:inline-block;border:1px solid ${col};color:${col};font-family:${SERIF_CN};font-size:12px;font-weight:700;letter-spacing:2px;padding:2px 8px;">${lab}</span></p>`
+      + `<section style="font-size:15px;line-height:1.95;color:#26221E;">${textHtml}</section></section>`
+  }
+  const nCol = wn ? '#E8A848' : NOIR_GOLD
+  return `<section style="margin:28px 0;padding:16px 20px;background:${NOIR_PANEL};border:1px solid ${wn ? '#6B4A1A' : NOIR_BORDER};border-top:2px solid ${nCol};border-radius:4px;">`
+    + `<p style="margin:0 0 10px;font-family:${SERIF_CN};font-size:12.5px;font-weight:700;letter-spacing:2.5px;color:${nCol};line-height:1;">${lab}</p>`
+    + `<section style="font-size:15px;line-height:1.9;color:${NOIR_BODY};">${textHtml}</section></section>`
+}
+
+function artPrompt(body, title, T) {
+  const st = T.st, L = T.line, lab = `${esc(title || '提示词')} · 上下滑动查看 ↕`
+  const p = (col, lh) => body.map(b => `<p style="margin:0;white-space:pre-wrap;word-break:break-all;font-size:13px;line-height:${lh};color:${col};font-family:${MONO};">${b}</p>`).join('')
+  if (st === 'muse') {
+    return `<section style="margin:28px 0;border:1px solid #DCD8CE;background:#FFFFFF;">`
+      + `<section style="display:flex;align-items:center;justify-content:space-between;padding:11px 16px;border-bottom:1px solid #ECEAE4;background:#F8F6F1;">`
+      + `<span style="font-family:${SERIF};font-size:11.5px;font-weight:700;letter-spacing:3px;color:${T.main};">PROMPT</span>`
+      + `<span style="font-size:12px;color:#66625B;">${lab}</span></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#3A3835', '1.9')}</section></section>`
+  }
+  if (st === 'swiss') {
+    return `<section style="margin:28px 0;border:1.5px solid #111111;background:#FFFFFF;">`
+      + `<section style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:#111111;color:#FFFFFF;">`
+      + `<span style="font-family:${MONO};font-size:11.5px;font-weight:800;letter-spacing:2px;">PROMPT</span>`
+      + `<span style="font-size:11.5px;color:#A1A1AA;">${lab}</span></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#27272A', '1.85')}</section></section>`
+  }
+  if (st === 'press') {
+    return `<section style="margin:28px 0;border-top:2px solid #1C1917;border-bottom:2px solid #1C1917;background:#F4EFE4;">`
+      + `<section style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid #D6D0C4;">`
+      + `<span style="font-family:${SERIF};font-size:12px;font-weight:700;letter-spacing:2.5px;color:${T.main};">PROMPT</span>`
+      + `<span style="font-size:12px;color:#67605A;">${lab}</span></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#3C3834', '1.9')}</section></section>`
+  }
+  if (st === 'song') {
+    return `<section style="margin:30px 0;padding:4px;border:1px solid ${L};background:#FAF7F0;">`
+      + `<section style="border:1px solid ${T.tint};background:#FFFFFF;">`
+      + `<section style="display:flex;align-items:center;justify-content:space-between;padding:11px 16px;border-bottom:1px solid #E5DEC9;">`
+      + `<span style="font-family:${SERIF_CN};font-size:12.5px;font-weight:700;letter-spacing:2.5px;color:${T.main};">提示词</span>`
+      + `<span style="font-size:12px;color:#5C5449;">${lab}</span></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#3C3731', '1.95')}</section></section></section>`
+  }
+  return `<section style="margin:28px 0;border:1px solid ${NOIR_BORDER};border-radius:4px;background:${NOIR_PANEL};overflow:hidden;">`
+    + `<section style="display:flex;align-items:center;justify-content:space-between;padding:11px 16px;border-bottom:1px solid ${NOIR_BORDER};background:#1F1C19;">`
+    + `<span style="font-family:${MONO};font-size:11.5px;font-weight:700;letter-spacing:2px;color:${NOIR_GOLD};">PROMPT</span>`
+    + `<span style="font-size:12px;color:${NOIR_MUTE};">${lab}</span></section>`
+    + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#C4BDB3', '1.85')}</section></section>`
+}
+
+function artCaption(textHtml, T, top, bottom) {
+  const st = T.st
+  if (st === 'muse') return `<p style="margin:${top + 2}px 0 ${bottom}px;font-family:${SERIF};font-size:12px;letter-spacing:1px;color:#5E5B55;text-align:center;line-height:1.6;"><span style="color:${T.main};">PLATE · </span>${textHtml}</p>`
+  if (st === 'swiss') return `<p style="margin:${top + 2}px 0 ${bottom}px;font-family:${MONO};font-size:12px;color:#52525B;text-align:left;line-height:1.6;"><span style="color:${T.main};font-weight:700;">FIG. → </span>${textHtml}</p>`
+  if (st === 'press') return `<p style="margin:${top + 2}px 0 ${bottom}px;font-family:${SERIF_CN};font-size:12.5px;color:#67605A;text-align:center;line-height:1.6;">${textHtml}</p>`
+  if (st === 'song') return `<p style="margin:${top + 2}px 0 ${bottom}px;font-family:${SERIF_CN};font-size:12.5px;letter-spacing:0.6px;color:#5C5449;text-align:center;line-height:1.6;">· ${textHtml} ·</p>`
+  return `<p style="margin:${top + 2}px 0 ${bottom}px;font-family:${SERIF};font-size:12px;letter-spacing:0.8px;color:${NOIR_MUTE};text-align:left;line-height:1.6;"><span style="color:${NOIR_GOLD};">— </span>${textHtml}</p>`
+}
+
+function artListBlock(items, T, notes) {
+  const st = T.st, M = T.main
+  const textColor = { muse: '#1F1E1C', swiss: '#1A1A1C', press: '#292524', song: '#26221E', noir: NOIR_BODY }[st]
+  const fs = ['muse', 'swiss', 'noir'].includes(st) ? '15.5px' : '16px'
+  const lh = st === 'song' ? '2' : st === 'swiss' ? '1.85' : '1.95'
+  const rows = []
+  for (const [lv, num, text] of items) {
+    let mk
+    if (num === null) {
+      if (st === 'muse') mk = `<span style="flex-shrink:0;color:${M};margin-right:10px;line-height:${lh};font-size:12px;">${lv ? '◦' : '◇'}</span>`
+      else if (st === 'swiss') mk = `<span style="flex-shrink:0;display:inline-block;width:6px;height:6px;background:${lv ? '#71717A' : M};margin:11px 12px 0 2px;"></span>`
+      else if (st === 'press') mk = `<span style="flex-shrink:0;color:${M};margin-right:10px;line-height:${lh};font-size:11px;">${lv ? '–' : '▪'}</span>`
+      else if (st === 'song') mk = `<span style="flex-shrink:0;color:${M};margin-right:10px;line-height:${lh};font-size:12px;font-family:${SERIF_CN};">${lv ? '·' : '○'}</span>`
+      else mk = `<span style="flex-shrink:0;color:${NOIR_GOLD};margin-right:10px;line-height:${lh};font-size:12px;">${lv ? '·' : '—'}</span>`
+    } else {
+      if (st === 'muse') mk = `<span style="flex-shrink:0;color:${M};font-family:${SERIF};font-style:italic;font-size:15px;font-weight:700;margin-right:10px;line-height:${lh};min-width:24px;">${pad(num)}.</span>`
+      else if (st === 'swiss') mk = `<span style="flex-shrink:0;display:inline-block;min-width:22px;height:20px;line-height:20px;text-align:center;background:#111111;color:#FFFFFF;font-family:${MONO};font-size:11px;font-weight:800;margin:4px 10px 0 0;">${pad(num)}</span>`
+      else if (st === 'press') mk = `<span style="flex-shrink:0;color:#1C1917;font-family:${SERIF};font-size:16px;font-weight:700;margin-right:10px;line-height:${lh};">${num}.</span>`
+      else if (st === 'song') mk = `<span style="flex-shrink:0;color:${M};font-family:${SERIF_CN};font-size:15px;font-weight:700;margin-right:8px;line-height:${lh};">${num <= 10 ? ix(CN_NUM, num - 1) + '、' : num + '.'}</span>`
+      else mk = `<span style="flex-shrink:0;color:${NOIR_GOLD};font-family:${SERIF};font-style:italic;font-size:15px;font-weight:700;margin-right:10px;line-height:${lh};min-width:24px;">${pad(num)}.</span>`
+    }
+    rows.push(`<section style="display:flex;margin:0 0 11px ${lv * 22}px;">${mk}<p style="margin:0;flex:1;min-width:0;font-size:${fs};line-height:${lh};color:${textColor};">${inline(text, T, notes)}</p></section>`)
+  }
+  return '<section style="margin:0 0 22px;">' + rows.join('') + '</section>'
+}
+
+function artTable(rows, T, notes) {
+  const st = T.st, head = ix(rows, 0), n = head.length
+  const body = rows.slice(1).map(r => [...r, ...Array(n).fill('')].slice(0, n))
+  if (st === 'noir') {
+    const th = head.map(c => `<th style="padding:11px 13px;font-weight:700;text-align:left;font-size:12.5px;letter-spacing:1px;background:#1E1B18;color:${NOIR_GOLD};border-bottom:1px solid #2E2A25;font-family:${SERIF_CN};">${inline(c, T, notes)}</th>`).join('')
+    const tb = body.map(r => '<tr>' + r.map((c, j) => `<td style="padding:11px 13px;color:${j === 0 ? NOIR_INK : NOIR_BODY};font-weight:${j === 0 ? 700 : 400};border-top:1px solid #272420;">${inline(c, T, notes)}</td>`).join('') + '</tr>').join('')
+    return `<section style="margin:28px 0;border:1px solid ${NOIR_BORDER};border-radius:4px;overflow:hidden;background:#161412;"><section style="overflow-x:auto;">`
+      + `<table style="width:100%;border-collapse:collapse;font-size:14px;line-height:1.75;"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></section></section>`
+  }
+  const cfg = {
+    muse: { wrap: 'border-top:1.5px solid #1C1B19;border-bottom:1.5px solid #1C1B19;', hs: `background:#F6F4EF;color:#161513;font-family:${SERIF_CN};letter-spacing:1px;border-bottom:1px solid #DCD8CE;`, cs: 'border-top:1px solid #ECEAE4;color:#1F1E1C;', c0: '#161513' },
+    swiss: { wrap: 'border:1.5px solid #111111;', hs: `background:#111111;color:#FFFFFF;font-family:${MONO};font-size:12.5px;letter-spacing:1px;`, cs: 'border-top:1px solid #D4D4D8;color:#1A1A1C;', c0: '#0E0E0F' },
+    press: { wrap: 'border-top:2px solid #1C1917;border-bottom:2px solid #1C1917;', hs: `background:#EFE9DC;color:#1C1917;font-family:${SERIF_CN};border-bottom:1px solid #1C1917;`, cs: 'border-top:1px solid #DFD8C8;color:#292524;', c0: '#1C1917' },
+    song: { wrap: `border-top:2px solid ${T.main};border-bottom:2px solid ${T.main};`, hs: `background:#F4EFE3;color:${T.main};font-family:${SERIF_CN};letter-spacing:1px;border-bottom:1px solid ${T.line};`, cs: 'border-top:1px solid #E5DEC9;color:#26221E;', c0: '#1F1B18' },
+  }[st]
+  const th = head.map(c => `<th style="padding:11px 13px;font-weight:700;text-align:left;${cfg.hs}">${inline(c, T, notes)}</th>`).join('')
+  const tb = body.map(r => '<tr>' + r.map((c, j) => `<td style="padding:11px 13px;${cfg.cs}${j === 0 ? `color:${cfg.c0};font-weight:700;` : ''}">${inline(c, T, notes)}</td>`).join('') + '</tr>').join('')
+  return `<section style="margin:26px 0;${cfg.wrap}overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:14px;line-height:1.75;"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></section>`
+}
+
+function artHr(T) {
+  const st = T.st, M = T.main, L = T.line
+  if (st === 'muse') return `<section style="margin:44px 0;text-align:center;line-height:0;">${museRuleSvg(M)}</section>`
+  if (st === 'swiss') {
+    return `<section style="margin:40px 0;line-height:0;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 8" width="280" height="8" style="display:block;max-width:100%;">`
+      + `<rect x="0" y="2" width="34" height="4" fill="#111111"/><rect x="42" y="1" width="6" height="6" fill="${M}"/>`
+      + `<line x1="56" y1="4" x2="280" y2="4" stroke="#D4D4D8" stroke-width="1"/></svg></section>`
+  }
+  if (st === 'press') return `<section style="margin:38px 0;text-align:center;line-height:0;">${pressOrnamentSvg(M)}</section>`
+  if (st === 'song') return `<section style="margin:42px 0;text-align:center;line-height:0;">${songFishtailSvg(M, L)}</section>`
+  return `<section style="margin:42px 0;line-height:0;">${noirRuleSvg()}</section>`
+}
+
+function artAuthor(T, meta) {
+  const st = T.st, M = T.main, L = T.line
+  const name = esc(get(meta, 'author', AUTHOR)), slogan = esc(get(meta, 'slogan', SLOGAN)), cta = esc(get(meta, 'outro_cta', CTA))
+  const cfg = {
+    muse: { outer: 'padding:5px;background:#FFFFFF;border:1px solid #E2DED5;', inner: `padding:18px;border:1px solid ${T.tint};background:#FCFCFA;`, c1: '#161513', c2: '#55524C', c3: M, av: T.tint, font: `font-family:${SERIF_CN};` },
+    swiss: { outer: 'border:1.5px solid #111111;background:#FFFFFF;', inner: 'padding:18px;', c1: '#0E0E0F', c2: '#52525B', c3: M, av: T.tint, font: '' },
+    press: { outer: 'border-top:2px solid #1C1917;border-bottom:1px solid #C8C1B4;background:#F4EFE4;', inner: 'padding:18px;', c1: '#1C1917', c2: '#57534E', c3: M, av: T.tint, font: `font-family:${SERIF_CN};` },
+    song: { outer: `padding:4px;border:1.5px solid ${M};background:#FAF7F0;`, inner: `padding:18px;border:1px solid ${L};background:#FFFFFF;`, c1: '#1F1B18', c2: '#585046', c3: M, av: T.tint, font: `font-family:${SERIF_CN};` },
+    noir: { outer: `border:1px solid ${NOIR_BORDER};border-left:2.5px solid ${NOIR_GOLD};border-radius:4px;background:${NOIR_PANEL};`, inner: 'padding:20px;', c1: NOIR_INK, c2: NOIR_MUTE, c3: NOIR_GOLD, av: '#26221E', font: `font-family:${SERIF_CN};` },
+  }[st]
+  return `<section style="margin:50px 0 14px;${cfg.outer}"><section style="${cfg.inner}display:flex;align-items:center;">`
+    + `<section style="flex-shrink:0;width:72px;height:72px;border-radius:50%;background:${cfg.av};overflow:hidden;margin-right:16px;"><img src="GIF_URL_HERE" style="display:block;width:72px;height:72px;"/></section>`
+    + `<section style="flex:1;"><p style="margin:0;font-size:17px;font-weight:800;color:${cfg.c1};${cfg.font}">${name}</p>`
+    + `<p style="margin:4px 0 0;font-size:13px;line-height:1.7;color:${cfg.c2};">${slogan}</p>`
+    + `<p style="margin:8px 0 0;font-size:13px;font-weight:700;color:${cfg.c3};">${cta}</p></section></section></section>`
+}
+
+/** 黑金：没写分支的组件（参考链接、视频占位、虚线滑动卡等）在暖黑曜石底上换成象牙白字。SVG 不动 */
+function noirFix(h) {
+  const parts = re(String.raw`(<svg[\s\S]*?</svg>)`).split(h)
+  const rep = [['color:#111827', `color:${NOIR_INK}`], ['color:#3F3F46', `color:${NOIR_BODY}`], ['color:#1F2937', '#E6E1D9'], ['color:#374151', '#E6E1D9'],
+    ['color:#6B7280', `color:${NOIR_MUTE}`], ['color:#94A3B8', '#78726A'], ['color:#888888', `color:${NOIR_MUTE}`],
+    ['background:#FFFFFF', `background:${NOIR_PANEL}`], ['background:#F8FAFC', `background:${NOIR_PANEL}`],
+    ['border:1px solid #E5E7EB', `border:1px solid ${NOIR_BORDER}`], ['border-top:1px solid #E5E7EB', `border-top:1px solid ${NOIR_BORDER}`],
+    ['border-bottom:1px solid #E5E7EB', `border-bottom:1px solid ${NOIR_BORDER}`], ['color:#52607A', '#BFB8AE']]
   for (let k = 0; k < parts.length; k += 2) {
     for (const [a, b] of rep) parts[k] = parts[k].split(a).join(b)
   }
@@ -918,6 +1354,26 @@ function sFrame(title, body, H, T) {
   } else if (st === 'dark') {
     bg = `<rect x="0" y="0" width="${SW}" height="${sR(H)}" rx="24" fill="#151A21" stroke="#2A313C" stroke-width="2"/>`
       + `<rect x="40" y="38" width="5" height="34" rx="2.5" fill="${T.line}"/>` + sText(58, 65, title, 27, '#FFFFFF', 800)
+  } else if (st === 'muse') {
+    bg = `<rect x="1" y="1" width="${SW - 2}" height="${sR(H - 2)}" fill="#FCFCFA" stroke="#DCD8CE" stroke-width="1.5"/>`
+      + `<rect x="9" y="9" width="${SW - 18}" height="${sR(H - 18)}" fill="none" stroke="${T.tint}" stroke-width="1"/>`
+      + sText(40, 64, title, 26, '#161513', 700) + `<rect x="40" y="80" width="48" height="2" fill="${M}"/>`
+  } else if (st === 'swiss') {
+    bg = `<rect x="1" y="1" width="${SW - 2}" height="${sR(H - 2)}" fill="#FFFFFF" stroke="#111111" stroke-width="2.5"/>`
+      + `<rect x="1" y="1" width="${SW - 2}" height="6" fill="${M}"/>`
+      + `<rect x="1" y="7" width="${SW - 2}" height="78" fill="#111111"/>` + sText(40, 56, title, 25, '#FFFFFF', 800)
+  } else if (st === 'press') {
+    bg = `<rect x="1" y="1" width="${SW - 2}" height="${sR(H - 2)}" fill="#FBF8F1" stroke="#D6D0C4" stroke-width="1.5"/>`
+      + `<rect x="1" y="1" width="${SW - 2}" height="4" fill="#1C1917"/><rect x="1" y="8" width="${SW - 2}" height="1.5" fill="#1C1917"/>`
+      + sText(40, 62, title, 26, '#1C1917', 700) + `<rect x="40" y="78" width="52" height="2" fill="${M}"/>`
+  } else if (st === 'song') {
+    bg = `<rect x="1" y="1" width="${SW - 2}" height="${sR(H - 2)}" fill="#FAF7F0" stroke="${T.line}" stroke-width="2"/>`
+      + `<rect x="8" y="8" width="${SW - 16}" height="${sR(H - 16)}" fill="none" stroke="${M}" stroke-width="1"/>`
+      + `<rect x="40" y="38" width="4" height="32" fill="${M}"/>` + sText(56, 63, title, 26, '#1F1B18', 700)
+  } else if (st === 'noir') {
+    bg = `<rect x="1" y="1" width="${SW - 2}" height="${sR(H - 2)}" rx="4" fill="#191715" stroke="#2E2A25" stroke-width="1.5"/>`
+      + `<rect x="1" y="1" width="4" height="${sR(H - 2)}" rx="2" fill="${NOIR_GOLD}"/>`
+      + sText(40, 64, title, 26, '#F5F2EC', 700) + `<rect x="40" y="80" width="40" height="2" fill="${NOIR_GOLD}"/>`
   } else {
     bg = `<rect x="0" y="0" width="${SW}" height="${sR(H)}" rx="24" fill="${T.soft}"/>`
       + `<rect x="36" y="30" width="${sR(capW)}" height="48" rx="24" fill="${M}"/>` + sText(36 + capW / 2, 62, title, 24, '#FFFFFF', 800, 'middle')
@@ -1330,8 +1786,10 @@ function render(md, T, meta, stat = null) {
         h2n++
         let sub = ''
         if (t.includes('|')) [t, sub] = splitN(t, '|', 1).map(x => strip(x))
-        // 原文自带的「一、」去掉，编号由版式加
-        t = strip(re(String.raw`^(?:[一二三四五六七八九十]+[、.．]|\d+[、.．]\s*|PART\s*\d+\s*[:：]?\s*)`).sub('', t, 1)) || t
+        // 原文自带的「一、」去掉，编号由版式加；极简不加自动编号，原样保留作者写的序号
+        if (T.st !== 'min') {
+          t = strip(re(String.raw`^(?:[一二三四五六七八九十]+[、.．]|\d+[、.．]\s*|PART\s*\d+\s*[:：]?\s*)`).sub('', t, 1)) || t
+        }
         emit(pill ? h2Pill(h2n, inline(t, T, notes), T) : h2Part(h2n, inline(t, T, notes), sub, T))
       } else if (lv === 3) emit(h3(inline(t, T, notes), T))
       else emit(h4(inline(t, T, notes), T))
@@ -1443,7 +1901,14 @@ function render(md, T, meta, stat = null) {
   if (endMark !== 'none') out.push(renderEndMarkHtml(endMark, T))
   if (get(meta, 'outro', 'true').toLowerCase() !== 'false') out.push(authorCard(T, meta))
   out.push(notesBlock(notes, T))
-  const wrap = T.st === 'dark' ? 'padding:26px 18px 30px;background:#0F1218;border-radius:18px;' : 'padding:0 4px;'
+  const wrap = {
+    dark: 'padding:26px 18px 30px;background:#0F1218;border-radius:18px;',
+    muse: 'padding:28px 20px 32px;background:#FCFCFA;border:1px solid #ECEAE4;border-radius:4px;',
+    swiss: 'padding:24px 16px 28px;background:#FFFFFF;',
+    press: 'padding:26px 20px 30px;background:#FBF8F1;border-top:3px solid #1C1917;border-bottom:3px solid #1C1917;',
+    song: 'padding:28px 20px 32px;background:#FAF7F0;border:1px solid #E5DEC9;',
+    noir: 'padding:30px 20px 34px;background:#11100F;border:1px solid #2A2724;border-radius:4px;',
+  }[T.st] ?? 'padding:0 4px;'
   return `<section style="font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue',sans-serif;${wrap}">` + out.join('') + '</section>'
 }
 
@@ -1670,12 +2135,12 @@ async function selectLayout(nextStyle,nextTheme){
   }
 }
 function pick(k){selectLayout(style,k)}
-function pickS(k){selectLayout(k,theme)}
+function pickS(k){const rec=D.style_themes?.[k];const nextT=D.style_auto_themes?.includes(k)&&theme!=='custom'&&rec?.length&&!rec.includes(theme)&&D.palette[rec[0]]?rec[0]:theme;selectLayout(k,nextT)}
 G.addEventListener('input',()=>{ls('lq_banner_gif',G.value.trim());render()});
 render();booted=true;
 const videoSlots=()=>[...document.querySelectorAll('#pv [data-video-slot]')];
 window.studioLayout={
-  info:()=>({styles:Object.keys(D.styles).map(id=>({id,name:D.style_names[id],desc:D.style_desc[id]})),
+  info:()=>({styles:Object.keys(D.styles).map(id=>({id,name:D.style_names[id],desc:D.style_desc[id],themes:D.style_themes?.[id]||[],autoTheme:Boolean(D.style_auto_themes?.includes(id))})),
     palettes:Object.keys(D.palette).map(id=>({id,name:D.names[id],color:D.palette[id].main})),
     style,theme,hasBanner:Boolean(parts('').banner),
     review:{before:D.review?.before||[],notes:D.review?.notes||[],videos:videoSlots().map(el=>el.dataset.videoSlot),stats:D.review?.stats||''}}),
@@ -1766,6 +2231,7 @@ export function renderPage(source, { banner: bannerSpec, customColor, style: arg
     const n = WARN.length
     rendered[k] = fixEmpty(render(md, { ...TOK, st: k, r: STYLES[k].r }, Object.assign(Object.create(null), meta), k === style ? stat : {}))
     if (k === 'dark') rendered[k] = darkFix(rendered[k])
+    else if (k === 'noir') rendered[k] = noirFix(rendered[k])
     if (k !== style) WARN.length = n
   }
   const styles = Object.fromEntries(Object.keys(STYLES).map(k => [k, rendered[k]]))
@@ -1806,6 +2272,8 @@ export function renderPage(source, { banner: bannerSpec, customColor, style: arg
     studio_options: studioOptions ?? null, review: { before, notes, stats }, styles,
     style_names: Object.fromEntries(Object.entries(STYLES).map(([k, v]) => [k, v.name])),
     style_desc: Object.fromEntries(Object.entries(STYLES).map(([k, v]) => [k, v.desc])),
+    style_themes: Object.fromEntries(Object.entries(STYLES).filter(([, v]) => v.themes?.length).map(([k, v]) => [k, v.themes])),
+    style_auto_themes: Object.keys(STYLES).filter(k => STYLES[k].autoTheme),
     palette: Object.fromEntries(Object.entries(themeTable).map(([k, v]) => [k, Object.fromEntries(Object.keys(TOK).map(c => [c, v[c]]))])),
     names: Object.fromEntries(Object.entries(themeTable).map(([k, v]) => [k, v.name])), tokens: TOK,
     banner, banner_neo: bannerNeo, default_theme: theme, default_style: style,
@@ -1862,6 +2330,7 @@ export function renderFragment(source, { banner: bannerSpec, customColor, style:
   const stat = {}
   let body = fixEmpty(render(md, { ...TOK, st: style, r: STYLES[style].r }, Object.assign(Object.create(null), meta), stat))
   if (style === 'dark') body = darkFix(body)
+  else if (style === 'noir') body = noirFix(body)
   const pal = themeTable[theme]
   for (const [k, tok] of Object.entries(TOK)) body = body.split(tok).join(pal[k])
   let bannerHtml = ''

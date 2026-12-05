@@ -41,5 +41,10 @@ export function galleryColors(style, palette = { main: '#C9643E', mark: '#FCE7A6
   if (style === 'note') return { badgeBg: palette.mark, badgeText: '#1F1F1F', countColor, dotActive: '#1F1F1F', dotIdle: '#D4D0C8' }
   if (style === 'zen') return { badgeBg: 'transparent', badgeText: palette.main, countColor, dotActive: palette.main, dotIdle: '#D1D5DB' }
   if (style === 'dark') return { badgeBg: palette.line, badgeText: '#0F1218', countColor: '#A8B3C2', dotActive: palette.line, dotIdle: '#3E4656' }
+  if (style === 'noir') return { badgeBg: '#C8B08A', badgeText: '#11100F', countColor: '#A0998E', dotActive: '#C8B08A', dotIdle: '#3A3530' }
+  if (style === 'muse') return { badgeBg: '#1C1B19', badgeText: '#FCFCFA', countColor: '#5E5B55', dotActive: palette.main, dotIdle: '#DCD8CE' }
+  if (style === 'swiss') return { badgeBg: '#111111', badgeText: '#FFFFFF', countColor: '#52525B', dotActive: palette.main, dotIdle: '#D4D4D8' }
+  if (style === 'press') return { badgeBg: '#1C1917', badgeText: '#FBF8F1', countColor: '#67605A', dotActive: palette.main, dotIdle: '#D6D0C4' }
+  if (style === 'song') return { badgeBg: palette.main, badgeText: '#FAF7F0', countColor: '#5C5449', dotActive: palette.main, dotIdle: '#DDD5C1' }
   return { badgeBg: palette.main, badgeText: '#FFFFFF', countColor, dotActive: palette.main, dotIdle: '#CBD5E1' }
 }

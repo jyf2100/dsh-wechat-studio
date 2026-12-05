@@ -6,7 +6,7 @@ import { act, copyRichText, copyText, setState, toast, useStudio } from './state
 import { applyCustomPlan, bannerStatus, customSwatch, nextPending, reviewSummary, sectionSubtitleStats, subtitleStatus } from './layout-panel-model.js'
 import { deriveCustomTheme, normalizeHex } from '../src/custom-theme.js'
 import { MoreMenu } from './style-row.jsx'
-import { SlidingTabs } from './motion.jsx'
+import { SlidingTabs, usePresenceValue } from './motion.jsx'
 
 export async function runSectionSubtitles(article) {
   await act('headings/subtitles', { id: article.id })
@@ -26,7 +26,238 @@ function Section({ title, aside, children, className = '' }) {
   )
 }
 
-function ChoiceGrid({ label, cols, items, value, onPick, disabled }) {
+const TIP_ENTER_MS = 110
+const TIP_LEAVE_MS = 80
+const TIP_WARM_MS = 300
+const TIP_EXIT_MS = 140
+
+/** 查找 position:fixed 实际相对的包含块原点（祖先含 transform/filter/contain 时不为视口原点） */
+function fixedOrigin(el) {
+  let cur = el?.parentElement
+  while (cur && cur !== document.documentElement && cur !== document.body) {
+    const cs = window.getComputedStyle(cur)
+    if (
+      (cs.transform && cs.transform !== 'none') ||
+      (cs.perspective && cs.perspective !== 'none') ||
+      (cs.filter && cs.filter !== 'none') ||
+      (cs.backdropFilter && cs.backdropFilter !== 'none') ||
+      (cs.contain && /(paint|layout|strict|content)/.test(cs.contain)) ||
+      (cs.willChange && /(transform|perspective|filter)/.test(cs.willChange))
+    ) {
+      const r = cur.getBoundingClientRect()
+      return { left: r.left + cur.clientLeft, top: r.top + cur.clientTop }
+    }
+    cur = cur.parentElement
+  }
+  return { left: 0, top: 0 }
+}
+
+function useArtTooltip() {
+  const tipId = React.useId()
+  const [active, setActive] = React.useState(null)
+  const activeRef = React.useRef(null)
+  const registryRef = React.useRef(new Map())
+  const enterTimer = React.useRef(0)
+  const leaveTimer = React.useRef(0)
+  const lastVisibleAt = React.useRef(0)
+
+  const clearTimers = React.useCallback(() => {
+    clearTimeout(enterTimer.current)
+    clearTimeout(leaveTimer.current)
+    enterTimer.current = 0
+    leaveTimer.current = 0
+  }, [])
+
+  const hideNow = React.useCallback(() => {
+    clearTimers()
+    if (activeRef.current) lastVisibleAt.current = Date.now()
+    activeRef.current = null
+    setActive(null)
+  }, [clearTimers])
+
+  const show = React.useCallback((anchor, id, fallback, immediate = false) => {
+    if (!anchor || !id) return
+    clearTimers()
+    const commit = () => {
+      const next = { anchor, id, fallback }
+      activeRef.current = next
+      lastVisibleAt.current = Date.now()
+      setActive(next)
+    }
+    const warm = Boolean(activeRef.current) || (Date.now() - lastVisibleAt.current < TIP_WARM_MS)
+    if (immediate || warm) {
+      commit()
+      return
+    }
+    enterTimer.current = setTimeout(() => {
+      enterTimer.current = 0
+      commit()
+    }, TIP_ENTER_MS)
+  }, [clearTimers])
+
+  const scheduleHide = React.useCallback(anchor => {
+    clearTimeout(enterTimer.current)
+    enterTimer.current = 0
+    clearTimeout(leaveTimer.current)
+    leaveTimer.current = setTimeout(() => {
+      leaveTimer.current = 0
+      if (!anchor || activeRef.current?.anchor === anchor) {
+        if (activeRef.current) lastVisibleAt.current = Date.now()
+        activeRef.current = null
+        setActive(null)
+      }
+    }, TIP_LEAVE_MS)
+  }, [])
+
+  React.useEffect(() => {
+    const onDismiss = () => hideNow()
+    const onKey = event => { if (event.key === 'Escape') hideNow() }
+    window.addEventListener('resize', onDismiss)
+    window.addEventListener('scroll', onDismiss, true)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      clearTimers()
+      window.removeEventListener('resize', onDismiss)
+      window.removeEventListener('scroll', onDismiss, true)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [clearTimers, hideNow])
+
+  const bind = data => {
+    if (!data) return {}
+    registryRef.current.set(data.id, data)
+    return {
+      'aria-describedby': active?.id === data.id ? tipId : undefined,
+      onPointerEnter: event => { if (event.pointerType !== 'touch') show(event.currentTarget, data.id, data, false) },
+      onPointerLeave: event => { if (event.pointerType !== 'touch') scheduleHide(event.currentTarget) },
+      onFocus: event => {
+        if (event.currentTarget.matches?.(':focus-visible')) show(event.currentTarget, data.id, data, true)
+      },
+      onBlur: event => scheduleHide(event.currentTarget),
+    }
+  }
+
+  const resolve = item => (item ? { anchor: item.anchor, data: registryRef.current.get(item.id) ?? item.fallback } : null)
+
+  return { id: tipId, active, resolve, bind, hideNow }
+}
+
+function ArtTooltip({ id, active, resolve }) {
+  const { mounted, closing, value } = usePresenceValue(active, TIP_EXIT_MS)
+  const tipRef = React.useRef(null)
+  const [pos, setPos] = React.useState(null)
+  const [entered, setEntered] = React.useState(false)
+  const [gliding, setGliding] = React.useState(false)
+  const wasMeasured = React.useRef(false)
+  const resolved = resolve(value)
+
+  React.useLayoutEffect(() => {
+    if (!mounted || !resolved?.anchor?.isConnected || !tipRef.current) {
+      if (!mounted) {
+        wasMeasured.current = false
+        setGliding(false)
+        setEntered(false)
+        setPos(null)
+      }
+      return
+    }
+    const rect = resolved.anchor.getBoundingClientRect()
+    const tip = tipRef.current
+    const w = tip.offsetWidth
+    const h = tip.offsetHeight
+    if (!w || !h) return
+    const origin = fixedOrigin(tip)
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const margin = 10
+    const gap = 10
+    const centerX = rect.left + rect.width / 2
+    let vx = Math.round(centerX - w / 2)
+    vx = Math.max(margin, Math.min(vw - w - margin, vx))
+    let below = false
+    let vy = Math.round(rect.top - h - gap)
+    if (vy < margin && rect.bottom + gap + h <= vh - margin) {
+      below = true
+      vy = Math.round(rect.bottom + gap)
+    }
+    const x = Math.round(vx - origin.left)
+    const y = Math.round(vy - origin.top)
+    const arrowX = Math.round(Math.max(14, Math.min(w - 14, centerX - vx)))
+    setPos(prev => (prev && prev.x === x && prev.y === y && prev.arrowX === arrowX && prev.below === below ? prev : { x, y, arrowX, below }))
+    if (wasMeasured.current) {
+      setGliding(true)
+    } else {
+      wasMeasured.current = true
+      setGliding(false)
+    }
+  }, [mounted, resolved?.anchor, resolved?.data?.id, resolved?.data?.title, resolved?.data?.desc, resolved?.data?.hex, resolved?.data?.active, resolved?.data?.rec])
+
+  React.useEffect(() => {
+    if (!mounted || !pos || entered) return undefined
+    const raf = requestAnimationFrame(() => setEntered(true))
+    return () => cancelAnimationFrame(raf)
+  }, [mounted, pos, entered])
+
+  if (!mounted || !resolved) return null
+  const { data } = resolved
+  const isClosing = closing && !active
+  const isOpen = entered && !isClosing
+  const style = pos
+    ? { transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`, '--tip-arrow-x': `${pos.arrowX}px` }
+    : { visibility: 'hidden', opacity: 0 }
+  const swapKey = `${data.kind}:${data.id}:${data.hex ?? ''}`
+
+  return (
+    <div
+      ref={tipRef}
+      id={id}
+      role="tooltip"
+      className={`ws-lp-tip${isOpen ? ' is-open' : ''}${gliding ? ' is-gliding' : ''}${isClosing ? ' is-closing' : ''}${pos?.below ? ' is-below' : ''}`}
+      style={style}
+    >
+      <div className={`ws-lp-tip-card is-${data.kind}`}>
+        <div key={swapKey} className="ws-lp-tip-inner">
+          {data.kind === 'palette' ? (
+            <div className="ws-lp-tip-palette">
+              <span
+                className={`ws-lp-tip-jewel${data.empty ? ' is-empty' : ''}`}
+                style={data.color ? { '--tip-swatch': data.color } : undefined}
+              >
+                {data.empty ? '+' : null}
+              </span>
+              <strong className="ws-lp-tip-name">{data.title}</strong>
+              {data.hex ? (
+                <>
+                  <i className="ws-lp-tip-sep" />
+                  <span className="ws-lp-tip-hex">{data.hex}</span>
+                </>
+              ) : data.sub ? (
+                <>
+                  <i className="ws-lp-tip-sep" />
+                  <span className="ws-lp-tip-sub">{data.sub}</span>
+                </>
+              ) : null}
+              {data.rec && !data.active ? <span className="ws-lp-tip-rec">推荐</span> : null}
+              {data.active ? <span className="ws-lp-tip-now">当前</span> : null}
+            </div>
+          ) : (
+            <div className="ws-lp-tip-choice">
+              <div className="ws-lp-tip-choice-head">
+                <strong className="ws-lp-tip-name">{data.title}</strong>
+                {data.badge ? <span className="ws-lp-tip-badge">{data.badge}</span> : null}
+                {data.active ? <span className="ws-lp-tip-now">当前</span> : null}
+              </div>
+              {data.desc ? <p className="ws-lp-tip-desc">{data.desc}</p> : null}
+            </div>
+          )}
+        </div>
+      </div>
+      <span className="ws-lp-tip-arrow" />
+    </div>
+  )
+}
+
+function ChoiceGrid({ label, cols, items, value, onPick, disabled, tooltip }) {
   const focusable = items.some(item => item.id === value) ? value : items[0]?.id
   const onKeyDown = event => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key]
@@ -41,10 +272,22 @@ function ChoiceGrid({ label, cols, items, value, onPick, disabled }) {
   return (
     <SlidingTabs activeKey={value} selector='[aria-checked="true"]' role="radiogroup" aria-label={label} aria-disabled={disabled || undefined}
       className={`ws-lp-seg is-c${cols}${disabled ? ' is-disabled' : ''}`} thumbClassName="ws-lp-seg-thumb" onKeyDown={onKeyDown}>
-      {items.map(item => (
-        <button key={item.id} type="button" role="radio" aria-checked={value === item.id} className="ws-lp-seg-item" title={item.title}
-          tabIndex={item.id === focusable ? 0 : -1} onClick={() => { if (!disabled && value !== item.id) onPick(item.id) }}>{item.name}</button>
-      ))}
+      {items.map(item => {
+        const active = value === item.id
+        const tipData = tooltip && item.title
+          ? { kind: 'choice', id: `${label}:${item.id}`, title: item.name, badge: item.badge, desc: item.title, active }
+          : null
+        const tipProps = tipData ? tooltip.bind(tipData) : {}
+        return (
+          <button key={item.id} type="button" role="radio" aria-checked={active} className="ws-lp-seg-item"
+            title={tipData ? undefined : item.title}
+            tabIndex={item.id === focusable ? 0 : -1}
+            {...tipProps}
+            onClick={() => {
+              if (!disabled && !active) onPick(item.id)
+            }}>{item.name}</button>
+        )
+      })}
     </SlidingTabs>
   )
 }
@@ -310,8 +553,17 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
     if (next.run) perform(next.run)
   }
 
+  const tooltip = useArtTooltip()
+  const recThemes = info?.styles.find(item => item.id === info.style)?.themes ?? []
+  const recPrimary = recThemes.length && !recThemes.includes(info?.theme)
+    ? info?.palettes.find(p => p.id === recThemes[0]) ?? null
+    : null
+  const customTipData = custom.color
+    ? { kind: 'palette', id: 'custom', title: '自定义', color: custom.color, hex: custom.color.toUpperCase(), active: custom.selected }
+    : { kind: 'palette', id: 'custom', title: '自定义配色', sub: '点击取色', empty: true, active: custom.selected }
+
   return (
-    <aside className="ws-lp" aria-label="排版设置">
+    <aside className="ws-lp" aria-label="排版设置" onScroll={tooltip.hideNow}>
       <SendSection info={info} ready={ready} legacy={legacy} summary={summary} open={open} queued={queued} flash={flash}
         drafting={pending === 'wechat/draft'} hasBanner={Boolean(info?.hasBanner)} confirmRef={confirmRef}
         onRequest={request} onConfirm={confirm} onLook={onLook}
@@ -321,23 +573,47 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
           {info ? (
             <>
               <Section title="正文风格">
-                <ChoiceGrid label="正文风格" cols={5} value={info.style} disabled={!ready}
-                  items={info.styles.map(item => ({ id: item.id, name: item.name, title: item.desc }))}
-                  onPick={id => onSelect(id, info.theme)} />
+                <ChoiceGrid label="正文风格" cols={5} value={info.style} disabled={!ready} tooltip={tooltip}
+                  items={info.styles.map(item => ({ id: item.id, name: item.name, badge: item.id.toUpperCase(), title: item.desc }))}
+                  onPick={id => {
+                    const picked = info.styles.find(item => item.id === id)
+                    const rec = picked?.themes ?? []
+                    const shouldAuto = Boolean(picked?.autoTheme) && info.theme !== 'custom' && rec.length && !rec.includes(info.theme) && info.palettes.some(p => p.id === rec[0])
+                    onSelect(id, shouldAuto ? rec[0] : info.theme)
+                  }} />
               </Section>
               <Section title="配色" aside={custom.selected && custom.color ? (
                 <>自定义 · {custom.color} <button type="button" ref={editBtnRef} className="ws-lp-text" aria-expanded={editing} aria-controls="ws-lp-custom"
                   disabled={!ready} onClick={() => (editing ? setEditing(false) : openEditor('edit'))}>改色</button></>
+              ) : recPrimary ? (
+                <>
+                  {paletteName}
+                  <span className="ws-lp-aside-sep" aria-hidden="true">·</span>
+                  <button type="button" className="ws-lp-text ws-lp-rec-btn" disabled={!ready}
+                    onClick={() => onSelect(info.style, recPrimary.id)}>
+                    推荐{recPrimary.name}
+                  </button>
+                </>
               ) : paletteName}>
                 <div role="radiogroup" aria-label="配色" className="ws-lp-swatches">
-                  {info.palettes.filter(item => item.id !== 'custom').map(item => (
-                    <button key={item.id} type="button" role="radio" aria-checked={info.theme === item.id} aria-label={item.name} title={item.name}
-                      className="ws-lp-swatch" style={{ background: item.color }} disabled={!ready}
-                      onClick={() => { if (info.theme !== item.id) onSelect(info.style, item.id) }} />
-                  ))}
-                  <button type="button" ref={swatchRef} role="radio" aria-checked={custom.selected} aria-label="自定义" title="自定义"
+                  {info.palettes.filter(item => item.id !== 'custom').map(item => {
+                    const active = info.theme === item.id
+                    const rec = recThemes.includes(item.id)
+                    const tipData = { kind: 'palette', id: item.id, title: item.name, color: item.color, hex: item.color?.toUpperCase(), active, rec }
+                    return (
+                      <button key={item.id} type="button" role="radio" aria-checked={active} aria-label={item.name}
+                        className="ws-lp-swatch" style={{ background: item.color }} disabled={!ready}
+                        {...tooltip.bind(tipData)}
+                        onClick={() => {
+                          if (info.theme !== item.id) onSelect(info.style, item.id)
+                        }} />
+                    )
+                  })}
+                  <button type="button" ref={swatchRef} role="radio" aria-checked={custom.selected} aria-label="自定义"
                     className={`ws-lp-swatch${custom.color ? '' : ' is-empty'}`} style={custom.color ? { background: custom.color } : undefined}
-                    disabled={!ready} onClick={onCustomClick}>{custom.color ? null : <span aria-hidden="true">+</span>}</button>
+                    disabled={!ready}
+                    {...tooltip.bind(customTipData)}
+                    onClick={onCustomClick}>{custom.color ? null : <span aria-hidden="true">+</span>}</button>
                 </div>
                 {editing ? <CustomEditor text={colorText} onText={setColorText} canApply={Boolean(normalizeHex(colorText.trim())) && ready}
                   busy={!ready} onApply={applyColor} onCancel={() => setEditing(false)} /> : null}
@@ -350,17 +626,17 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
               {bStatus.action ? <>{bStatus.text ? ' · ' : ''}<button type="button" className="ws-lp-text" disabled={Boolean(job)} onClick={() => act('banner/generate')}>{bStatus.action}</button></> : null}
             </span>
           ) : null}>
-            <ChoiceGrid label="开头横幅" cols={4} value={banner.style} disabled={Boolean(job)}
+            <ChoiceGrid label="开头横幅" cols={4} value={banner.style} disabled={Boolean(job)} tooltip={tooltip}
               items={banner.choices.map(choice => ({ id: choice.id, name: choice.id === 'none' ? '不要' : choice.name }))}
               onPick={id => act('banner/style', { style: id })} />
           </Section>
           <Section title="配图框">
-            <ChoiceGrid label="配图框" cols={2} value={imageFrame} disabled={pending === 'layout/image-frame'}
+            <ChoiceGrid label="配图框" cols={2} value={imageFrame} disabled={pending === 'layout/image-frame'} tooltip={tooltip}
               items={IMAGE_FRAME_STYLES.map(item => ({ id: item.id, name: item.id === 'default' ? '跟随风格' : item.name, title: item.desc }))}
               onPick={id => void act('layout/image-frame', { id: article.id, style: id })} />
           </Section>
           <Section title="文末标识">
-            <ChoiceGrid label="文末标识" cols={4} value={endMark} disabled={pending === 'layout/end-mark'}
+            <ChoiceGrid label="文末标识" cols={3} value={endMark} disabled={pending === 'layout/end-mark'} tooltip={tooltip}
               items={END_MARK_STYLES.map(item => ({ id: item.id, name: item.id === 'none' ? '不加' : item.name, title: item.desc }))}
               onPick={id => void act('layout/end-mark', { id: article.id, style: id })} />
           </Section>
@@ -392,6 +668,7 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
             onFallback={() => request(avatarBad.kind, true)} />
         </>
       )}
+      <ArtTooltip id={tooltip.id} active={tooltip.active} resolve={tooltip.resolve} />
     </aside>
   )
 }
