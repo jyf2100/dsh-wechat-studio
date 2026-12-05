@@ -11492,7 +11492,7 @@ button.ws-ed-proof-item:hover { text-decoration: underline; text-underline-offse
 
 .ws-root[data-ui-skin="editorial"] .ws-sched { background-image: var(--ws-paper-grain); }
 .ws-root[data-ui-skin="editorial"] .ws-sched-body {
-  display: flex; flex-direction: column; gap: 40px; margin-top: 32px;
+  display: flex; flex-direction: column; align-items: stretch; gap: 40px; margin-top: 32px;
 }
 .ws-root[data-ui-skin="editorial"] .ws-sched-weeklist {
   display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
