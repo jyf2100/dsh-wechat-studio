@@ -122,7 +122,7 @@ export function CaptureBox({
             {bags.map(bag => <option key={bag.id} value={bag.id}>{bagLabel(bag)}</option>)}
           </select>
         </label>
-        <span className="ws-prep-cap-hint" aria-hidden="true">⏎ 记下</span>
+        <span className="ws-prep-cap-hint" aria-hidden="true">Shift+⏎ 换行</span>
         <button
           type="button"
           className="ws-prep-cap-submit"
@@ -293,6 +293,10 @@ export function NoteRow({
           onChange={() => onToggleSelect(note.id)}
         />
       </label>
+
+      <i className="ws-prep-note-kind" aria-hidden="true">
+        {note.kind === 'link' ? '链' : note.kind === 'image' ? '图' : '文'}
+      </i>
 
       <div className="ws-prep-note-main">
         {note.kind === 'image' && note.image ? (

@@ -1,4 +1,4 @@
-import { blockKind, parseMarkdownImage, plainOf, splitMarkdown } from '../src/article.js'
+import { blockKind, cleanDisplayTitle, parseMarkdownImage, plainOf, splitMarkdown } from '../src/article.js'
 import { DEFAULT_GALLERY_LABEL, galleryColors, parseGalleryBlock } from '../src/gallery.js'
 import magentaPreview from './assets/cover-styles/magenta.webp'
 import { COVER_PROVIDERS, providerFormats, COVER_RESOLUTIONS, MAX_COVER_COUNT } from '../src/cover-options.js'
@@ -23,18 +23,20 @@ import { CustomCoverStyleWizard, CustomCoverTestBanner } from './custom-cover-st
 import { CustomInlineStyleWizard } from './custom-inline-style.jsx'
 import { hasUnsavedDeriveDrafts } from './derive-draft-model.js'
 import { DeriveView } from './derive.jsx'
-import { buildDraftHome, canDeleteDraft, HOME_TABS, readinessHint, readMinutes } from './draft-home-model.js'
+import { buildDraftHome, canDeleteDraft, HOME_TABS, draftDotStates, readMinutes, resolveHeroPlan, scheduledLabel } from './draft-home-model.js'
 import { FeedCardPreview } from './feed-preview.jsx'
 import { LayoutPanel, runSectionSubtitles } from './layout-panel.jsx'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
 import { MoreMenu, useKeepInView } from './style-row.jsx'
-import { modelLabel, nextFlaggedId, noteLabel, paperStatus } from './paper-model.js'
+import { modelLabel, nextFlaggedId, noteLabel, paperH2Display, paperStatus, stackPaperAnnotations } from './paper-model.js'
 import { MarkdownImportFields } from './markdown-import.jsx'
 import { AnimatedNumber, scrollBehavior, SlidingTabs, useDialogClose, usePresence, usePresenceValue, useSlidingIndicator } from './motion.jsx'
 import { isQuickCaptureShortcut, prepDateline } from './prep-model.js'
 import { PrepView, QuickCaptureModal, SourceBagCard } from './prep.jsx'
 import { ScheduleView } from './schedule.jsx'
+import { coverUrl } from './schedule-shared.jsx'
+import { EditorialColophon, EditorialMasthead, ReadinessSeals } from './editorial-chrome.jsx'
 import { SkillsView } from './skills-page.jsx'
 import { isSvgCardText, SvgCardBlock, SvgCardsPane } from './svg-cards.jsx'
 import { isVideoCardText, VideoCardBlock, VideoCardInsert } from './video-card.jsx'
@@ -160,22 +162,18 @@ function PaperGallery({ gallery, layoutStyle, palette }) {
   </div>
 }
 
-function BlockBody({ block, sectionNumber, articleId, layoutPreferences, palette, onEdit }) {
+function BlockBody({ block, articleId, layoutPreferences, palette, onEdit }) {
   const { kind, text } = block
   if (kind === 'code' && isSvgCardText(text)) return <SvgCardBlock articleId={articleId} block={block} layoutPreferences={layoutPreferences} />
   if (kind === 'code' && isVideoCardText(text)) return <VideoCardBlock text={text} layoutStyle={layoutPreferences?.style} palette={palette} onEdit={onEdit} />
   if (kind === 'heading') {
     const level = /^#+/.exec(text)[0].length
-    const heading = text.replace(/^#+\s+/, '')
-    if (level === 2 && sectionNumber) {
-      const number = String(sectionNumber).padStart(2, '0')
-      const [title, ...subtitle] = heading.split('|')
-      return <div className="ws-h ws-h2 ws-neo-heading">
-        <span className="ws-neo-heading-meta" aria-hidden="true"><b>{number}</b> {subtitle.join('|').trim() || `PART ${number}`}</span>
-        <span>{inline(title.trim().replace(/^(?:\d+[、.．]|\d+\s+|PART\s*\d+\s*[:：]?)\s*/i, '') || title)}</span>
-      </div>
-    }
-    return <div className={`ws-h ws-h${Math.min(level, 3)}`}>{inline(heading)}</div>
+    const h2 = level === 2 ? paperH2Display(text) : null
+    const heading = h2?.title ?? text.replace(/^#+\s+/, '')
+    return <div className={`ws-h ws-h${Math.min(level, 3)}`}>
+      {inline(heading)}
+      {h2?.subtitle ? <small className="ws-paper-subtitle">{h2.subtitle}</small> : null}
+    </div>
   }
   if (kind === 'code') {
     const lines = text.split('\n')
@@ -350,18 +348,32 @@ function UnsavedParagraphs({ article }) {
   </div>
 }
 
+function formatFileSize(bytes) {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
 function CardInsert({ card, onInsert, onClose, onUpload }) {
   const ref = React.useRef(null)
   const fileInput = React.useRef(null)
   const heading = React.useId()
   const image = card.id === 'image' || card.id === 'long'
+  const isLong = card.id === 'long'
   const selectedUrl = image && /^https?:\/\/\S+$/i.test(card.selection)
   const [title, setTitle] = React.useState(image && !selectedUrl ? card.selection.replace(/\s+/g, ' ') : '')
   const [value, setValue] = React.useState(!image || selectedUrl ? card.selection : '')
+  const [promptStyle, setPromptStyle] = React.useState(() => (card.id === 'promptbox' ? 'promptbox' : 'prompt'))
   const [file, setFile] = React.useState(card.file ?? null)
   const [preview, setPreview] = React.useState('')
+  const [sourceMode, setSourceMode] = React.useState(() => (selectedUrl && !card.file ? 'url' : 'local'))
+  const [previewDark, setPreviewDark] = React.useState(false)
+  const [dragOver, setDragOver] = React.useState(false)
+  const [imgMeta, setImgMeta] = React.useState(null)
+  const [previewBroken, setPreviewBroken] = React.useState(false)
   const [uploading, setUploading] = React.useState(false)
   const [error, setError] = React.useState('')
+
   React.useEffect(() => {
     const dialog = ref.current
     dialog.showModal()
@@ -373,15 +385,59 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
     setPreview(url)
     return () => URL.revokeObjectURL(url)
   }, [file])
+
+  const trimmedUrl = value.trim()
+  let validRemoteUrl = ''
+  if (trimmedUrl && !/\s/.test(trimmedUrl)) {
+    try {
+      const parsed = new URL(trimmedUrl)
+      if (['https:', 'http:'].includes(parsed.protocol) && !parsed.username && !parsed.password) validRemoteUrl = parsed.href
+    } catch {}
+  }
+  const invalidRemoteUrl = Boolean(!file && trimmedUrl && !validRemoteUrl)
+  const previewSrc = file ? preview : validRemoteUrl
+
+  React.useEffect(() => {
+    setImgMeta(null)
+    setPreviewBroken(false)
+  }, [previewSrc])
+
   const label = insertFormats.flatMap(group => group.items).find(([id]) => id === card.id)?.[1]
   const { closing, requestClose } = useDialogClose(onClose)
   const close = () => { if (!uploading) requestClose() }
-  const chooseFile = next => {
+
+  const chooseFile = React.useCallback(next => {
     if (!next) return
     if (next.size > 10 * 1024 * 1024) { setError('本地图片不能超过 10 MB。'); return }
     setFile(next)
+    setSourceMode('local')
     setError('')
+  }, [])
+
+  React.useEffect(() => {
+    if (!image) return undefined
+    const onPaste = event => {
+      if (uploading) return
+      const clipFiles = [...(event.clipboardData?.files ?? [])]
+      const imgFile = clipFiles.find(f => f.type?.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(f.name))
+      if (imgFile) {
+        event.preventDefault()
+        chooseFile(imgFile)
+      }
+    }
+    const dialog = ref.current
+    dialog?.addEventListener('paste', onPaste)
+    return () => dialog?.removeEventListener('paste', onPaste)
+  }, [image, uploading, chooseFile])
+
+  const onFileDrop = event => {
+    event.preventDefault()
+    setDragOver(false)
+    if (uploading || !event.dataTransfer?.files?.length) return
+    const dropped = [...event.dataTransfer.files].find(f => !f.type || f.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(f.name))
+    if (dropped) chooseFile(dropped)
   }
+
   const submit = async event => {
     event.preventDefault()
     if (uploading) return
@@ -394,51 +450,530 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
         setValue(next)
         setFile(null)
       }
-      onInsert(cardMarkdown(card.id, title, next))
+      onInsert(cardMarkdown(image ? card.id : promptStyle, title, next))
     } catch (err) {
       setError(err.message)
     } finally {
       setUploading(false)
     }
   }
-  return <dialog ref={ref} className={`ws-dialog ws-card-insert${closing ? ' is-closing' : ''}`} aria-labelledby={heading}
-    onCancel={e => { e.preventDefault(); close() }} onClick={e => { if (e.target === e.currentTarget) close() }}>
-    <form onSubmit={submit}>
-      <div className="ws-dialog-head"><h2 id={heading} className="ws-dialog-title">插入{label}</h2>
-        <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={uploading} onClick={close}><Icon name="close" /></button>
-      </div>
-      {image ? <>
-        <div className="ws-local-image">
-          {preview ? <img src={preview} alt="待上传图片预览" /> : null}
-          <div className="ws-local-image-actions">
-            <button type="button" className="ws-btn" disabled={uploading} onClick={() => fileInput.current?.click()}><Icon name="upload" />{file ? '更换本地图片' : '选择本地图片'}</button>
-            {file ? <button type="button" className="ws-link" disabled={uploading} onClick={() => setFile(null)}>移除</button> : null}
-            <span className="ws-muted ws-small">{file ? file.name : 'PNG、JPEG、GIF 或 WebP，不超过 10 MB；也可在正文里直接粘贴。'}</span>
+
+  if (!image) {
+    const isBlackTag = promptStyle === 'prompt'
+    const promptContent = value.trim()
+    const promptLines = promptContent ? value.replace(/\r\n/g, '\n').split('\n') : []
+    const lineCount = promptLines.length
+    const charCount = promptContent.length
+    const displayHeader = title.trim() || (isBlackTag ? '提示词.txt' : '提示词')
+    const renderHighlightedLine = line => {
+      if (!line) return '\u00A0'
+      if (!isBlackTag) return line
+      const parts = line.split(/(【[^】]+】)/g)
+      return parts.map((part, i) => (/^【[^】]+】$/.test(part) ? <strong key={i} className="ws-prm-tag">{part}</strong> : part))
+    }
+    const fillTemplate = () => {
+      setValue('【角色】\n你是一位资深行业编辑，擅长把复杂概念讲透。\n\n【任务】\n根据我提供的素材，输出一份结构清晰的分析结论。\n\n【输出要求】\n1. 先给核心判断，再展开论据\n2. 避免空泛套话，多用具体数字与案例')
+      setError('')
+    }
+    return (
+      <dialog
+        ref={ref}
+        className={`ws-dialog ws-ccw ws-gal ws-prm-dialog${closing ? ' is-closing' : ''}`}
+        aria-labelledby={heading}
+        onCancel={e => { e.preventDefault(); close() }}
+        onClick={e => { if (e.target === e.currentTarget) close() }}
+      >
+        <form className="ws-ccw-form" onSubmit={submit}>
+          <header className="ws-ccw-head">
+            <div className="ws-ccw-head-main">
+              <h2 id={heading} className="ws-ccw-title">
+                {isBlackTag ? '插入长提示词 · 黑标签' : '插入长提示词 · 虚线框'}
+              </h2>
+              <span className={`ws-gal-status-pill${promptContent ? ' is-ready' : ''}`}>
+                <i aria-hidden="true" />
+                {promptContent ? `已就绪 · ${lineCount} 行 · ${charCount} 字` : '待填写提示词'}
+              </span>
+            </div>
+            <button type="button" className="ws-icon-btn ws-ccw-close" aria-label="关闭" disabled={uploading} onClick={close}>
+              <Icon name="close" />
+            </button>
+          </header>
+
+          <div className="ws-gal-workbench">
+            <section className="ws-gal-stage" aria-label="长提示词实时预览">
+              <div className="ws-ccw-stage-bar">
+                <span className="ws-ccw-kicker">
+                  {isBlackTag ? 'LIVE PROOF · 黑标签提示词卡' : 'LIVE PROOF · 虚线框提示词卡'}
+                </span>
+                <div className="ws-video-seg" role="group" aria-label="预览底色">
+                  <button type="button" className={!previewDark ? 'is-on' : ''} onClick={() => setPreviewDark(false)}>浅色</button>
+                  <button type="button" className={previewDark ? 'is-on' : ''} onClick={() => setPreviewDark(true)}>深色</button>
+                </div>
+              </div>
+
+              <div className="ws-gal-stage-center">
+                <div className={`ws-gal-paper${previewDark ? ' is-dark' : ''}`}>
+                  <div className="ws-video-ghost-line" aria-hidden="true" />
+                  <div className="ws-video-ghost-line is-short" aria-hidden="true" />
+
+                  {isBlackTag ? (
+                    <div className="ws-prm-black-card">
+                      <div className="ws-prm-black-head">
+                        <span className="ws-prm-pill">PROMPT</span>
+                        <span className="ws-prm-black-meta">{displayHeader} · 上下滑动查看 ↕</span>
+                      </div>
+                      <div className="ws-prm-body">
+                        {promptLines.length ? (
+                          promptLines.map((line, idx) => <p key={idx}>{renderHighlightedLine(line)}</p>)
+                        ) : (
+                          <div className="ws-prm-empty">
+                            <p><strong className="ws-prm-tag">【角色】</strong> 资深行业编辑</p>
+                            <p><strong className="ws-prm-tag">【任务】</strong> 把右侧输入的提示词渲染为可滑动卡片…</p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="ws-img-long-card ws-prm-dashed-card">
+                      <div className="ws-img-long-head">
+                        <span className="ws-prm-list-icon" aria-hidden="true"><i /><i /><i /></span>
+                        <span className="ws-img-long-title">{displayHeader}</span>
+                        <span className="ws-img-long-hint">↕ 滑动</span>
+                      </div>
+                      <div className="ws-prm-body">
+                        {promptLines.length ? (
+                          promptLines.map((line, idx) => <p key={idx}>{line || '\u00A0'}</p>)
+                        ) : (
+                          <div className="ws-prm-empty">
+                            <p>在右侧输入完整提示词内容，公众号内将封装为虚线滑动卡，不占满整屏…</p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="ws-video-ghost-line is-bottom" aria-hidden="true" />
+                </div>
+              </div>
+
+              <p className="ws-ccw-stage-note">
+                {isBlackTag
+                  ? '正文限高可上下滑动；黑标签样式会自动用主题色高亮【中括号】小节标题。'
+                  : '正文限高可上下滑动，适合在长文中收拢完整指令、清单或模板。'}
+              </p>
+            </section>
+
+            <aside className="ws-gal-inspector" aria-label="提示词配置">
+              <section className="ws-ccw-group">
+                <div className="ws-ccw-group-head">
+                  <span>卡片样式与标识</span>
+                  <div className="ws-gal-mode-seg" role="tablist" aria-label="提示词卡片样式">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={isBlackTag}
+                      className={isBlackTag ? 'is-on' : ''}
+                      onClick={() => setPromptStyle('prompt')}
+                    >
+                      黑标签
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={!isBlackTag}
+                      className={!isBlackTag ? 'is-on' : ''}
+                      onClick={() => setPromptStyle('promptbox')}
+                    >
+                      虚线框
+                    </button>
+                  </div>
+                </div>
+                <label className="ws-ccw-field">
+                  <span className="ws-ccw-field-head">
+                    <span>{isBlackTag ? '文件名（选填）' : '标题（选填）'}</span>
+                    <small className="ws-ccw-count">{title.length} / 120</small>
+                  </span>
+                  <input
+                    type="text"
+                    className="ws-ccw-input-name"
+                    value={title}
+                    onChange={e => setTitle(e.target.value)}
+                    maxLength={120}
+                    disabled={uploading}
+                    placeholder={isBlackTag ? '提示词.txt' : '提示词'}
+                  />
+                </label>
+              </section>
+
+              <section className="ws-ccw-group ws-prm-body-group">
+                <div className="ws-ccw-group-head">
+                  <span>提示词内容</span>
+                  {promptContent ? (
+                    <button type="button" className="ws-wsw-add-btn" disabled={uploading} onClick={() => setValue('')}>清空</button>
+                  ) : (
+                    <button type="button" className="ws-wsw-add-btn" disabled={uploading} onClick={fillTemplate}>填入结构模板</button>
+                  )}
+                </div>
+                <label className="ws-ccw-field">
+                  <span className="ws-sr">提示词内容</span>
+                  <textarea
+                    className="ws-prm-textarea"
+                    value={value}
+                    onChange={e => setValue(e.target.value)}
+                    onKeyDown={e => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && promptContent) {
+                        e.preventDefault()
+                        void submit(e)
+                      }
+                    }}
+                    rows={9}
+                    required
+                    disabled={uploading}
+                    placeholder={'粘贴或编写完整提示词…\n支持使用【角色】【任务】【输出要求】分节'}
+                  />
+                </label>
+                <p className="ws-img-url-hint">
+                  支持多行文本与【分节标签】；超长内容在正文内自动限高滚动。
+                </p>
+              </section>
+
+              {error ? <p className="ws-ccw-callout is-warn" role="alert">{error}</p> : null}
+            </aside>
           </div>
-          <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.webp" hidden onChange={event => {
-            chooseFile(event.target.files?.[0])
-            event.target.value = ''
-          }} />
+
+          <footer className="ws-ccw-foot">
+            <div className="ws-ccw-foot-left">
+              <span className="ws-ccw-foot-note">
+                {promptContent ? `共 ${lineCount} 行 · ${charCount} 字 · ⌘ / Ctrl + Enter 插入` : '请填写提示词内容'}
+              </span>
+            </div>
+            <div className="ws-ccw-foot-right">
+              <button type="button" className="ws-btn" disabled={uploading} onClick={close}>取消</button>
+              <button type="submit" className="ws-btn is-primary" disabled={uploading || !promptContent}>
+                {isBlackTag ? '插入黑标签卡' : '插入虚线框卡'}
+              </button>
+            </div>
+          </footer>
+        </form>
+      </dialog>
+    )
+  }
+
+  const ready = Boolean(file || validRemoteUrl)
+  const displayTitle = title.trim()
+  const dimText = imgMeta ? `${imgMeta.w} × ${imgMeta.h}` : ''
+
+  return (
+    <dialog
+      ref={ref}
+      className={`ws-dialog ws-ccw ws-gal ws-img-dialog${closing ? ' is-closing' : ''}`}
+      aria-labelledby={heading}
+      onCancel={e => { e.preventDefault(); close() }}
+      onClick={e => { if (e.target === e.currentTarget) close() }}
+    >
+      <form className="ws-ccw-form" onSubmit={submit}>
+        <header className="ws-ccw-head">
+          <div className="ws-ccw-head-main">
+            <h2 id={heading} className="ws-ccw-title">插入{label}</h2>
+            <span className={`ws-gal-status-pill${ready ? ' is-ready' : ''}`}>
+              <i aria-hidden="true" />
+              {file
+                ? `本地待传${dimText ? ` · ${dimText}` : ''}`
+                : validRemoteUrl
+                  ? `网络图片${dimText ? ` · ${dimText}` : ' · 已就绪'}`
+                  : '待添加图片'}
+            </span>
+          </div>
+          <button type="button" className="ws-icon-btn ws-ccw-close" aria-label="关闭" disabled={uploading} onClick={close}>
+            <Icon name="close" />
+          </button>
+        </header>
+
+        <div className="ws-gal-workbench">
+          <section
+            className={`ws-gal-stage${dragOver ? ' is-over' : ''}`}
+            aria-label={isLong ? '长图卡实时预览' : '图片与图注实时预览'}
+            onDragOver={e => {
+              if (e.dataTransfer?.types?.includes('Files')) {
+                e.preventDefault()
+                setDragOver(true)
+              }
+            }}
+            onDragLeave={e => {
+              if (!e.currentTarget.contains(e.relatedTarget)) setDragOver(false)
+            }}
+            onDrop={onFileDrop}
+          >
+            <div className="ws-ccw-stage-bar">
+              <span className="ws-ccw-kicker">{isLong ? 'LIVE PROOF · 长图滑动卡实景' : 'LIVE PROOF · 稿纸配图实景'}</span>
+              <div className="ws-video-seg" role="group" aria-label="预览底色">
+                <button type="button" className={!previewDark ? 'is-on' : ''} onClick={() => setPreviewDark(false)}>浅色</button>
+                <button type="button" className={previewDark ? 'is-on' : ''} onClick={() => setPreviewDark(true)}>深色</button>
+              </div>
+            </div>
+
+            <div className="ws-gal-stage-center">
+              <div className={`ws-gal-paper${previewDark ? ' is-dark' : ''}`}>
+                <div className="ws-video-ghost-line" aria-hidden="true" />
+                <div className="ws-video-ghost-line is-short" aria-hidden="true" />
+
+                {isLong ? (
+                  <div className="ws-img-long-card">
+                    <div className="ws-img-long-head">
+                      <span className="ws-img-long-icon" aria-hidden="true"><i /></span>
+                      <span className="ws-img-long-title">{displayTitle || '滑动查看长图'}</span>
+                      <span className="ws-img-long-hint">↕ 滑动</span>
+                    </div>
+                    <div className="ws-img-long-body">
+                      {previewSrc && !previewBroken ? (
+                        <img
+                          src={previewSrc}
+                          alt={displayTitle || '长图预览'}
+                          referrerPolicy="no-referrer"
+                          onLoad={e => setImgMeta({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                          onError={() => setPreviewBroken(true)}
+                        />
+                      ) : previewBroken ? (
+                        <div className="ws-img-broken">
+                          <strong>图片预览加载失败</strong>
+                          <small>请检查链接是否可公开访问，或改用本地图片上传</small>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ws-gal-empty-specimen ws-img-long-empty"
+                          disabled={uploading}
+                          onClick={() => fileInput.current?.click()}
+                        >
+                          <span className="ws-ccw-placeholder-mark">LONG IMAGE · SCROLL CARD</span>
+                          <strong>拖入、粘贴或选择一张竖版长图</strong>
+                          <small>适合信息图、长截图与流程图，公众号内可上下滑动查看</small>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <figure className="ws-img-figure">
+                    {previewSrc && !previewBroken ? (
+                      <div className="ws-img-frame">
+                        <img
+                          src={previewSrc}
+                          alt={displayTitle || '配图预览'}
+                          referrerPolicy="no-referrer"
+                          onLoad={e => setImgMeta({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                          onError={() => setPreviewBroken(true)}
+                        />
+                      </div>
+                    ) : previewBroken ? (
+                      <div className="ws-img-broken">
+                        <strong>图片预览加载失败</strong>
+                        <small>请检查链接是否可公开访问，或改用本地图片上传</small>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="ws-gal-empty-specimen"
+                        disabled={uploading}
+                        onClick={() => fileInput.current?.click()}
+                      >
+                        <span className="ws-ccw-placeholder-mark">IMAGE SPECIMEN · FIGURE</span>
+                        <strong>拖入、粘贴或选择一张图片</strong>
+                        <small>支持 PNG、JPEG、GIF、WebP，实时预览正文配图与图注效果</small>
+                      </button>
+                    )}
+                    <figcaption className={`ws-img-caption${displayTitle ? '' : ' is-empty'}`}>
+                      <i aria-hidden="true" />
+                      <span>{displayTitle || '图注文字（选填）'}</span>
+                      <i aria-hidden="true" />
+                    </figcaption>
+                  </figure>
+                )}
+
+                <div className="ws-video-ghost-line is-bottom" aria-hidden="true" />
+              </div>
+            </div>
+
+            <p className="ws-ccw-stage-note">
+              {isLong
+                ? '支持拖入图片或直接 ⌘V / Ctrl+V 粘贴截图；图片较高时可在上方长图卡内直接上下滚动体验。'
+                : '支持拖入图片或直接 ⌘V / Ctrl+V 粘贴截图；也可在正文编辑时直接粘贴。'}
+            </p>
+          </section>
+
+          <aside className="ws-gal-inspector" aria-label="图片配置">
+            <section className="ws-ccw-group">
+              <div className="ws-ccw-group-head">
+                <span>图片来源</span>
+                <div className="ws-gal-mode-seg" role="tablist" aria-label="图片来源方式">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sourceMode === 'local'}
+                    className={sourceMode === 'local' ? 'is-on' : ''}
+                    onClick={() => setSourceMode('local')}
+                  >
+                    本地图片
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sourceMode === 'url'}
+                    className={sourceMode === 'url' ? 'is-on' : ''}
+                    onClick={() => setSourceMode('url')}
+                  >
+                    图片地址
+                  </button>
+                </div>
+              </div>
+
+              <input
+                ref={fileInput}
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.webp"
+                hidden
+                onChange={event => {
+                  chooseFile(event.target.files?.[0])
+                  event.target.value = ''
+                }}
+              />
+
+              {sourceMode === 'local' ? (
+                file ? (
+                  <div className="ws-img-file-card">
+                    <div className="ws-img-file-thumb">
+                      <img src={preview} alt="已选本地图片" />
+                    </div>
+                    <div className="ws-img-file-info">
+                      <strong title={file.name}>{file.name}</strong>
+                      <small>{formatFileSize(file.size)}{dimText ? ` · ${dimText}` : ''}</small>
+                    </div>
+                    <div className="ws-img-file-ops">
+                      <button type="button" className="ws-btn" disabled={uploading} onClick={() => fileInput.current?.click()}>更换</button>
+                      <button type="button" className="ws-icon-btn is-danger" aria-label="移除图片" disabled={uploading} onClick={() => setFile(null)}>
+                        <Icon name="close" />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className={`ws-gal-drop${dragOver ? ' is-over' : ''}`}
+                    disabled={uploading}
+                    onClick={() => fileInput.current?.click()}
+                    onDragOver={e => {
+                      if (e.dataTransfer?.types?.includes('Files')) {
+                        e.preventDefault()
+                        setDragOver(true)
+                      }
+                    }}
+                    onDragLeave={e => {
+                      if (!e.currentTarget.contains(e.relatedTarget)) setDragOver(false)
+                    }}
+                    onDrop={onFileDrop}
+                  >
+                    <span className="ws-gal-drop-icon" aria-hidden="true">
+                      <Icon name="upload" />
+                    </span>
+                    <span className="ws-gal-drop-copy">
+                      <strong>拖入、粘贴或选择本地图片</strong>
+                      <small>PNG、JPEG、GIF、WebP · 不超过 10 MB</small>
+                    </span>
+                  </button>
+                )
+              ) : (
+                <div className="ws-img-url-box">
+                  <label className="ws-ccw-field">
+                    <span className="ws-ccw-field-head">
+                      <span>HTTP / HTTPS 图片地址</span>
+                      {value ? (
+                        <button type="button" className="ws-wsw-add-btn" disabled={uploading} onClick={() => setValue('')}>清空</button>
+                      ) : null}
+                    </span>
+                    <input
+                      type="url"
+                      className="ws-img-url-input"
+                      value={value}
+                      onChange={e => {
+                        if (file) setFile(null)
+                        setValue(e.target.value)
+                      }}
+                      placeholder="https://example.com/image.png"
+                      aria-invalid={invalidRemoteUrl || undefined}
+                      required={!file}
+                      disabled={uploading}
+                    />
+                  </label>
+                  {invalidRemoteUrl ? (
+                    <p className="ws-warn" role="alert">请输入有效的 HTTP/HTTPS 图片地址</p>
+                  ) : file ? (
+                    <p className="ws-img-url-hint">当前已选本地文件「{file.name}」，输入链接后将改为使用网络图片。</p>
+                  ) : null}
+                </div>
+              )}
+            </section>
+
+            <section className="ws-ccw-group">
+              <div className="ws-ccw-group-head">
+                <span>{isLong ? '长图卡标题' : '图注说明'}</span>
+                <em>{isLong ? 'CARD HEADER' : 'CAPTION'}</em>
+              </div>
+              <label className="ws-ccw-field">
+                <span className="ws-ccw-field-head">
+                  <span>{isLong ? '标题文字（选填）' : '图注（选填）'}</span>
+                  <small className="ws-ccw-count">{title.length} / 120</small>
+                </span>
+                <textarea
+                  rows={2}
+                  value={title}
+                  onChange={e => setTitle(e.target.value)}
+                  maxLength={120}
+                  disabled={uploading}
+                  placeholder={isLong ? '滑动查看长图（留空将使用默认标题）' : '描述这张图，显示在图片下方居中位置'}
+                />
+              </label>
+            </section>
+
+            <div className="ws-img-spec-note">
+              {isLong
+                ? '插入后会封装为带「↕ 滑动」提示的虚线滑动长图卡，适合高长比信息图或长截图，避免在公众号正文里过度刷屏。'
+                : '插入后会跟随当前正文排版风格自动套用配图圆角、阴影与居中图注样式。'}
+            </div>
+
+            {error ? <p className="ws-ccw-callout is-warn" role="alert">{error}</p> : null}
+          </aside>
         </div>
-        <label>或填写图片地址<input value={value} onChange={e => setValue(e.target.value)} placeholder={file ? '上传后自动填入图床地址' : 'https://…'} required={!file} readOnly={Boolean(file) || uploading} /></label>
-      </> : null}
-      <label>{image ? '图注（选填）' : card.id === 'prompt' ? '文件名（选填）' : '标题（选填）'}
-        <input value={title} onChange={e => setTitle(e.target.value)} maxLength={120}
-          placeholder={image ? '描述这张图' : card.id === 'prompt' ? '提示词.txt' : '提示词'} />
-      </label>
-      {!image ? <label>提示词内容<textarea value={value} onChange={e => setValue(e.target.value)} rows={6} required /></label> : null}
-      {error ? <p className="ws-warn" role="alert">{error}</p> : null}
-      <div className="ws-dialog-foot">
-        <button type="button" className="ws-btn" disabled={uploading} onClick={close}>取消</button>
-        <button type="submit" className="ws-btn is-primary" disabled={uploading}>{uploading ? '正在上传图床…' : '插入卡片'}</button>
-      </div>
-    </form>
-  </dialog>
+
+        <footer className="ws-ccw-foot">
+          <div className="ws-ccw-foot-left">
+            <span className="ws-ccw-foot-note">
+              {uploading
+                ? '正在上传本地图片到图床…'
+                : file
+                  ? '已选择本地图片，插入时将自动上传图床'
+                  : validRemoteUrl
+                    ? '已填写图片地址，可直接插入正文'
+                    : invalidRemoteUrl
+                      ? '请输入有效的 HTTP/HTTPS 图片地址'
+                      : '请先选择本地图片或填写图片地址'}
+            </span>
+          </div>
+          <div className="ws-ccw-foot-right">
+            <button type="button" className="ws-btn" disabled={uploading} onClick={close}>取消</button>
+            <button type="submit" className="ws-btn is-primary" disabled={uploading || !ready}>
+              {uploading ? '正在上传图床…' : isLong ? '插入长图卡' : '插入图片'}
+            </button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
+  )
 }
 
 function GalleryInsert({ card, onInsert, onClose, onUpload }) {
   const ref = React.useRef(null)
   const fileInput = React.useRef(null)
+  const trackRef = React.useRef(null)
+  const pendingScrollRef = React.useRef(null)
   const objectUrls = React.useRef(new Set())
   const seq = React.useRef(0)
   const heading = React.useId()
@@ -450,8 +985,15 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
     return urls.map(src => ({ key: ++seq.current, file: null, previewUrl: '', src, caption: '' }))
   })
   const [urlInput, setUrlInput] = React.useState('')
+  const [addMode, setAddMode] = React.useState('local') // 'local' | 'url'
+  const [previewDark, setPreviewDark] = React.useState(false)
+  const [activeIndex, setActiveIndex] = React.useState(0)
+  const [dragOverFiles, setDragOverFiles] = React.useState(false)
+  const [dragItemIdx, setDragItemIdx] = React.useState(null)
+  const [dragOverIdx, setDragOverIdx] = React.useState(null)
   const [uploading, setUploading] = React.useState(null)
   const [error, setError] = React.useState('')
+
   React.useEffect(() => {
     const dialog = ref.current
     dialog.showModal()
@@ -461,8 +1003,38 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
     for (const url of objectUrls.current) URL.revokeObjectURL(url)
     objectUrls.current.clear()
   }, [])
+  React.useEffect(() => {
+    setActiveIndex(prev => (items.length ? Math.min(prev, items.length - 1) : 0))
+  }, [items.length])
+
   const { closing, requestClose } = useDialogClose(onClose)
   const close = () => { if (!uploading) requestClose() }
+
+  const scrollTrackTo = React.useCallback(index => {
+    const track = trackRef.current
+    const slide = track?.children?.[index]
+    if (!track || !slide) return
+    const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth)
+    const targetLeft = Math.min(maxScroll, Math.max(0, slide.offsetLeft - (track.clientWidth - slide.offsetWidth) / 2))
+    if (typeof track.scrollTo === 'function') {
+      track.scrollTo({ left: targetLeft, behavior: 'smooth' })
+    } else {
+      track.scrollLeft = targetLeft
+    }
+  }, [])
+
+  React.useEffect(() => {
+    if (pendingScrollRef.current === null) return
+    const target = Math.min(pendingScrollRef.current, Math.max(0, items.length - 1))
+    pendingScrollRef.current = null
+    if (items.length) scrollTrackTo(target)
+  }, [items, activeIndex, scrollTrackTo])
+
+  const focusSlide = React.useCallback(index => {
+    setActiveIndex(index)
+    scrollTrackTo(index)
+  }, [scrollTrackTo])
+
   const parseUrlLines = raw => {
     const lines = String(raw ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
     const added = []
@@ -476,8 +1048,9 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
     }
     return added
   }
+
   const chooseFiles = fileList => {
-    const files = [...(fileList ?? [])]
+    const files = [...(fileList ?? [])].filter(f => !f.type || f.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(f.name))
     if (!files.length) return
     const next = []
     for (const file of files) {
@@ -486,30 +1059,55 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
       objectUrls.current.add(previewUrl)
       next.push({ key: ++seq.current, file, previewUrl, src: '', caption: '' })
     }
+    const nextIndex = items.length
+    pendingScrollRef.current = nextIndex
     setItems(prev => [...prev, ...next])
+    setActiveIndex(nextIndex)
     setError('')
   }
+
   const addUrls = () => {
     if (!urlInput.trim()) return
     try {
       const added = parseUrlLines(urlInput)
+      const nextIndex = items.length
+      pendingScrollRef.current = nextIndex
       setItems(prev => [...prev, ...added])
+      setActiveIndex(nextIndex)
       setUrlInput('')
       setError('')
     } catch (err) {
       setError(err.message)
     }
   }
+
   const moveItem = (index, delta) => {
+    const target = index + delta
+    if (target < 0 || target >= items.length) return
+    pendingScrollRef.current = target
     setItems(prev => {
-      const target = index + delta
       if (target < 0 || target >= prev.length) return prev
       const copy = [...prev]
       const [moved] = copy.splice(index, 1)
       copy.splice(target, 0, moved)
       return copy
     })
+    setActiveIndex(target)
   }
+
+  const reorderItem = (from, to) => {
+    if (from === null || to === null || from === to) return
+    pendingScrollRef.current = to
+    setItems(prev => {
+      if (from < 0 || to < 0 || from >= prev.length || to >= prev.length) return prev
+      const copy = [...prev]
+      const [moved] = copy.splice(from, 1)
+      copy.splice(to, 0, moved)
+      return copy
+    })
+    setActiveIndex(to)
+  }
+
   const removeItem = index => {
     setItems(prev => {
       const target = prev[index]
@@ -520,9 +1118,18 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
       return prev.filter((_, i) => i !== index)
     })
   }
+
   const updateCaption = (index, caption) => {
     setItems(prev => prev.map((item, i) => i === index ? { ...item, caption } : item))
   }
+
+  const onFileDrop = e => {
+    e.preventDefault()
+    setDragOverFiles(false)
+    if (uploading || !e.dataTransfer?.files?.length) return
+    chooseFiles(e.dataTransfer.files)
+  }
+
   const submit = async event => {
     event.preventDefault()
     if (uploading) return
@@ -558,57 +1165,434 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
       setUploading(null)
     }
   }
-  return <dialog ref={ref} className={`ws-dialog ws-card-insert ws-gallery-insert${closing ? ' is-closing' : ''}`} aria-labelledby={heading}
-    onCancel={e => { e.preventDefault(); close() }} onClick={e => { if (e.target === e.currentTarget) close() }}>
-    <form onSubmit={submit}>
-      <div className="ws-dialog-head"><h2 id={heading} className="ws-dialog-title">{existingGallery ? '编辑横滑图集' : '插入横滑图集'}</h2>
-        <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={Boolean(uploading)} onClick={close}><Icon name="close" /></button>
-      </div>
-      <label>标签文字（选填）
-        <input value={label} onChange={e => setLabel(e.target.value)} disabled={Boolean(uploading)} placeholder={DEFAULT_GALLERY_LABEL} />
-      </label>
-      <div className="ws-local-image">
-        <div className="ws-local-image-actions">
-          <button type="button" className="ws-btn" disabled={Boolean(uploading)} onClick={() => fileInput.current?.click()}>
-            <Icon name="upload" />{items.length ? '继续添加本地图片' : '选择多张本地图片'}
-          </button>
-          <span className="ws-muted ws-small">支持多选 PNG、JPEG、GIF 或 WebP（单张不超过 10 MB），将按顺序生成左右滑动图集。</span>
-        </div>
-        <input ref={fileInput} type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.webp" hidden onChange={event => {
-          chooseFiles(event.target.files)
-          event.target.value = ''
-        }} />
-      </div>
-      <div className="ws-gallery-url-row">
-        <label>或添加图片地址（可多行粘贴）
-          <textarea value={urlInput} onChange={e => setUrlInput(e.target.value)} rows={2} disabled={Boolean(uploading)} placeholder={'https://…\nhttps://…'} />
-        </label>
-        <button type="button" className="ws-btn" disabled={Boolean(uploading) || !urlInput.trim()} onClick={addUrls}>添加链接</button>
-      </div>
-      {items.length ? <div className="ws-gallery-list" aria-label="已选图片">
-        {items.map((item, index) => <div key={item.key} className="ws-gallery-row">
-          <span className="ws-gallery-index">{index + 1}/{items.length}</span>
-          <img className="ws-gallery-thumb" src={item.previewUrl || item.src} alt={`第 ${index + 1} 张预览`} referrerPolicy="no-referrer" />
-          <input value={item.caption} onChange={e => updateCaption(index, e.target.value)} maxLength={120} disabled={Boolean(uploading)} placeholder="图注（选填）" />
-          <div className="ws-gallery-row-actions">
-            <button type="button" className="ws-icon-btn" aria-label="上移" disabled={Boolean(uploading) || index === 0} onClick={() => moveItem(index, -1)}>↑</button>
-            <button type="button" className="ws-icon-btn" aria-label="下移" disabled={Boolean(uploading) || index === items.length - 1} onClick={() => moveItem(index, 1)}>↓</button>
-            <button type="button" className="ws-icon-btn" aria-label="移除" disabled={Boolean(uploading)} onClick={() => removeItem(index)}><Icon name="close" /></button>
+
+  const pendingUrlCount = urlInput.trim() ? urlInput.split(/\r?\n/).map(s => s.trim()).filter(Boolean).length : 0
+  const effectiveCount = items.length + pendingUrlCount
+  const needed = Math.max(0, 2 - effectiveCount)
+  const displayLabel = label.trim() || DEFAULT_GALLERY_LABEL
+
+  return (
+    <dialog
+      ref={ref}
+      className={`ws-dialog ws-ccw ws-gal${closing ? ' is-closing' : ''}`}
+      aria-labelledby={heading}
+      onCancel={e => { e.preventDefault(); close() }}
+      onClick={e => { if (e.target === e.currentTarget) close() }}
+    >
+      <form className="ws-ccw-form" onSubmit={submit}>
+        <header className="ws-ccw-head">
+          <div className="ws-ccw-head-main">
+            <h2 id={heading} className="ws-ccw-title">{existingGallery ? '编辑横滑图集' : '插入横滑图集'}</h2>
+            <span className={`ws-gal-status-pill${effectiveCount >= 2 ? ' is-ready' : ''}`}>
+              <i aria-hidden="true" />
+              {effectiveCount >= 2 ? `已就绪 · ${effectiveCount} 张` : `${items.length} / 2 张起`}
+            </span>
           </div>
-        </div>)}
-      </div> : <p className="ws-muted ws-small">还没有图片，请至少选择或添加 2 张图片。</p>}
-      {error ? <p className="ws-warn" role="alert">{error}</p> : null}
-      <div className="ws-dialog-foot">
-        <button type="button" className="ws-btn" disabled={Boolean(uploading)} onClick={close}>取消</button>
-        <button type="submit" className="ws-btn is-primary" disabled={Boolean(uploading)}>
-          {uploading ? `正在上传第 ${uploading.current}/${uploading.total} 张…` : `插入横滑图集${items.length ? `（${items.length} 张）` : ''}`}
-        </button>
-      </div>
-    </form>
-  </dialog>
+          <button type="button" className="ws-icon-btn ws-ccw-close" aria-label="关闭" disabled={Boolean(uploading)} onClick={close}>
+            <Icon name="close" />
+          </button>
+        </header>
+
+        <div className="ws-gal-workbench">
+          <section
+            className={`ws-gal-stage${dragOverFiles ? ' is-over' : ''}`}
+            aria-label="横滑图集实时预览"
+            onDragOver={e => {
+              if (e.dataTransfer?.types?.includes('Files')) {
+                e.preventDefault()
+                setDragOverFiles(true)
+              }
+            }}
+            onDragLeave={e => {
+              if (!e.currentTarget.contains(e.relatedTarget)) setDragOverFiles(false)
+            }}
+            onDrop={onFileDrop}
+          >
+            <div className="ws-ccw-stage-bar">
+              <span className="ws-ccw-kicker">LIVE PROOF · 稿纸横滑实景</span>
+              <div className="ws-video-seg" role="group" aria-label="预览底色">
+                <button type="button" className={!previewDark ? 'is-on' : ''} onClick={() => setPreviewDark(false)}>浅色</button>
+                <button type="button" className={previewDark ? 'is-on' : ''} onClick={() => setPreviewDark(true)}>深色</button>
+              </div>
+            </div>
+
+            <div className="ws-gal-stage-center">
+              <div className={`ws-gal-paper${previewDark ? ' is-dark' : ''}`}>
+                <div className="ws-video-ghost-line" aria-hidden="true" />
+                <div className="ws-video-ghost-line is-short" aria-hidden="true" />
+
+                <div className="ws-gal-card">
+                  <div className="ws-gal-card-head">
+                    <span className="ws-gal-badge">{displayLabel}</span>
+                    <span className="ws-gal-card-meta">
+                      {items.length ? `${items.length} 张${items.length > 1 ? ' · 左右滑动 →' : ''}` : '待添加图片'}
+                    </span>
+                  </div>
+
+                  {items.length ? (
+                    <>
+                      <div
+                        ref={trackRef}
+                        className="ws-gal-track"
+                        onScroll={e => {
+                          const el = e.currentTarget
+                          if (!el.children.length) return
+                          const center = el.scrollLeft + el.clientWidth / 2
+                          let closest = 0
+                          let minDist = Infinity
+                          for (let i = 0; i < el.children.length; i += 1) {
+                            const child = el.children[i]
+                            const dist = Math.abs(child.offsetLeft + child.offsetWidth / 2 - center)
+                            if (dist < minDist) { minDist = dist; closest = i }
+                          }
+                          setActiveIndex(closest)
+                        }}
+                      >
+                        {items.map((item, idx) => (
+                          <figure
+                            key={item.key}
+                            className={`ws-gal-slide${items.length === 1 ? ' is-single' : ''}${idx === activeIndex ? ' is-active' : ''}`}
+                            onClick={() => focusSlide(idx)}
+                          >
+                            <div className="ws-gal-slide-frame">
+                              <img src={item.previewUrl || item.src} alt={`第 ${idx + 1} 张预览`} referrerPolicy="no-referrer" />
+                              <span className="ws-gal-slide-no">{String(idx + 1).padStart(2, '0')} / {String(items.length).padStart(2, '0')}</span>
+                            </div>
+                            {item.caption ? (
+                              <figcaption className="ws-gal-slide-cap">{item.caption}</figcaption>
+                            ) : (
+                              <figcaption className="ws-gal-slide-cap is-empty">未填写图注</figcaption>
+                            )}
+                          </figure>
+                        ))}
+                      </div>
+                      {items.length > 1 ? (
+                        <div className="ws-gal-nav">
+                          <button
+                            type="button"
+                            className="ws-gal-nav-btn"
+                            aria-label="上一张"
+                            disabled={activeIndex <= 0}
+                            onClick={() => focusSlide(Math.max(0, activeIndex - 1))}
+                          >
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M10 3.5L5.5 8l4.5 4.5" />
+                            </svg>
+                          </button>
+                          <div className="ws-gal-dots" role="tablist" aria-label="图集页码">
+                            {items.map((item, idx) => (
+                              <button
+                                key={item.key}
+                                type="button"
+                                role="tab"
+                                aria-selected={idx === activeIndex}
+                                aria-label={`查看第 ${idx + 1} 张`}
+                                className={`ws-gal-dot${idx === activeIndex ? ' is-on' : ''}`}
+                                onClick={() => focusSlide(idx)}
+                              />
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            className="ws-gal-nav-btn"
+                            aria-label="下一张"
+                            disabled={activeIndex >= items.length - 1}
+                            onClick={() => focusSlide(Math.min(items.length - 1, activeIndex + 1))}
+                          >
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M6 3.5L10.5 8 6 12.5" />
+                            </svg>
+                          </button>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ws-gal-empty-specimen"
+                      disabled={Boolean(uploading)}
+                      onClick={() => fileInput.current?.click()}
+                    >
+                      <span className="ws-ccw-placeholder-mark">GALLERY SPECIMEN · SWIPE</span>
+                      <strong>拖入或选择 2 张以上图片</strong>
+                      <small>添加后可在此实时预览公众号左右滑动与图注效果</small>
+                    </button>
+                  )}
+                </div>
+
+                <div className="ws-video-ghost-line is-bottom" aria-hidden="true" />
+              </div>
+            </div>
+
+            <p className="ws-ccw-stage-note">
+              支持直接拖入图片到此区域；在右侧列表可拖拽排序并逐张填写图注。
+            </p>
+          </section>
+
+          <aside className="ws-gal-inspector" aria-label="图集配置与排序">
+            <section className="ws-ccw-group">
+              <div className="ws-ccw-group-head">
+                <span>图集标识</span>
+                <em>IDENTITY</em>
+              </div>
+              <label className="ws-ccw-field">
+                <span className="ws-ccw-field-head">
+                  <span>标签文字（选填）</span>
+                  <small className="ws-ccw-count">留空显示「{DEFAULT_GALLERY_LABEL}」</small>
+                </span>
+                <input
+                  type="text"
+                  className="ws-ccw-input-name"
+                  maxLength={24}
+                  value={label}
+                  onChange={e => setLabel(e.target.value)}
+                  disabled={Boolean(uploading)}
+                  placeholder={DEFAULT_GALLERY_LABEL}
+                />
+              </label>
+            </section>
+
+            <section className="ws-ccw-group">
+              <div className="ws-ccw-group-head">
+                <span>添加图片</span>
+                <div className="ws-gal-mode-seg" role="tablist" aria-label="添加方式">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={addMode === 'local'}
+                    className={addMode === 'local' ? 'is-on' : ''}
+                    onClick={() => setAddMode('local')}
+                  >
+                    本地图片
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={addMode === 'url'}
+                    className={addMode === 'url' ? 'is-on' : ''}
+                    onClick={() => setAddMode('url')}
+                  >
+                    粘贴链接{pendingUrlCount ? ` (${pendingUrlCount})` : ''}
+                  </button>
+                </div>
+              </div>
+
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.webp"
+                hidden
+                onChange={event => {
+                  chooseFiles(event.target.files)
+                  event.target.value = ''
+                }}
+              />
+
+              {addMode === 'local' ? (
+                <button
+                  type="button"
+                  className={`ws-gal-drop${dragOverFiles ? ' is-over' : ''}`}
+                  disabled={Boolean(uploading)}
+                  onClick={() => fileInput.current?.click()}
+                  onDragOver={e => {
+                    if (e.dataTransfer?.types?.includes('Files')) {
+                      e.preventDefault()
+                      setDragOverFiles(true)
+                    }
+                  }}
+                  onDragLeave={e => {
+                    if (!e.currentTarget.contains(e.relatedTarget)) setDragOverFiles(false)
+                  }}
+                  onDrop={onFileDrop}
+                >
+                  <span className="ws-gal-drop-icon" aria-hidden="true">
+                    <Icon name="upload" />
+                  </span>
+                  <span className="ws-gal-drop-copy">
+                    <strong>{items.length ? '继续添加本地图片' : '拖入或选择多张本地图片'}</strong>
+                    <small>支持 PNG、JPEG、GIF、WebP · 单张不超过 10 MB</small>
+                  </span>
+                </button>
+              ) : (
+                <div className="ws-gal-url-dock">
+                  <textarea
+                    value={urlInput}
+                    onChange={e => setUrlInput(e.target.value)}
+                    rows={3}
+                    disabled={Boolean(uploading)}
+                    placeholder={'https://example.com/1.jpg\nhttps://example.com/2.jpg'}
+                  />
+                  <div className="ws-gal-url-bar">
+                    <span>支持多行粘贴，每行一个 HTTP/HTTPS 图片地址</span>
+                    <button type="button" className="ws-btn" disabled={Boolean(uploading) || !urlInput.trim()} onClick={addUrls}>
+                      添加到图集
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <section className="ws-ccw-group">
+              <div className="ws-ccw-group-head">
+                <span>图集序列 · {items.length} 张</span>
+                <em>SEQUENCE</em>
+              </div>
+
+              {items.length ? (
+                <div className="ws-gal-list" aria-label="已选图片">
+                  {items.map((item, index) => (
+                    <div
+                      key={item.key}
+                      className={`ws-gal-item${index === activeIndex ? ' is-active' : ''}${dragItemIdx === index ? ' is-dragging' : ''}${dragOverIdx === index && dragItemIdx !== index ? ' is-drop-target' : ''}`}
+                      draggable={!uploading && items.length > 1}
+                      onClick={() => focusSlide(index)}
+                      onDragStart={e => {
+                        setDragItemIdx(index)
+                        e.dataTransfer.effectAllowed = 'move'
+                      }}
+                      onDragOver={e => {
+                        if (dragItemIdx === null) return
+                        e.preventDefault()
+                        setDragOverIdx(index)
+                      }}
+                      onDrop={e => {
+                        if (dragItemIdx === null) return
+                        e.preventDefault()
+                        reorderItem(dragItemIdx, index)
+                        setDragItemIdx(null)
+                        setDragOverIdx(null)
+                      }}
+                      onDragEnd={() => {
+                        setDragItemIdx(null)
+                        setDragOverIdx(null)
+                      }}
+                    >
+                      <div className="ws-gal-thumb">
+                        <img src={item.previewUrl || item.src} alt={`第 ${index + 1} 张预览`} referrerPolicy="no-referrer" />
+                        <span className="ws-gal-thumb-idx">{String(index + 1).padStart(2, '0')}</span>
+                      </div>
+                      <div className="ws-gal-item-body">
+                        <input
+                          value={item.caption}
+                          onChange={e => updateCaption(index, e.target.value)}
+                          onFocus={() => focusSlide(index)}
+                          maxLength={120}
+                          disabled={Boolean(uploading)}
+                          placeholder="输入图注（选填）"
+                        />
+                        <div className="ws-gal-item-meta">
+                          <span>{item.file ? '本地待传' : '网络图片'}</span>
+                          {item.caption ? <span>{item.caption.length} / 120</span> : null}
+                        </div>
+                      </div>
+                      <div className="ws-gal-item-ops" onClick={e => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="ws-icon-btn"
+                          aria-label="上移"
+                          disabled={Boolean(uploading) || index === 0}
+                          onClick={() => moveItem(index, -1)}
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M8 12.5V3.5M4.5 7L8 3.5 11.5 7" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          className="ws-icon-btn"
+                          aria-label="下移"
+                          disabled={Boolean(uploading) || index === items.length - 1}
+                          onClick={() => moveItem(index, 1)}
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M8 3.5v9M4.5 9L8 12.5 11.5 9" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          className="ws-icon-btn is-danger"
+                          aria-label="移除"
+                          disabled={Boolean(uploading)}
+                          onClick={() => removeItem(index)}
+                        >
+                          <Icon name="close" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="ws-gal-list-empty">
+                  还没有图片，至少添加 2 张即可生成横滑图集。
+                </div>
+              )}
+            </section>
+
+            {error ? <p className="ws-ccw-callout is-warn" role="alert">{error}</p> : null}
+          </aside>
+        </div>
+
+        <footer className="ws-ccw-foot">
+          <div className="ws-ccw-foot-left">
+            <span className="ws-ccw-foot-note">
+              {uploading
+                ? `正在上传第 ${uploading.current} / ${uploading.total} 张图片…`
+                : needed > 0
+                  ? `还需添加 ${needed} 张图片即可生成横滑图集`
+                  : `共 ${effectiveCount} 张图片，将按当前顺序横向滑动展示`}
+            </span>
+          </div>
+          <div className="ws-ccw-foot-right">
+            <button type="button" className="ws-btn" disabled={Boolean(uploading)} onClick={close}>取消</button>
+            <button type="submit" className="ws-btn is-primary" disabled={Boolean(uploading)}>
+              {uploading
+                ? `正在上传 ${uploading.current}/${uploading.total}…`
+                : `${existingGallery ? '更新横滑图集' : '插入横滑图集'}${effectiveCount ? `（${effectiveCount} 张）` : ''}`}
+            </button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
+  )
 }
 
-function Editor({ articleId, block, number, sectionNumber, layoutPreferences, palette, busy, isFirst, isLast, nextId, onInsertAfter, onDone }) {
+function InsertItemGlyph({ id }) {
+  switch (id) {
+    case 'quote':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4.5v7M6.5 5.5h6.5M6.5 9h5" /></svg>
+    case 'QUOTE':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M3.2 8.2c0-2.1 1.3-3.7 3.3-4.2l.5 1.1c-1.1.4-1.8 1.2-1.9 2.3h1.6v3.8H3.2V8.2zm6.4 0c0-2.1 1.3-3.7 3.3-4.2l.5 1.1c-1.1.4-1.8 1.2-1.9 2.3h1.6v3.8H9.6V8.2z" /></svg>
+    case 'TIP':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2.5a4 4 0 0 0-2.2 7.3c.5.4.7.9.7 1.4h3c0-.5.2-1 .7-1.4A4 4 0 0 0 8 2.5zM6.5 13.5h3" /></svg>
+    case 'WARN':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2.8 13.6 13H2.4L8 2.8zM8 6.8v2.8M8 11.4h.01" /></svg>
+    case 'NOTE':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="8" r="5.5" /><path d="M8 7.4v3.2M8 5.2h.01" /></svg>
+    case 'TLDR':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M3 4.5h10M3 8h7.5M3 11.5h5" /></svg>
+    case 'bash':
+    case 'text':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 5 6.8 8 3.5 11M8.5 11h4" /></svg>
+    case 'prompt':
+      return <span className="ws-fp-pill-glyph">P</span>
+    case 'promptbox':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2.2 1.8"><rect x="2.5" y="3" width="11" height="10" rx="2" /></svg>
+    case 'image':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2.5" y="3.2" width="11" height="9.6" rx="1.8" /><circle cx="6" cy="6.5" r="1" fill="currentColor" stroke="none" /><path d="M3.5 11.5 6.6 8.4l2.2 2.1 1.6-1.5 2.1 2.5" /></svg>
+    case 'long':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="2.5" width="8" height="11" rx="1.6" /><path d="M8 5.2v5.6M6.4 6.8 8 5.2l1.6 1.6M6.4 9.2 8 10.8l1.6-1.6" /></svg>
+    case 'gallery':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3.5" width="8.5" height="9" rx="1.5" /><path d="M12.5 5v6M14.3 6.2v3.6" /></svg>
+    case 'video':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2.2" y="3.5" width="11.6" height="9" rx="1.8" /><path d="M6.8 6.2 10.2 8l-3.4 1.8V6.2z" fill="currentColor" stroke="none" /></svg>
+    case 'rule':
+    default:
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M2.5 8h11" /></svg>
+  }
+}
+
+function Editor({ articleId, block, number, layoutPreferences, palette, busy, isFirst, isLast, nextId, onInsertAfter, onDone }) {
   const [draft, setDraft] = React.useState(() => draftsFor(articleId).get(block.id) ?? { text: block.text, original: block.text })
   const storageFailed = useStudio(s => s.draftStorageFailed)
   const [preview, setPreview] = React.useState(false)
@@ -744,62 +1728,104 @@ function Editor({ articleId, block, number, sectionNumber, layoutPreferences, pa
     }}>
       <div className="ws-editor-tools">
         <div className="ws-editor-head-left">
-          <span>编辑第 {number} 段</span>
+          <span className="ws-editor-badge">第 {number} 段</span>
           {!preview && !saving ? (
-            <div className="ws-editor-block-ops" role="group" aria-label="段落快捷操作">
-              <button type="button" className="ws-btn ws-editor-mini" title={changed ? '请先保存修改再调整顺序' : '上移这段'} aria-label="上移这段"
-                disabled={isFirst || busy || changed || conflict} onClick={() => void act('block/move', { id: articleId, blockId: block.id, direction: 'up' })}>
-                <Icon name="arrowUp" size={13} />
-              </button>
-              <button type="button" className="ws-btn ws-editor-mini" title={changed ? '请先保存修改再调整顺序' : '下移这段'} aria-label="下移这段"
-                disabled={isLast || busy || changed || conflict} onClick={() => void act('block/move', { id: articleId, blockId: block.id, direction: 'down' })}>
-                <Icon name="arrowDown" size={13} />
-              </button>
-              {onInsertAfter ? (
-                <button type="button" className="ws-btn ws-editor-mini" title={changed ? '请先保存修改再插入段落' : '在此段下方插入新段落'}
-                  disabled={busy || changed || conflict} onClick={() => onInsertAfter(block.id)}>+ 下方插段</button>
-              ) : null}
-              <button type="button" className="ws-btn ws-editor-mini" title="带入左侧改稿对话，让 AI 协助修改这一段"
-                disabled={busy} onClick={() => {
-                  setState({ chatOpen: true, chatDraftSeed: { text: `第 ${number} 段：`, at: Date.now() } })
-                  if (!changed) onDone()
-                }}>交给 AI</button>
-            </div>
+            <>
+              <i className="ws-editor-sep" aria-hidden="true" />
+              <div className="ws-editor-block-ops" role="group" aria-label="段落快捷操作">
+                <button type="button" className="ws-editor-tool is-icon" title={changed ? '请先保存修改再调整顺序' : '上移这段'} aria-label="上移这段"
+                  disabled={isFirst || busy || changed || conflict} onClick={() => void act('block/move', { id: articleId, blockId: block.id, direction: 'up' })}>
+                  <Icon name="arrowUp" size={13} />
+                </button>
+                <button type="button" className="ws-editor-tool is-icon" title={changed ? '请先保存修改再调整顺序' : '下移这段'} aria-label="下移这段"
+                  disabled={isLast || busy || changed || conflict} onClick={() => void act('block/move', { id: articleId, blockId: block.id, direction: 'down' })}>
+                  <Icon name="arrowDown" size={13} />
+                </button>
+                {onInsertAfter ? (
+                  <button type="button" className="ws-editor-tool" title={changed ? '请先保存修改再插入段落' : '在此段下方插入新段落'}
+                    disabled={busy || changed || conflict} onClick={() => onInsertAfter(block.id)}>+ 插段</button>
+                ) : null}
+                <button type="button" className="ws-editor-tool is-ai" title="带入左侧改稿对话，让 AI 协助修改这一段"
+                  disabled={busy} onClick={() => {
+                    setState({ chatOpen: true, chatDraftSeed: { text: `第 ${number} 段：`, at: Date.now() } })
+                    if (!changed) onDone()
+                  }}>交给 AI</button>
+              </div>
+            </>
           ) : null}
         </div>
-        <div>
+        <div className="ws-editor-head-right">
           {!preview && !saving ? <>
             <div className="ws-format-group" role="group" aria-label="文字强调">
-              {emphasisFormats.map(item => <button key={item.id} type="button" className={`ws-btn ws-format-${item.id}`}
+              {emphasisFormats.map(item => <button key={item.id} type="button" className={`ws-editor-fmt ws-format-${item.id}`}
                 title={item.label} aria-label={item.label} onMouseDown={e => e.preventDefault()} onClick={() => format(item.id)}>{item.symbol}</button>)}
             </div>
             <details className="ws-format-insert" ref={menu}>
-              <summary className="ws-btn">插入</summary>
+              <summary className="ws-editor-tool">
+                <span>插入</span>
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4.5 6.5L8 10l3.5-3.5" />
+                </svg>
+              </summary>
               <div className="ws-format-panel">
-                {insertFormats.map(group => <div className="ws-format-section" key={group.label} role="group" aria-label={group.label}>
-                  <span>{group.label}</span>
-                  {group.items.map(([id, label]) => <button type="button" key={id} onClick={() => format(id)}>{label}</button>)}
-                </div>)}
+                {insertFormats.map(group => {
+                  const kicker = group.label === '引用与提示' ? 'CALLOUTS' : group.label === '代码与提示词' ? 'CODE & PROMPT' : 'MEDIA'
+                  const cols3 = group.label === '引用与提示'
+                  return (
+                    <div className={`ws-format-section${cols3 ? ' is-cols-3' : ''}`} key={group.label} role="group" aria-label={group.label}>
+                      <div className="ws-fp-head">
+                        <span>{group.label}</span>
+                        <em>{kicker}</em>
+                      </div>
+                      <div className="ws-fp-grid">
+                        {group.items.map(([id, label]) => {
+                          const opensModal = ['prompt', 'promptbox', 'image', 'long', 'gallery', 'video'].includes(id)
+                          return (
+                            <button
+                              type="button"
+                              key={id}
+                              className={`ws-fp-item${id === 'rule' ? ' is-wide' : ''}`}
+                              onClick={() => format(id)}
+                            >
+                              <span className={`ws-fp-ico is-${id}`} aria-hidden="true">
+                                <InsertItemGlyph id={id} />
+                              </span>
+                              <span className="ws-fp-label">{label}</span>
+                              {opensModal ? <span className="ws-fp-arrow" aria-hidden="true">↗</span> : null}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             </details>
           </> : null}
-          <button type="button" className="ws-btn" aria-pressed={preview} disabled={saving} onClick={() => setPreview(!preview)}>{preview ? '继续编辑' : '预览'}</button>
+          <button type="button" className="ws-editor-tool is-preview-toggle" aria-pressed={preview} disabled={saving} onClick={() => setPreview(!preview)}>{preview ? '继续编辑' : '预览'}</button>
         </div>
       </div>
       {preview ? <div className="ws-editor-preview">{splitMarkdown(draft.text, { bodyOnly: true }).blocks.map((text, index) =>
-        <BlockBody key={index} sectionNumber={sectionNumber} layoutPreferences={layoutPreferences} palette={palette} block={{ kind: blockKind(text), text }} />)}</div> : (
+        <BlockBody key={index} layoutPreferences={layoutPreferences} palette={palette} block={{ kind: blockKind(text), text }} />)}</div> : (
         <textarea ref={ref} className="ws-edit" value={draft.text} aria-label={`编辑第 ${number} 段`} readOnly={saving}
+          placeholder="输入正文内容…（支持 Markdown，可直接粘贴图片）"
           maxLength={20000} onChange={event => edit(event.target.value)} onPaste={pasteImage} />
       )}
       <div className="ws-editor-footer">
-        <span role="status">{saving ? '正在保存…' : storageFailed ? '本地暂存失败，退出前请保存正文' : conflict ? '正文已有新版本，当前修改仍保留。' : empty ? '清空后可手动删除这段' : changed ? '已在本机暂存，尚未写入正文' : '⌘ / Ctrl + Enter 保存'}</span>
-        <div>
+        <span
+          className={`ws-editor-status${conflict ? ' is-bad' : changed ? ' is-dirty' : ''}`}
+          role="status"
+        >
+          <i aria-hidden="true" />
+          {saving ? '正在保存…' : storageFailed ? '本地暂存失败，退出前请保存正文' : conflict ? '正文已有新版本，当前修改仍保留' : empty ? '清空后可手动删除这段' : changed ? '已在本机暂存，尚未写入正文' : '⌘ / Ctrl + Enter 保存'}
+        </span>
+        <div className="ws-editor-actions">
           {conflict ? <button type="button" className="ws-btn" onClick={() => copyText(draft.text, '已复制未保存的修改')}>复制修改</button> : null}
           {!empty ? <button type="button" className="ws-btn ws-delete-block" title="删除当前段落，可通过顶部撤销恢复" disabled={saving || busy || conflict} onClick={() => void save(true)}>删除</button> : null}
           <button type="button" className="ws-btn" disabled={saving} onClick={cancel}>取消</button>
           {nextId && !empty ? <button type="button" className="ws-btn" title="⌘ / Ctrl + Shift + Enter" disabled={saving || busy || !changed || conflict}
             onClick={() => void save(false, true)}>保存并改下一段</button> : null}
-          <button type="button" className="ws-btn is-primary" disabled={saving || busy || !changed || conflict} onClick={() => void save(empty)}>{empty ? '删除段落' : '保存'}</button>
+          <button type="button" className={`ws-btn ${empty ? 'is-danger-solid' : 'is-primary'}`} disabled={saving || busy || !changed || conflict} onClick={() => void save(empty)}>{empty ? '删除段落' : '保存'}</button>
         </div>
       </div>
       {card?.id === 'gallery' ? <GalleryInsert card={card} onClose={() => { setCard(null); focusRange(card.start, card.end) }}
@@ -821,7 +1847,7 @@ function Editor({ articleId, block, number, sectionNumber, layoutPreferences, pa
   )
 }
 
-function Annotation({ block, job }) {
+function Annotation({ block, job, number }) {
   const check = block.check
   const compare = block.previousText != null ? <button type="button" className="ws-note-btn" onClick={() => setState({ dialog: 'block-revision', revisionBlockId: block.id })}>看改动</button> : null
   if ((job?.kind === 'fix' && job.target === block.id) || (job?.kind === 'fixall' && job.targets.includes(block.id))) return <div className="ws-note is-busy"><span className="ws-shimmer">正在改写这一段…</span></div>
@@ -831,7 +1857,7 @@ function Annotation({ block, job }) {
   if (check.status === 'fixed') {
     return (
       <div className="ws-note">
-        <p className="ws-note-title">已改写，等下一轮检测</p>
+        <p className="ws-note-title">第 {number} 段 · 已改写，待复测</p>
         {compare || block.hasPrev ? <div className="ws-note-actions">{compare}{block.hasPrev ? <button type="button" className="ws-note-btn" onClick={() => act('block/revert', { blockId: block.id })}>退回上一版</button> : null}</div> : null}
       </div>
     )
@@ -839,7 +1865,7 @@ function Annotation({ block, job }) {
   if (check.status !== 'flag') return compare
   return (
     <div className="ws-note is-flag">
-      <p className="ws-note-title">{noteLabel(check)}</p>
+      <p className="ws-note-title">第 {number} 段 · {noteLabel(check)}</p>
       {check.worse ? <p className="ws-note-text">改完分数反而升了，建议退回上一版的写法。</p>
         : check.fixes >= 2 ? <p className="ws-note-text">这一段已经改过两轮。建议你用自己平时说话的方式重说一遍，点正文就能直接改。</p>
         : check.source !== 'api' && check.score < 0.6 ? <p className="ws-note-text">0.5–0.6 是噪声带，每次重测都会浮动，可以不改。</p> : null}
@@ -918,9 +1944,11 @@ function PaperTitle({ article, busy, chars }) {
   )
   return (
     <>
-      <h1 className="ws-title"><button type="button" className="ws-title-button" disabled={busy}
-        title="点击编辑标题" onClick={start}>{article.title || '还没有标题'}</button></h1>
-      {chars != null ? <span className="ws-pp-paper-meta">{chars.toLocaleString()} 字 · 约 {readMinutes(chars)} 分钟读完</span> : null}
+      <div className="ws-paper-title-head">
+        <h1 className="ws-title"><button type="button" className="ws-title-button" disabled={busy}
+          title="点击编辑标题" onClick={start}>{cleanDisplayTitle(article.title) || '还没有标题'}</button></h1>
+        {chars != null ? <span className="ws-pp-paper-meta">{chars.toLocaleString()} 字 · 约 {readMinutes(chars)} 分钟读完</span> : null}
+      </div>
     </>
   )
 }
@@ -1103,7 +2131,44 @@ function InlineBlockComposer({ articleId, afterBlockId = null, afterNumber = nul
   )
 }
 
+// Keep annotations in their own column. Only the tail of the scroll area can grow.
+function usePaperAnnotations(wrapRef) {
+  React.useLayoutEffect(() => {
+    const wrap = wrapRef.current
+    if (!wrap) return
+    const notes = [...wrap.querySelectorAll(':scope > .ws-row > .ws-margin > *')]
+    if (!notes.length) {
+      wrap.style.removeProperty('--paper-note-tail')
+      return
+    }
+    const rows = [...wrap.children]
+    const layout = () => {
+      if (getComputedStyle(notes[0]).position !== 'absolute') {
+        wrap.style.removeProperty('--paper-note-tail')
+        return
+      }
+      const measurements = notes.map(note => ({
+        anchor: note.parentElement.getBoundingClientRect().top,
+        height: note.offsetHeight,
+      }))
+      const tail = rows.at(-1).getBoundingClientRect().bottom
+      const placements = stackPaperAnnotations(measurements)
+      for (const [index, note] of notes.entries()) {
+        note.style.setProperty('--paper-note-offset', `${placements[index].top - measurements[index].anchor}px`)
+      }
+      wrap.style.setProperty('--paper-note-tail', `${Math.max(0, Math.ceil(placements.at(-1).bottom - tail))}px`)
+    }
+    layout()
+    const observer = new ResizeObserver(layout)
+    observer.observe(wrap)
+    for (const node of [...rows, ...notes]) observer.observe(node)
+    return () => observer.disconnect()
+  })
+}
+
 function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) {
+  const wrapRef = React.useRef(null)
+  usePaperAnnotations(wrapRef)
   const editing = useStudio(s => s.editing)
   const job = article.job
   const pending = useStudio(s => s.pending)
@@ -1111,14 +2176,14 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
   React.useEffect(() => { setInsertingAfter(null) }, [article.id])
   if (job?.kind === 'draft') {
     return (
-      <div className="ws-sheet-wrap">
+      <div ref={wrapRef} className="ws-sheet-wrap">
         <div className="ws-row"><div className="ws-sheet is-first is-last"><p className="ws-live">{job.text || <span className="ws-shimmer">正在写正文…</span>}</p></div><div className="ws-margin" /></div>
       </div>
     )
   }
   if (!article.blocks.length) {
     return (
-      <div className="ws-sheet-wrap is-neo">
+      <div ref={wrapRef} className="ws-sheet-wrap is-neo">
         <div className="ws-row">
           <div className="ws-sheet is-first"><PaperTitle key={article.id} article={article} chars={chars} busy={Boolean(job || pending)} /></div>
           <div className="ws-margin" />
@@ -1132,26 +2197,24 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
       </div>
     )
   }
-  let sectionNumber = 0
   const busy = Boolean(job || pending)
   return (
-    <div className="ws-sheet-wrap is-neo">
+    <div ref={wrapRef} className="ws-sheet-wrap is-neo">
       <div className="ws-row">
         <div className="ws-sheet is-first"><PaperTitle key={article.id} article={article} chars={chars} busy={busy} /></div>
         <div className="ws-margin" />
       </div>
       {article.blocks.map((block, index) => {
-        const headingNumber = block.kind === 'heading' && /^##\s/.test(block.text) ? ++sectionNumber : undefined
         const flagged = block.check?.status === 'flag'
         const searchHit = searchMatchedIds?.has(block.id)
         return (
           <React.Fragment key={block.id}>
             <div className={`ws-row ${reviewTarget === block.id ? 'is-review-target' : ''} ${reviewPulse === block.id ? 'is-review-pulse' : ''} ${searchHit ? 'is-search-hit' : ''}`} id={`ws-review-${article.id}-${block.id}`}>
-              <div className={`ws-sheet ${flagged ? 'is-flag' : ''}`}>
+              <div className={`ws-sheet${flagged ? ' is-flag' : ''}${block.kind === 'heading' ? ' is-heading' : ''}`}>
                 {editing === block.id ? <span className="ws-no" aria-hidden="true">{index + 1}</span> :
                   <button type="button" className="ws-no ws-edge-edit" aria-label={`编辑第 ${index + 1} 段`} disabled={busy}
                     onClick={() => openParagraph(article.id, block.id)}><span>{index + 1}</span><span aria-hidden="true">✎</span></button>}
-                {editing === block.id ? <Editor key={block.id} articleId={article.id} block={block} number={index + 1} sectionNumber={headingNumber} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette} busy={busy}
+                {editing === block.id ? <Editor key={block.id} articleId={article.id} block={block} number={index + 1} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette} busy={busy}
                   isFirst={index === 0} isLast={index === article.blocks.length - 1}
                   nextId={article.blocks[index + 1]?.id}
                   onInsertAfter={targetId => {
@@ -1169,9 +2232,9 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
                   requestAnimationFrame(() => document.getElementById(`ws-review-${article.id}-${block.id}`)?.querySelector('.ws-block')?.focus({ preventScroll: true }))
                 }} />
                   : isSvgCardText(block.text) ? <div className="ws-block ws-svg-block">
-                    <BlockBody block={block} sectionNumber={headingNumber} articleId={article.id} layoutPreferences={article.effectiveLayoutPreferences} />
+                    <BlockBody block={block} articleId={article.id} layoutPreferences={article.effectiveLayoutPreferences} />
                   </div> : isVideoCardText(block.text) ? <div className="ws-block ws-svg-block">
-                    <BlockBody block={block} sectionNumber={headingNumber} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette}
+                    <BlockBody block={block} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette}
                       onEdit={busy ? null : () => setState({
                         videoCardModal: {
                           card: { id: 'video', start: 0, end: block.text.length, selection: block.text },
@@ -1191,11 +2254,11 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
                       })} />
                     {draftsFor(article.id).has(block.id) ? <span className="ws-unsaved">有未保存的修改</span> : null}
                   </div> : <button type="button" className="ws-block" disabled={busy} title="点一下直接改这一段" onClick={() => openParagraph(article.id, block.id)}>
-                    <BlockBody block={block} sectionNumber={headingNumber} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette} />
+                    <BlockBody block={block} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette} />
                     {draftsFor(article.id).has(block.id) ? <span className="ws-unsaved">有未保存的修改</span> : null}
                   </button>}
               </div>
-              <div className="ws-margin"><Annotation block={block} job={job} /></div>
+              <div className="ws-margin"><Annotation block={block} job={job} number={index + 1} /></div>
             </div>
             {insertingAfter === block.id ? (
               <div className="ws-row">
@@ -1438,7 +2501,7 @@ function ChatPane({ article }) {
   const lastUndoable = article.canUndo ? article.chat.findLastIndex(turn => turn.undoable) : -1
   return (
     <section className="ws-chat" aria-label="改稿对话">
-      <h2 className="ws-pane-title">改稿</h2>
+      <h2 className="ws-pane-title">改稿对话</h2>
       <div className="ws-chat-list" ref={listRef}>
         {article.chat.length ? null : (
           <p className="ws-muted">
@@ -2178,7 +3241,7 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
 
 const SIDE_TABS = [['article', '文章'], ['images', '配图'], ['quality', '质检']]
 
-function SidePane({ article, tab, onTab, tabId, flagged, retest, ready, reviewTarget, onReviewJump, cloudinaryReady, unsavedCount }) {
+function SidePane({ article, tab, onTab, tabId, steps, onStep, flagged, retest, ready, reviewTarget, onReviewJump, cloudinaryReady, unsavedCount }) {
   const pendingCount = flagged + retest + (article.preflight?.counts?.blocking ?? 0)
   return <aside className="ws-side" aria-label="稿面工具">
     <div className="ws-side-tabs">
@@ -2198,6 +3261,7 @@ function SidePane({ article, tab, onTab, tabId, flagged, retest, ready, reviewTa
         </button>)}
       </SlidingTabs>
     </div>
+    <ReadinessSeals steps={steps} size="sm" onSelect={onStep} />
     {SIDE_TABS.map(([id]) => <div key={id} role="tabpanel" id={tabId + '-panel-' + id}
       aria-labelledby={tabId + '-' + id} className={`ws-side-content ${id === 'images' ? 'ws-images-panel' : ''}`} hidden={tab !== id} tabIndex={0}>
       {id === 'article' ? <ArticleInfoPane article={article} cloudinaryReady={cloudinaryReady} /> : id === 'images' ? <>
@@ -3033,8 +4097,9 @@ function PaperModule({ data }) {
   const [searchCase, setSearchCase] = React.useState(false)
   const [searchIdx, setSearchIdx] = React.useState(0)
   const sideTabId = React.useId()
+  const mainRef = React.useRef(null)
   const article = data.current
-  const chars = data.articles.find(item => item.id === article.id)?.chars
+  const draft = data.articles.find(item => item.id === article?.id)
   React.useEffect(() => () => clearTimeout(pulseTimer.current), [])
   React.useEffect(() => {
     setSearchOpen(false)
@@ -3082,6 +4147,18 @@ function PaperModule({ data }) {
   if (!article) return <Empty model={data.model} />
   const sideTab = side?.articleId === article.id ? side.tab : 'article'
   const selectSideTab = tab => setSide({ articleId: article.id, tab })
+  const selectStep = ({ target }) => {
+    if (target.view === 'layout') {
+      openArticleView(article, 'layout')
+      requestAnimationFrame(() => document.getElementById(sideTabId + '-layout')?.focus())
+    } else if (target.sideTab) {
+      selectSideTab(target.sideTab)
+    } else {
+      const first = mainRef.current?.querySelector('button.ws-block:not(:disabled), textarea.ws-edit, .ws-blank-draft-actions button:not(:disabled)')
+      first?.focus({ preventScroll: true })
+      first?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() })
+    }
+  }
   const openQuality = () => {
     if (view !== 'paper') openArticleView(article, 'paper')
     selectSideTab('quality')
@@ -3138,13 +4215,13 @@ function PaperModule({ data }) {
     <>
       <header className="ws-top" data-window-drag="">
         <nav className="ws-crumb" aria-label="当前位置"><button type="button" className="ws-link" onClick={() => setState({ paperHome: true })}>稿面</button><span aria-hidden="true">/</span><Switcher data={data} /></nav>
-        {status ? <button type="button" className="ws-pp-status" aria-label={status.label} onClick={openStatus}><i className={`ws-pp-dot is-${status.tone}`} aria-hidden="true" />{status.text}</button> : null}
+        {status ? <button type="button" className="ws-pp-status" data-tone={status.tone} aria-label={status.label} onClick={openStatus}><i className={`ws-pp-dot is-${status.tone}`} aria-hidden="true" />{status.text}</button> : null}
         {view === 'paper' && article.blocks.length ? <ResumeButton key={`resume:${article.id}`} article={article} onJump={jumpToReview} /> : null}
         <UnsavedParagraphs key={`unsaved:${article.id}`} article={article} />
         <span className="ws-grow" />
         <SlidingTabs activeKey={view} className="ws-tabs is-refined" role="tablist" aria-label="视图">
           <button type="button" role="tab" aria-selected={view === 'paper'} className={view === 'paper' ? 'is-on' : ''} onClick={() => openArticleView(article, 'paper')}>稿面</button>
-          <button type="button" role="tab" aria-selected={view === 'layout'} className={view === 'layout' ? 'is-on' : ''} onClick={() => openArticleView(article, 'layout')}>排版预览</button>
+          <button type="button" role="tab" id={sideTabId + '-layout'} aria-selected={view === 'layout'} className={view === 'layout' ? 'is-on' : ''} onClick={() => openArticleView(article, 'layout')}>排版预览</button>
           <button type="button" role="tab" aria-selected={view === 'derive'} className={view === 'derive' ? 'is-on' : ''} onClick={() => setState({ view: 'derive', editing: null })}>一稿多发{hasUnsavedDeriveDrafts(article.id, deriveDrafts) ? <i className="ws-derive-tab-dot" aria-label="有未保存修改" /> : null}</button>
         </SlidingTabs>
         {view === 'paper' && article.blocks.length ? <PaperOutline key={`outline:${article.id}`} article={article} onJump={jumpToReview} /> : null}
@@ -3181,13 +4258,13 @@ function PaperModule({ data }) {
           <button type="button" className="ws-icon-btn" aria-label="关闭提示" onClick={() => act('notice/clear', {}, { quiet: true })}><Icon name="close" size={14} /></button>
         </div>
       ) : null}
-      <div className={`ws-body ${view !== 'paper' ? 'no-chat' : !chatOpen ? 'is-chat-collapsed' : ''}`}>
+      <div className={`ws-body ${view !== 'paper' ? 'no-chat' : chatOpen ? 'ws-paper-body' : 'ws-paper-body is-chat-collapsed'}`}>
         {view === 'paper' ? (
           <div className="ws-chat-shell" aria-hidden={!chatOpen || undefined} inert={!chatOpen ? '' : undefined}>
             <ChatPane article={article} />
           </div>
         ) : null}
-        <main className="ws-main">
+        <main className="ws-main" ref={mainRef}>
           {view === 'paper' && searchOpen ? (
             <PaperSearchBar
               article={article}
@@ -3204,9 +4281,9 @@ function PaperModule({ data }) {
           ) : null}
           {view === 'layout' ? <LayoutView article={article} brand={data.brand} mp={data.mp} />
             : view === 'derive' ? <DeriveView article={article} brand={data.brand} />
-              : <Paper article={article} chars={chars} reviewTarget={reviewTarget} reviewPulse={reviewPulse} searchMatchedIds={searchMatchedIds} />}
+              : <Paper article={article} chars={draft?.chars} reviewTarget={reviewTarget} reviewPulse={reviewPulse} searchMatchedIds={searchMatchedIds} />}
         </main>
-        {view === 'paper' ? <SidePane key={article.id} article={article} tab={sideTab} onTab={selectSideTab} tabId={sideTabId} flagged={flagged} retest={retest} ready={data.zhuqueReady} reviewTarget={reviewTarget} onReviewJump={jumpToReview} cloudinaryReady={data.cloudinaryReady} unsavedCount={unsavedParagraphCount(article)} /> : null}
+        {view === 'paper' ? <SidePane key={article.id} article={article} tab={sideTab} onTab={selectSideTab} tabId={sideTabId} steps={resolveHeroPlan(draft).steps} onStep={selectStep} flagged={flagged} retest={retest} ready={data.zhuqueReady} reviewTarget={reviewTarget} onReviewJump={jumpToReview} cloudinaryReady={data.cloudinaryReady} unsavedCount={unsavedParagraphCount(article)} /> : null}
       </div>
     </>
   )
@@ -3222,14 +4299,32 @@ function formatShortDate(value) {
   return Number.isNaN(date.getTime()) ? '' : shortScheduleDate.format(date)
 }
 
-/** 发车就绪度圆环：按 done/total 画弧，全部完成时整圆实心；label 为真时中间写 done/total 并带读屏标签，否则只是装饰。 */
-function ReadyRing({ done = 0, total = 0, size = 18, label = false }) {
-  const p = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0
+function DraftCover({ draft, onOpen, busy }) {
+  const [failed, setFailed] = React.useState(false)
+  const title = cleanDisplayTitle(draft.title)
+  const image = draft.coverId && !failed ? coverUrl(draft) : ''
   return (
-    <span className={`ws-home-ring${label ? '' : ' is-small'}${p === 100 ? ' is-full' : ''}`}
-      {...(label ? { role: 'img', 'aria-label': `发车就绪 ${done}/${total}` } : { 'aria-hidden': 'true' })}
-      style={{ '--p': p, width: size, height: size }}>
-      <span>{label ? <>{done}<small>/{total}</small></> : null}</span>
+    <aside className="ws-home-cover">
+      <div className="ws-home-cover-frame">
+        {image ? <img src={image} alt={`《${title}》的头条封面`} onError={() => setFailed(true)} /> : <span>封面待定</span>}
+      </div>
+      <div className="ws-home-cover-caption">
+        <span>头条封面 · 2.35:1</span>
+        <button type="button" className="ws-link" onClick={onOpen} disabled={busy}>{image ? '查看封面' : '生成封面'}</button>
+      </div>
+      <div className="ws-home-cover-square">
+        {image ? <img src={image} alt="" onError={() => setFailed(true)} /> : <span aria-hidden="true">1:1</span>}
+        <span>{image ? '次条方图 · 1:1 居中裁切' : '生成头条封面后，自动裁出次条方图。'}</span>
+      </div>
+    </aside>
+  )
+}
+
+function DraftProgress({ draft }) {
+  const steps = draftDotStates(draft)
+  return (
+    <span className="ws-home-progress" role="img" aria-label={`已完成 ${steps.filter(step => step === 'done').length} 道工序，共 5 道`}>
+      {steps.map((step, index) => <i key={index} data-status={step} />)}
     </span>
   )
 }
@@ -3265,11 +4360,16 @@ function DraftHome({ data }) {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [deleteTarget, deleting])
-  const open = async (draft, targetView = null) => {
+  const open = async (draft, target = null) => {
     if (pending) return
+    if (target?.type === 'schedule') {
+      setState({ module: 'schedule', scheduleLocateId: draft.id })
+      return
+    }
     if (draft.id !== data.current?.id && !await act('articles/select', { id: draft.id })) return
-    const nextView = targetView ?? (draft.lastView === 'layout' ? 'layout' : 'paper')
-    setState({ paperHome: false, view: nextView, editing: null })
+    const view = target?.view ?? (draft.lastView === 'layout' ? 'layout' : 'paper')
+    const sideTabSeed = target?.sideTab ? { articleId: draft.id, tab: target.sideTab } : null
+    setState({ paperHome: false, view, editing: null, sideTabSeed })
   }
   const move = async draft => {
     if (pending) return
@@ -3320,72 +4420,84 @@ function DraftHome({ data }) {
         : '还没有在写的稿件。可以新建文章，或从「已归档」恢复旧稿。'
   // 有搜索词时全部展开；否则用户切换过的按切换结果，其余只展开第一个月。
   const monthOpen = (id, index) => home.hasQuery || (id in openMonths ? openMonths[id] : index === 0)
-  const rowActions = draft => (
-    <span className="ws-home-row-actions">
-      <button type="button" disabled={Boolean(pending)} onClick={() => duplicate(draft)} aria-label={`创建副本：${draft.title}`}>创建副本</button>
-      <button type="button" disabled={Boolean(pending)} onClick={() => move(draft)}
-        aria-label={`${draft.archivedAt ? '恢复' : '归档'}：${draft.title}`}>{draft.archivedAt ? '恢复' : '归档'}</button>
-      {canDeleteDraft(draft) ? (
-        <button type="button" className="is-danger" disabled={Boolean(pending)} onClick={() => setDeleteTarget(draft)}
-          aria-label={`删除：${draft.title}`}>删除</button>
-      ) : null}
-    </span>
-  )
-  const activeRow = ({ draft, status }, toggle = null) => (
-    <li className="ws-home-row ws-calm-row" key={draft.id}>
-      <button type="button" className="ws-home-open" disabled={Boolean(pending)} onClick={() => open(draft)}>
-        <ReadyRing done={draft.readiness?.done ?? 0} total={draft.readiness?.total ?? 0} size={18} />
-        <span className="ws-home-title">{draft.title}</span>
-        <span className="ws-home-meta">
-          <span className={`ws-home-status is-${status.tone}`}>
-            {status.tone !== 'none' ? <i className={`ws-home-dot is-${status.tone}`} aria-hidden="true" /> : null}{status.text}
-          </span>
-          <span className="ws-home-when">{formatShortDate(draft.updatedAt)}</span>
+  const row = (draft, status, when, { leading, toggle, staticTitle = false } = {}) => {
+    const title = cleanDisplayTitle(draft.title)
+    const moveLabel = draft.archivedAt ? '恢复' : '归档'
+    const actions = [
+      { label: '创建副本', onSelect: () => duplicate(draft) },
+      { label: moveLabel, onSelect: () => move(draft) },
+    ]
+    if (canDeleteDraft(draft)) actions.push({ label: '删除', onSelect: () => setDeleteTarget(draft), danger: true })
+    return (
+      <li className="ws-home-row" key={draft.id}>
+        <div className="ws-home-leading">{leading ?? <DraftProgress draft={draft} />}</div>
+        <div className="ws-home-title-cell">
+          {staticTitle ? <span className="ws-home-title" title={title}>{title}</span> : (
+            <button type="button" className="ws-home-title" title={title} disabled={Boolean(pending)} onClick={() => open(draft)}>{title}</button>
+          )}
+          {draft.id === featured?.id ? <span className="ws-home-seal">案头</span> : null}
+          {toggle}
+          <span className="ws-toc-lead" aria-hidden="true" />
+        </div>
+        <span className="ws-home-row-status">{status}</span>
+        <span className="ws-home-when">{when}</span>
+        <span className="ws-home-row-actions">
+          {actions.map(action => (
+            <button key={action.label} type="button" className={action.danger ? 'is-danger' : undefined} disabled={Boolean(pending)}
+              onClick={action.onSelect} aria-label={`${action.label}：${title}`}>{action.label}</button>
+          ))}
         </span>
-      </button>
-      {toggle}
-      {rowActions(draft)}
-    </li>
-  )
-  const ready = featured?.readiness
+        <span className="ws-home-row-menu"><MoreMenu label={`稿件操作：${title}`} items={actions} disabled={Boolean(pending)} /></span>
+      </li>
+    )
+  }
+  const activeRow = ({ draft, status }, toggle) => row(draft,
+    <span className={`ws-home-status is-${status.tone}`}>{status.text}</span>,
+    scheduledLabel(draft.scheduledFor, now) || formatShortDate(draft.updatedAt), { toggle })
+  const hero = featured ? resolveHeroPlan(featured) : null
+  const coverTarget = { view: 'paper', sideTab: 'images' }
   return (
     <main className="ws-draft-home">
       <div className="ws-home">
-        <header className="ws-home-bar" data-window-drag="">
-          <div className="ws-pagehead"><b>稿面</b><span>{prepDateline(now)}</span></div>
+        <EditorialMasthead title="稿面" meta={prepDateline(now)} drag actions={(
           <div className="ws-home-tools">
             <label className="ws-dh-search">
               <Icon name="search" size={14} />
-              <input type="search" aria-label="搜索稿件标题" placeholder="搜索稿件" value={query} onChange={e => setQuery(e.target.value)} />
+              <input type="search" aria-label="搜索稿件标题" placeholder="搜索稿件" value={query}
+                onChange={event => setQuery(event.target.value)} onKeyDown={event => {
+                  if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                  event.preventDefault()
+                  setQuery('')
+                  event.currentTarget.blur()
+                }} />
             </label>
             <button type="button" className="ws-btn is-primary" onClick={() => setState({ dialog: 'new' })}><Icon name="plus" />新建文章</button>
           </div>
-        </header>
+        )} />
 
-        {!home.hasQuery ? <TodayStrip data={data} /> : null}
+        {!home.hasQuery ? <TodayStrip data={data} now={now} /> : null}
 
-        {!home.hasQuery && featured ? (
-          <section className="ws-home-continue" aria-label="继续写">
+        {!home.hasQuery && hero ? (
+          <section className="ws-home-continue" aria-label="案头主稿">
             <div className="ws-home-continue-copy">
-              <span className="ws-home-continue-meta">继续写{edited(featured) ? ` · ${edited(featured)} 改过` : ''}</span>
-              <h2>{featured.title}</h2>
-              <span className="ws-home-continue-sub">{(featured.chars ?? 0).toLocaleString()} 字 · 约 {readMinutes(featured.chars)} 分钟读完</span>
+              <div className="ws-home-continue-meta"><span className="ws-home-seal">案头</span>{edited(featured) ? <span>{edited(featured)} 存过一版</span> : null}</div>
+              <h2><button type="button" disabled={Boolean(pending)} onClick={() => open(featured)}>{cleanDisplayTitle(featured.title)}</button></h2>
+              {featured.excerpt ? <p className="ws-home-excerpt">{featured.excerpt}</p> : null}
+              <div className="ws-home-continue-sub">
+                <span>{(featured.chars ?? 0).toLocaleString('zh-CN')} 字</span>
+                <span>约 {readMinutes(featured.chars)} 分钟读完</span>
+                <span>上次停在{featured.lastView === 'layout' ? '排版预览' : '稿面'}</span>
+              </div>
+              <ReadinessSeals steps={hero.steps} disabled={Boolean(pending)} onSelect={step => open(featured, step.target)} />
               <div className="ws-home-continue-actions">
-                <button type="button" className="ws-btn is-primary" disabled={Boolean(pending)} onClick={() => open(featured)}>
-                  {featured.lastView === 'layout' ? '继续排版' : '继续改稿'} <span aria-hidden="true">→</span>
-                </button>
-                <button type="button" className="ws-btn" disabled={Boolean(pending)}
-                  onClick={() => open(featured, featured.lastView === 'layout' ? 'paper' : 'layout')}>
-                  {featured.lastView === 'layout' ? '回到稿面改稿' : '打开排版预览'}
-                </button>
+                <button type="button" className="ws-btn is-primary" disabled={Boolean(pending)}
+                  onClick={() => open(featured, hero.primary.target)}>{hero.primary.label}</button>
+                <button type="button" className="ws-btn ws-home-secondary" disabled={Boolean(pending)}
+                  onClick={() => open(featured, hero.secondary.target)}>{hero.secondary.label}</button>
+                <span className="ws-home-hero-note">{hero.note}</span>
               </div>
             </div>
-            {ready?.total > 0 ? (
-              <div className="ws-home-continue-ready">
-                <ReadyRing done={ready.done} total={ready.total} size={76} label />
-                <div><strong>发车就绪</strong><span>{readinessHint(featured)}</span></div>
-              </div>
-            ) : null}
+            <DraftCover key={`${featured.id}:${featured.coverId}`} draft={featured} busy={Boolean(pending)} onOpen={() => open(featured, coverTarget)} />
           </section>
         ) : null}
 
@@ -3417,7 +4529,10 @@ function DraftHome({ data }) {
                     <span><strong>{group.label}</strong><span>{group.draftCount} 篇</span></span>
                     <Icon name="down" size={16} />
                   </button>
-                ) : <span className="ws-home-group-label">{group.label} · {group.draftCount}</span>}
+                ) : <div className="ws-home-group-label">
+                  <h3>{group.label}</h3> <span>{group.draftCount} 篇</span>
+                  {group.id === 'scheduled' ? <span>{group.upcomingCount} 篇待发 · {group.overdueCount} 篇过点</span> : null}
+                </div>}
                 {groupOpen ? (
                   <ul className="ws-home-list">
                     {group.rows.map(row => {
@@ -3426,9 +4541,9 @@ function DraftHome({ data }) {
                         <React.Fragment key={row.draft.id}>
                           {activeRow(row, row.copies.length ? (
                             <button type="button" className="ws-home-copies-toggle" aria-expanded={familyOpen}
-                              aria-label={`另有 ${row.copies.length} 篇同名稿：${row.draft.title}`}
+                              aria-label={`另 ${row.copies.length} 份副本：${cleanDisplayTitle(row.draft.title)}`}
                               onClick={() => { if (!home.hasQuery) setOpenFamilies(prev => ({ ...prev, [row.familyKey]: !familyOpen })) }}>
-                              <span className="ws-home-copies-word">另有 </span>{row.copies.length} 篇<Icon name="down" size={14} />
+                              另 {row.copies.length} 份副本<Icon name="down" size={14} />
                             </button>
                           ) : null)}
                           {row.copies.length && familyOpen ? (
@@ -3455,23 +4570,16 @@ function DraftHome({ data }) {
                 </button>
                 {isOpen ? (
                   <ul className="ws-home-list">
-                    {month.rows.map(row => (
-                      <li className="ws-home-row ws-calm-row" key={row.draft.id}>
-                        <button type="button" className="ws-home-open" disabled={Boolean(pending)} onClick={() => open(row.draft)}>
-                          <span className="ws-home-date">{row.date}</span>
-                          <span className="ws-home-title">{row.draft.title}</span>
-                          <span className="ws-home-meta">
-                            {row.ratio == null ? <span className="ws-home-bar-gap" aria-hidden="true" /> : (
-                              <span className="ws-home-bar-track" aria-hidden="true">
-                                <span className={row.top ? 'is-top' : ''} style={{ width: `${Math.round(row.ratio * 100)}%` }} />
-                              </span>
-                            )}
-                            <span className={`ws-home-reads${row.top ? ' is-top' : ''}`}>{row.reads == null ? '' : row.reads.toLocaleString('zh-CN')}</span>
+                    {month.rows.map(entry => row(entry.draft, (
+                      <span className="ws-home-read-summary">
+                        {entry.ratio == null ? null : (
+                          <span className="ws-home-bar-track" aria-hidden="true">
+                            <span className={entry.top ? 'is-top' : ''} style={{ width: `${Math.round(entry.ratio * 100)}%` }} />
                           </span>
-                        </button>
-                        {rowActions(row.draft)}
-                      </li>
-                    ))}
+                        )}
+                        <span>{entry.reads == null ? '' : entry.reads.toLocaleString('zh-CN')}</span>
+                      </span>
+                    ), entry.date))}
                   </ul>
                 ) : null}
               </div>
@@ -3479,19 +4587,13 @@ function DraftHome({ data }) {
           }) : null}
           {tab === 'archived' && home.archived.length ? (
             <ul className="ws-home-list">
-              {home.archived.map(draft => (
-                <li className="ws-home-row ws-calm-row" key={draft.id}>
-                  <div className="ws-home-open is-static">
-                    <strong className="ws-home-title is-muted">{draft.title}</strong>
-                    <span className="ws-home-when">{formatShortDate(draft.archivedAt)} 归档</span>
-                  </div>
-                  {rowActions(draft)}
-                </li>
-              ))}
+              {home.archived.map(draft => row(draft, <span className="ws-home-status is-none">已归档</span>,
+                formatShortDate(draft.archivedAt), { staticTitle: true }))}
             </ul>
           ) : null}
           {home.empty ? <p className="ws-home-empty">{emptyText}</p> : null}
         </section>
+        <EditorialColophon name={data.colophonName} />
       </div>
       {deleteMounted && activeDeleteTarget ? (
         <div
@@ -3505,7 +4607,7 @@ function DraftHome({ data }) {
               <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={deleting} onClick={() => setDeleteTarget(null)}><Icon name="close" /></button>
             </div>
             <p className="ws-delete-article-lead">
-              确定永久删除<strong>「{activeDeleteTarget.title || '未命名文章'}」</strong>吗？
+              确定永久删除<strong>「{cleanDisplayTitle(activeDeleteTarget.title) || '未命名文章'}」</strong>吗？
             </p>
             <p className="ws-muted ws-small">
               删除后将移除这篇稿件的正文、修订记录、封面、插图与派生内容，且无法恢复。如需继续保留，请取消或先恢复稿件。

@@ -1,10 +1,27 @@
 // 稿面的纯函数：状态条、下一处待处理、模型标签、批注标签。不依赖 React 和运行时。
+import { parseH2Block } from '../src/section-subtitles.js'
+
+export function paperH2Display(text) {
+  const h2 = parseH2Block(text)
+  const title = h2?.title ?? text.replace(/^##\s+/, '')
+  const display = title.replace(/^(?:\d+[、.．]|\d+\s+|PART\s*\d+(?:\s*[:：、.．]|\s+|$))\s*/i, '')
+  return { title: display || title, subtitle: h2?.subtitle ?? '' }
+}
+
+export function stackPaperAnnotations(notes, gap = 8) {
+  let bottom = -Infinity
+  return notes.map(({ anchor, height }) => {
+    const top = Math.max(anchor, bottom + gap)
+    bottom = top + height
+    return { top, bottom }
+  })
+}
 
 export function paperStatus(article) {
   const blocks = article?.blocks || []
   if (!blocks.length) return null
   const flagged = blocks.filter(b => b.check?.status === 'flag').length
-  if (flagged) return pack('bad', `${flagged} 段待处理`, '跳到下一处', 'next')
+  if (flagged) return pack('bad', `标红 ${flagged} 段`, '跳到下一处', 'next')
   const blocking = article.preflight?.counts?.blocking ?? 0
   if (blocking) return pack('bad', `${blocking} 处发布阻断`, '打开质检', 'quality')
   const retest = blocks.filter(b => b.check?.status === 'fixed').length

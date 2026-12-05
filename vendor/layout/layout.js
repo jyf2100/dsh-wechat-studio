@@ -311,12 +311,12 @@ function image(src, alt, T, imageFrame = 'default') {
   return `<section style="margin:24px 0;text-align:center;"><img src="${src}" style="display:inline-block;width:100%;max-width:100%;vertical-align:top;${fr}"/>${cap}</section>`
 }
 
-/** 横滑图集，含标签、总张数、滑动提示和图注。 */
+/** 横滑图集，含标签、总张数、滑动提示、图注与随图胶囊页码点。 */
 function gallery({ label, items }, T) {
   const total = items.length
   const slideW = total === 1 ? '100%' : '86%'
   const imgR = { mag: '0', min: '0', neo: '8px', bold: '10px' }[T.st] ?? '4px'
-  const { badgeBg, badgeText, countColor } = galleryColors(T.st, T)
+  const { badgeBg, badgeText, countColor, dotActive, dotIdle } = galleryColors(T.st, T)
   const badgeFont = T.st === 'zen' ? `font-family:${SERIF_CN};` : ''
   const head = `<section style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;">`
     + `<span style="display:inline-block;overflow-wrap:anywhere;background:${badgeBg};color:${badgeText};font-size:11px;font-weight:800;letter-spacing:1.5px;padding:4px 10px;border-radius:3px;line-height:1.2;${badgeFont}">${esc(label || DEFAULT_GALLERY_LABEL)}</span>`
@@ -328,9 +328,22 @@ function gallery({ label, items }, T) {
     const capHtml = description && !isPlainAlt(description)
       ? `<p style="margin:6px 0 0;font-size:13px;line-height:1.5;text-align:left;overflow-wrap:anywhere;color:${GRAY};">${esc(description)}</p>`
       : ''
+    let dotsHtml = ''
+    if (total > 1) {
+      const svgW = 18 + (total - 1) * 12
+      let x = 0
+      const rects = Array.from({ length: total }, (_, i) => {
+        const active = i === idx
+        const w = active ? 18 : 6
+        const rect = `<rect x="${x}" y="0" width="${w}" height="6" rx="3" fill="${active ? dotActive : dotIdle}"/>`
+        x += w + 6
+        return rect
+      }).join('')
+      dotsHtml = `<section style="margin:10px 0 2px;text-align:center;font-size:0;line-height:0;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${svgW} 6" width="${svgW}" height="6" style="display:inline-block;vertical-align:middle;overflow:visible;">${rects}</svg></section>`
+    }
     return `<section style="display:inline-block;vertical-align:top;width:${slideW};margin-right:${mr};white-space:normal;box-sizing:border-box;scroll-snap-align:${last ? 'end' : 'start'};scroll-snap-stop:always;">`
       + `<img src="${escQ(item.src)}" style="display:block;width:100%;height:auto;border-radius:${imgR};"/>`
-      + `${capHtml}</section>`
+      + `${capHtml}${dotsHtml}</section>`
   }).join('')
   return `<section style="margin:26px 0;">${head}<section style="overflow-x:auto;white-space:nowrap;font-size:0;-webkit-overflow-scrolling:touch;scroll-snap-type:x mandatory;padding-bottom:4px;">${slides}</section></section>`
 }
@@ -1266,8 +1279,8 @@ function render(md, T, meta, stat = null) {
   const pill = get(meta, 'h2', 'part') === 'pill' && T.st === 'std'
   const autocap = !['off', 'false', 'no'].includes(get(meta, 'caption', 'auto').toLowerCase())
   const imageFrame = normalizeImageFrame(get(meta, 'image_frame', 'default'), 'default')
-  const para = [], st8 = { media: false }
-  const emit = (h, media = false) => { out.push(h); st8.media = media }
+  const para = [], st8 = { media: false, ownCap: false }
+  const emit = (h, media = false, ownCap = false) => { out.push(h); st8.media = media; st8.ownCap = ownCap }
   const flush = () => {
     if (!para.length) return
     const text = joinLines(para), n = para.length
@@ -1283,7 +1296,7 @@ function render(md, T, meta, stat = null) {
   }
   while (i < lines.length) {
     const ln = lines[i], s = strip(ln)
-    if (!s) { flush(); i++; continue }
+    if (!s) { flush(); if (st8.ownCap) { st8.media = false; st8.ownCap = false } i++; continue }
     const m = re(String.raw`^(` + '```' + String.raw`+|~~~+)\s*([\w][\w-]*)?\s*(.*)$`).match(s)
     if (m) {
       flush()
@@ -1354,7 +1367,7 @@ function render(md, T, meta, stat = null) {
         const parsed = parseGalleryBlock(buf.join('\n'))
         if (parsed) { block = parsed; nextI = j }
       }
-      if (block) { flush(); bump(stat, '滑动卡'); emit(gallery(block, T), true); i = nextI; continue }
+      if (block) { flush(); bump(stat, '滑动卡'); emit(gallery(block, T), true, true); i = nextI; continue }
     }
     const mi = re(String.raw`^!\[${IMAGE_ALT}\]\(<?([^)\s>]+)>?(?:\s+"([^"]*)")?\)$`).match(s)
     if (mi) {
@@ -1386,7 +1399,8 @@ function render(md, T, meta, stat = null) {
             }
           }
         }
-        emit(image(mi[2], altText, T, imageFrame), !absorbedCaption)
+        const hasOwnCaption = Boolean(altText && !isPlainAlt(altText))
+        emit(image(mi[2], altText, T, imageFrame), !absorbedCaption, hasOwnCaption)
       }
       i++; continue
     }

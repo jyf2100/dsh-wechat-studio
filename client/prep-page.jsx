@@ -1,6 +1,7 @@
 import React from 'react'
 import { usePresence } from './motion.jsx'
-import { bagDue, bagSnippet, isEditableTarget, prepDateline, prepOverview, summarizePrep } from './prep-model.js'
+import { bagDue, bagSnippet, isEditableTarget, prepDateline, summarizePrep } from './prep-model.js'
+import { EditorialColophon, EditorialMasthead, ProofBar } from './editorial-chrome.jsx'
 import { loadPrep, prepAct, refresh, setState, toast, uploadPrepAsset, useStudio } from './state.js'
 import { getHostKind } from './runtime.js'
 import { PrepIcon, pendingPromotion, savePendingPromotion, submitPromotion, validateImageFile, openArticleInPaper, useFilePreview, ImageLightbox } from './prep-shared.jsx'
@@ -105,7 +106,7 @@ export function PrepView({ data }) {
     }
   }, [prep?.notes, selectedIds])
 
-  // Single-key shortcuts on prep view: N focuses capture bar, / focuses search (strictly guarded by isEditableTarget)
+  // N 聚焦速记，避开弹窗和正在输入的区域。
   React.useEffect(() => {
     const onKeyDown = event => {
       if (dialog || quickCaptureOpen || activeBagId || createBagModal || clusterOpen || lightbox) return
@@ -114,9 +115,6 @@ export function PrepView({ data }) {
       if (event.key === 'n' || event.key === 'N') {
         event.preventDefault()
         captureInputRef.current?.focus()
-      } else if (event.key === '/') {
-        event.preventDefault()
-        searchInputRef.current?.focus()
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -270,7 +268,23 @@ export function PrepView({ data }) {
   }
 
   const now = Date.now()
-  const overview = prepOverview(fullSummary, now)
+  const activeBags = fullSummary?.activeBags ?? []
+  const urgentSponsored = activeBags.find(bag => {
+    if (bag.type !== 'sponsored') return false
+    const d = bagDue(bag.targetDate, now)
+    return d.tone === 'bad' || bagSnippet(bag).bad
+  }) ?? null
+  let overdueCount = 0
+  let dueTodayCount = 0
+  let dueSoonCount = 0
+  for (const bag of activeBags) {
+    const d = bagDue(bag.targetDate, now)
+    if (d.primary === '已过期') overdueCount += 1
+    else if (d.primary === '今天交') dueTodayCount += 1
+    else if (d.tone === 'strong') dueSoonCount += 1
+  }
+  const freeNotesCount = fullSummary?.counts?.freeNotes ?? 0
+  const hasProofItems = Boolean(urgentSponsored || overdueCount > 0 || dueTodayCount > 0 || dueSoonCount > 0 || freeNotesCount > 0)
   const historyLabel = [
     summary.promotedBags.length ? `已成稿 ${summary.promotedBags.length}` : '',
     summary.archivedBags.length ? `已归档 ${summary.archivedBags.length}` : '',
@@ -279,29 +293,73 @@ export function PrepView({ data }) {
   return (
     <main className="ws-page ws-prep">
       <div className="ws-prep-shell">
-        <header className="ws-prep-bar" data-window-drag="">
-          <div className="ws-pagehead"><b>备稿</b><span>{prepDateline(now)}</span></div>
-          <div className="ws-prep-tools">
-            <label className="ws-prep-search">
-              <PrepIcon name="search" size={14} />
-              <input
-                ref={searchInputRef}
-                type="search"
-                aria-label="搜索选题、甲方、纸条"
-                placeholder="搜索"
-                value={query}
-                onChange={e => setQuery(e.target.value)}
-              />
-            </label>
-            <button
-              type="button"
-              className="ws-prep-btn is-primary"
-              onClick={() => setCreateBagModal({ initialTitle: '', noteIds: null })}
-            >
-              <PrepIcon name="plus" size={14} />新建选题
-            </button>
-          </div>
-        </header>
+        <EditorialMasthead
+          title="备稿"
+          meta={prepDateline(now)}
+          drag
+          actions={(
+            <div className="ws-prep-tools">
+              <label className="ws-prep-search">
+                <PrepIcon name="search" size={14} />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  aria-label="搜索选题、甲方、纸条"
+                  placeholder="搜纸条和选题袋"
+                  value={query}
+                  onChange={e => setQuery(e.target.value)}
+                  onKeyDown={event => {
+                    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                    event.preventDefault()
+                    setQuery('')
+                    event.currentTarget.blur()
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="ws-prep-btn is-primary"
+                onClick={() => setCreateBagModal({ initialTitle: '', noteIds: null })}
+              >
+                <PrepIcon name="plus" size={14} />新选题袋
+              </button>
+            </div>
+          )}
+        />
+
+        {hasProofItems ? (
+          <ProofBar
+            label="备稿提示"
+            items={(
+              <>
+                {urgentSponsored ? (
+                  <button
+                    type="button"
+                    className="ws-ed-proof-item is-warn"
+                    onClick={() => setState({ activeBagId: urgentSponsored.id })}
+                  >
+                    {urgentSponsored.title}（{bagDue(urgentSponsored.targetDate, now).primary === '没定日子' ? '要点卡待补' : bagDue(urgentSponsored.targetDate, now).primary}）
+                  </button>
+                ) : null}
+                {overdueCount > 0 ? (
+                  <span className="ws-ed-proof-item is-warn"><b>{overdueCount}</b> 袋已过期</span>
+                ) : null}
+                {dueTodayCount > 0 ? (
+                  <span className="ws-ed-proof-item is-warn"><b>{dueTodayCount}</b> 袋今日交</span>
+                ) : null}
+                {dueSoonCount > 0 ? (
+                  <span className="ws-ed-proof-item is-warn"><b>{dueSoonCount}</b> 袋 3 天内交</span>
+                ) : null}
+                {freeNotesCount > 0 ? (
+                  <span className="ws-ed-proof-item"><b>{freeNotesCount}</b> 张纸条还没归袋</span>
+                ) : null}
+              </>
+            )}
+            action={freeNotesCount >= 5 && hasModel ? (
+              <button type="button" className="ws-ed-ulink" onClick={() => setClusterOpen(true)}>先整理纸条</button>
+            ) : null}
+          />
+        ) : null}
 
         {prep.error ? (
           <p className="ws-prep-notice is-bad" role="alert">
@@ -328,13 +386,6 @@ export function PrepView({ data }) {
           </p>
         ) : null}
 
-        <section className="ws-prep-summary" aria-label="今日概况">
-          <h1 className="ws-prep-headline">
-            {overview.first}
-            {overview.second ? <><br /><span>{overview.second}</span></> : null}
-          </h1>
-        </section>
-
         <div className="ws-prep-body">
           <div className="ws-prep-capture-area">
             <CaptureBox
@@ -355,10 +406,10 @@ export function PrepView({ data }) {
             />
           </div>
 
-          <section className="ws-prep-bags" aria-label="在攒的料">
+          <section className="ws-prep-bags" aria-label="选题袋">
             <div className="ws-prep-head">
-              <h2>在攒的料 <span>{summary.activeBags.length}</span></h2>
-              <span className="ws-prep-head-hint">{draggingNoteId ? '拖到某一袋上松手' : '按交稿日'}</span>
+              <h2>选题袋 <span>{summary.activeBags.length}</span></h2>
+              <span className="ws-prep-head-hint">{draggingNoteId ? '拖到某一袋上松手' : '按交稿日排'}</span>
             </div>
 
             {summary.activeBags.length > 0 ? (
@@ -378,7 +429,8 @@ export function PrepView({ data }) {
                     <li key={bag.id}>
                       <button
                         type="button"
-                        className={`ws-prep-bag${isDropTarget ? ' is-drop' : ''}`}
+                        data-tab={isSponsored ? '合作' : '自选'}
+                        className={`ws-prep-bag${isSponsored ? ' is-sponsored' : ''}${isDropTarget ? ' is-drop' : ''}`}
                         onClick={() => setState({ activeBagId: bag.id })}
                         onDragOver={e => {
                           if (!draggingNoteId && !e.dataTransfer.types.includes('application/x-ws-prep-note')) return
@@ -400,6 +452,11 @@ export function PrepView({ data }) {
                           if (noteId) void assignNoteToBag(noteId, bag)
                         }}
                       >
+                        {due.tone === 'bad' ? (
+                          <span className="ws-prep-stamp" aria-hidden="true">
+                            {due.primary === '今天交' ? <>今日<br />交</> : <>已过<br />期</>}
+                          </span>
+                        ) : null}
                         <span className={`ws-prep-bag-due is-${due.tone}`}>
                           <span className="ws-prep-bag-due-main">
                             {due.tone === 'bad' ? <i className="ws-prep-dot" aria-hidden="true" /> : null}
@@ -416,7 +473,7 @@ export function PrepView({ data }) {
                           <span className={`ws-prep-bag-line${snippet.bad ? ' is-bad' : ''}`}>{snippet.text}</span>
                           {limits ? <span className="ws-prep-bag-limits">{limits}</span> : null}
                         </span>
-                        <span className="ws-prep-bag-count">{isDropTarget ? '松手放进这袋' : `${bag.noteCount} 条`}</span>
+                        <span className="ws-prep-bag-count">{isDropTarget ? '松手放进这袋' : `料 ${bag.noteCount} 条`}</span>
                       </button>
                     </li>
                   )
@@ -426,7 +483,7 @@ export function PrepView({ data }) {
               <p className="ws-prep-empty">
                 {summary.hasQuery
                   ? '没有匹配的袋子。'
-                  : '还没有在攒的料。点「新建选题」，或在右边选几张纸条合成一袋。'}
+                  : '还没有选题袋。点「新选题袋」，或在右边选几张纸条合成一袋。'}
               </p>
             )}
 
@@ -541,6 +598,7 @@ export function PrepView({ data }) {
             />
           </div>
         </div>
+        <EditorialColophon name={data?.colophonName} />
       </div>
 
       {batchBar.mounted ? (
