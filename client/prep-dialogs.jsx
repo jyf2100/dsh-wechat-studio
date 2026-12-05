@@ -1,5 +1,6 @@
 import React from 'react'
 import { SlidingTabs, useDialogClose } from './motion.jsx'
+import { summarizeExtractedBrief } from './prep-model.js'
 import { importPrepBriefFile, prepAct, toast } from './state.js'
 import { PrepIcon } from './prep-shared.jsx'
 
@@ -272,99 +273,233 @@ export function ExtractBriefDialog({ bag, onApplied, onClose }) {
     }
   }
 
+  const summary = React.useMemo(() => summarizeExtractedBrief(preview), [preview])
+  const isPreview = Boolean(preview)
+
   return (
     <div
       className={`ws-scrim${closing ? ' is-closing' : ''}`}
       onClick={e => { if (e.target === e.currentTarget && !importing && !extracting && !applying) requestClose() }}
     >
-      <div className="ws-dialog ws-prep-modal ws-prep-extract-modal" role="dialog" aria-modal="true" aria-labelledby={headingId}>
-        <div className="ws-dialog-head">
-          <div>
-            <h2 id={headingId} className="ws-dialog-title">✦ 贴甲方原文提炼</h2>
-            <p className="ws-muted ws-small">粘贴原文或导入文件。预览提炼结果后，确认回填要点卡。</p>
+      <div
+        className={`ws-dialog ws-prep-modal ws-prep-extract-modal${isPreview ? ' is-preview' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={headingId}
+      >
+        <div className={`ws-ex-head${isPreview ? ' is-preview' : ''}`}>
+          <div className="ws-ex-head-top">
+            <div className="ws-ex-kicker-row">
+              <span className="ws-ex-kicker">
+                <PrepIcon name="spark" size={12} />
+                {isPreview ? '合作方 / 产品' : '甲方要点提炼'}
+              </span>
+              <span className="ws-ex-steps" aria-hidden="true">
+                <em className={!isPreview ? 'is-on' : ''}>01 原文</em>
+                <i>/</i>
+                <em className={isPreview ? 'is-on' : ''}>02 核对</em>
+              </span>
+            </div>
+            <button
+              type="button"
+              className="ws-prep-icon-btn ws-ex-close"
+              aria-label="关闭"
+              disabled={importing || extracting || applying}
+              onClick={requestClose}
+            >
+              <PrepIcon name="close" />
+            </button>
           </div>
-          <button type="button" className="ws-prep-icon-btn" aria-label="关闭" disabled={importing || extracting || applying} onClick={requestClose}>
-            <PrepIcon name="close" />
-          </button>
+          {!isPreview ? (
+            <div className="ws-ex-head-copy">
+              <h2 id={headingId} className="ws-ex-title">贴甲方原文提炼</h2>
+              <p className="ws-ex-sub">粘贴合作说明、群聊要点或导入 PDF / Word，预览核对后再回填要点卡。</p>
+            </div>
+          ) : (
+            <div className="ws-ex-hero-row">
+              <h2 id={headingId} className={`ws-ex-partner${preview.partner ? '' : ' is-empty'}`}>
+                {preview.partner || '未识别合作方'}
+              </h2>
+              {summary.parts.length ? (
+                <p className="ws-ex-summary">{summary.parts.join(' · ')}</p>
+              ) : null}
+            </div>
+          )}
         </div>
 
-        {!preview ? (
-          <form className="ws-prep-extract-form" onSubmit={runExtract}>
-            <label className="ws-field">
-              <span>甲方原文（最多 {MAX_RAW_BRIEF_CHARS.toLocaleString()} 字）</span>
-              <textarea
-                ref={textareaRef}
-                rows={9}
-                maxLength={MAX_RAW_BRIEF_CHARS}
-                value={rawText}
-                disabled={importing || extracting}
-                placeholder="直接粘贴甲方发来的合作说明、群聊要点、必带链接与禁用词…"
-                onChange={e => setRawText(e.target.value)}
-              />
-            </label>
-            <div>
-              <input ref={fileRef} type="file" accept=".pdf,.docx" hidden onChange={importFile} />
-              <button type="button" className="ws-prep-btn is-ghost" disabled={importing || extracting} onClick={() => fileRef.current?.click()}>
-                {importing ? '正在读取文件…' : '上传 PDF / Word'}
-              </button>
-              {importFeedback?.error ? <p className="ws-warn" role="alert">{importFeedback.error}</p> : null}
-              {importFeedback?.message ? <p className="ws-small ws-muted" role="status">{importFeedback.message}</p> : null}
+        {!isPreview ? (
+          <form className="ws-ex-form" onSubmit={runExtract}>
+            <div className="ws-ex-input-body">
+              <label className="ws-ex-field">
+                <span className="ws-ex-field-head">
+                  <span>甲方原文</span>
+                  <small className="ws-ex-count">
+                    {rawText.length.toLocaleString()} / {MAX_RAW_BRIEF_CHARS.toLocaleString()} 字
+                  </small>
+                </span>
+                <textarea
+                  ref={textareaRef}
+                  rows={10}
+                  maxLength={MAX_RAW_BRIEF_CHARS}
+                  value={rawText}
+                  disabled={importing || extracting}
+                  placeholder="直接粘贴甲方发来的合作说明、群聊要点、必带链接与禁用词…"
+                  onChange={e => setRawText(e.target.value)}
+                />
+              </label>
+              <div className="ws-ex-import-bar">
+                <input ref={fileRef} type="file" accept=".pdf,.docx" hidden onChange={importFile} />
+                <button
+                  type="button"
+                  className="ws-prep-btn is-ghost ws-ex-import-btn"
+                  disabled={importing || extracting}
+                  onClick={() => fileRef.current?.click()}
+                >
+                  <PrepIcon name="upload" size={14} />
+                  <span>{importing ? '正在读取文件…' : '上传 PDF / Word'}</span>
+                </button>
+                {importFeedback?.error ? (
+                  <p className="ws-warn ws-ex-feedback" role="alert">{importFeedback.error}</p>
+                ) : importFeedback?.message ? (
+                  <p className="ws-small ws-muted ws-ex-feedback" role="status">{importFeedback.message}</p>
+                ) : (
+                  <span className="ws-small ws-muted ws-ex-feedback">支持 .pdf / .docx，单文件不超过 10 MB</span>
+                )}
+              </div>
             </div>
-            <div className="ws-dialog-foot">
-              <button type="button" className="ws-prep-btn is-ghost" disabled={importing || extracting} onClick={requestClose}>取消</button>
-              <button type="submit" className="ws-prep-btn is-primary" disabled={importing || extracting || !rawText.trim()}>
-                {extracting ? '正在提炼要点…' : '✦ 开始提炼'}
-              </button>
+            <div className="ws-ex-foot">
+              <span className="ws-ex-foot-note">提炼后可先预览核对，再确认回填</span>
+              <div className="ws-ex-foot-actions">
+                <button type="button" className="ws-prep-btn is-ghost" disabled={importing || extracting} onClick={requestClose}>取消</button>
+                <button type="submit" className="ws-prep-btn is-primary" disabled={importing || extracting || !rawText.trim()}>
+                  {extracting ? '正在提炼要点…' : '✦ 开始提炼'}
+                </button>
+              </div>
             </div>
           </form>
         ) : (
-          <div className="ws-prep-extract-preview">
-            <div className="ws-prep-extract-card">
-              <div className="ws-prep-extract-row">
-                <span>合作方 / 产品</span>
-                <strong>{preview.partner || '（未提及）'}</strong>
-              </div>
-              <div className="ws-prep-extract-row">
-                <span>核心卖点</span>
-                <p className="ws-prep-selling-points-preview">{preview.sellingPoints || '（未提及）'}</p>
-              </div>
-              <div className="ws-prep-extract-row">
-                <span>必带信息</span>
-                {preview.mustInclude?.length ? (
-                  <div className="ws-prep-pill-list">
-                    {preview.mustInclude.map((item, idx) => <span key={idx} className="ws-prep-brief-pill">{item}</span>)}
-                  </div>
-                ) : <p className="ws-muted">（未提及）</p>}
-              </div>
-              <div className="ws-prep-extract-row">
-                <span>禁忌红线</span>
-                {preview.taboo?.length ? (
-                  <div className="ws-prep-pill-list">
-                    {preview.taboo.map((item, idx) => <span key={idx} className="ws-prep-brief-pill is-taboo">{item}</span>)}
-                  </div>
-                ) : <p className="ws-muted">（未提及）</p>}
-              </div>
-              {preview.targetDate ? (
-                <label className="ws-prep-extract-date">
-                  <input
-                    type="checkbox"
-                    checked={applyDate}
-                    disabled={Boolean(bag.articleId)}
-                    onChange={e => setApplyDate(e.target.checked)}
-                  />
-                  <span>
-                    同步更新目标日期为 <b>{preview.targetDate}</b>
-                    {bag.articleId ? '（已成稿袋子请去排期修改文章排期）' : ''}
+          <div className="ws-ex-preview">
+            <div className="ws-ex-spread">
+              <section className="ws-ex-col ws-ex-col-points" aria-label="核心卖点">
+                <header className="ws-ex-col-head">
+                  <h3>核心卖点</h3>
+                  <span className="ws-ex-col-count">
+                    {summary.points.length ? `${summary.points.length} 条` : '未提及'}
                   </span>
-                </label>
-              ) : null}
+                </header>
+                <div className="ws-ex-col-scroll">
+                  {summary.points.length ? (
+                    <ol className="ws-ex-points">
+                      {summary.points.map((point, idx) => (
+                        <li key={idx} className="ws-ex-point">
+                          <span className="ws-ex-point-idx" aria-hidden="true">
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <div className="ws-ex-point-content">
+                            {point.heading ? <strong className="ws-ex-point-title">{point.heading}</strong> : null}
+                            <p className={`ws-ex-point-body${point.heading ? '' : ' is-plain'}`}>{point.body}</p>
+                          </div>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p className="ws-ex-empty">原文未提及核心卖点</p>
+                  )}
+                </div>
+              </section>
+
+              <div className="ws-ex-col ws-ex-col-guardrails">
+                <section
+                  className={`ws-ex-must-sec${summary.mustInclude.length === 0 ? ' is-empty' : ''}`}
+                  aria-label="必带信息"
+                >
+                  <header className="ws-ex-col-head">
+                    <h3>必带信息</h3>
+                    <span className="ws-ex-col-count">
+                      {summary.mustInclude.length ? `${summary.mustInclude.length} 项` : '未提及'}
+                    </span>
+                  </header>
+                  {summary.mustInclude.length ? (
+                    <div className="ws-ex-col-scroll">
+                      <ul className="ws-ex-must-list">
+                        {summary.mustInclude.map((item, idx) => (
+                          <li key={idx} className="ws-ex-must-item">
+                            <span className="ws-ex-must-mark" aria-hidden="true">
+                              <PrepIcon name="check" size={12} />
+                            </span>
+                            <span className="ws-ex-must-text">{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : (
+                    <p className="ws-ex-empty is-compact">原文未提及必带信息</p>
+                  )}
+                </section>
+
+                <section
+                  className={`ws-ex-taboo-sec${summary.taboo.length === 0 ? ' is-empty' : ''}${summary.mustInclude.length === 0 && summary.taboo.length > 0 ? ' is-expanded' : ''}`}
+                  aria-label="禁忌红线"
+                >
+                  <header className={`ws-ex-col-head${summary.taboo.length ? ' is-taboo' : ''}`}>
+                    <h3>
+                      {summary.taboo.length ? <i className="ws-ex-taboo-dot" aria-hidden="true" /> : null}
+                      禁忌红线
+                    </h3>
+                    <span className="ws-ex-col-count">
+                      {summary.taboo.length ? `${summary.taboo.length} 条` : '未提及'}
+                    </span>
+                  </header>
+                  {summary.taboo.length ? (
+                    <div className="ws-ex-col-scroll">
+                      <ul className="ws-ex-taboo-list">
+                        {summary.taboo.map((item, idx) => (
+                          <li key={idx} className="ws-ex-taboo-item">
+                            <span className="ws-ex-taboo-mark" aria-hidden="true">—</span>
+                            <span className="ws-ex-taboo-text">{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </section>
+              </div>
             </div>
-            <div className="ws-dialog-foot">
-              <button type="button" className="ws-prep-btn is-ghost" disabled={applying} onClick={() => setPreview(null)}>返回修改原文</button>
-              <button type="button" className="ws-prep-btn is-ghost" disabled={applying} onClick={requestClose}>取消</button>
-              <button type="button" className="ws-prep-btn is-primary" disabled={applying} onClick={confirmApply}>
-                {applying ? '正在回填…' : '确认回填要点卡'}
+
+            {preview.targetDate ? (
+              <label className={`ws-ex-date-bar${bag.articleId ? ' is-disabled' : ''}`}>
+                <input
+                  type="checkbox"
+                  checked={applyDate}
+                  disabled={Boolean(bag.articleId)}
+                  onChange={e => setApplyDate(e.target.checked)}
+                />
+                <PrepIcon name="calendar" size={14} />
+                <span>
+                  同步更新目标日期为 <b>{preview.targetDate}</b>
+                  {bag.articleId ? <em className="ws-muted">（已成稿袋子请去排期修改文章排期）</em> : null}
+                </span>
+              </label>
+            ) : null}
+
+            <div className="ws-ex-foot">
+              <button
+                type="button"
+                className="ws-prep-btn is-ghost ws-ex-back-btn"
+                disabled={applying}
+                onClick={() => setPreview(null)}
+              >
+                <span className="ws-ex-back-icon" aria-hidden="true">
+                  <PrepIcon name="arrow" size={14} />
+                </span>
+                <span>返回修改原文</span>
               </button>
+              <div className="ws-ex-foot-actions">
+                <button type="button" className="ws-prep-btn is-ghost" disabled={applying} onClick={requestClose}>取消</button>
+                <button type="button" className="ws-prep-btn is-primary" disabled={applying} onClick={confirmApply}>
+                  {applying ? '正在回填…' : '确认回填要点卡'}
+                </button>
+              </div>
             </div>
           </div>
         )}

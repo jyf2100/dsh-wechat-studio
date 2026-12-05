@@ -341,3 +341,56 @@ export function noteDisplayText(note) {
   if (!url || !text.includes(url)) return text
   return text.split(url).join(' ').replace(/[ \t]{2,}/g, ' ').trim() || url
 }
+
+const SELLING_BULLET_RE = /^(?:[-*•·▪▸]|(?:\d{1,2}[.、)）])|[一二三四五六七八九十]+[、.])[ \t]*/
+const SELLING_HEADING_RE = /^([^\n：:]{1,24})[：:]\s*([\s\S]+)$/
+
+/**
+ * 将 AI 提炼出的核心卖点纯文本拆分为结构化展示条（仅用于预览排版，不改写原始落盘文本）。
+ * @param {string} raw
+ * @returns {Array<{ heading: string, body: string }>}
+ */
+export function parseSellingPointBlocks(raw) {
+  const normalized = String(raw ?? '').replace(/\r\n?/g, '\n').trim()
+  if (!normalized) return []
+
+  let chunks = normalized.split(/\n{2,}/).map(s => s.trim()).filter(Boolean)
+  if (chunks.length === 1 && chunks[0].includes('\n')) {
+    chunks = chunks[0].split(/\n+/).map(s => s.trim()).filter(Boolean)
+  }
+
+  return chunks.map(chunk => {
+    const stripped = chunk.replace(SELLING_BULLET_RE, '').trim() || chunk
+    const match = SELLING_HEADING_RE.exec(stripped)
+    if (match) {
+      const heading = match[1].trim()
+      const body = match[2].trim()
+      const looksLikeUrl = /^(?:https?|ftp|mailto)$/i.test(heading) || body.startsWith('//')
+      const hasSentenceBreak = /[。！？；，,]/.test(heading)
+      if (heading && body && !looksLikeUrl && !hasSentenceBreak) {
+        return { heading, body }
+      }
+    }
+    return { heading: '', body: stripped }
+  })
+}
+
+/**
+ * 汇总甲方提炼结果的各块计数，用于核对弹层眉栏摘要。
+ * @param {{ sellingPoints?: string, mustInclude?: string[], taboo?: string[] } | null | undefined} preview
+ */
+export function summarizeExtractedBrief(preview) {
+  const points = parseSellingPointBlocks(preview?.sellingPoints)
+  const mustInclude = Array.isArray(preview?.mustInclude) ? preview.mustInclude.filter(Boolean) : []
+  const taboo = Array.isArray(preview?.taboo) ? preview.taboo.filter(Boolean) : []
+  const parts = []
+  if (points.length) parts.push(`${points.length} 条卖点`)
+  if (mustInclude.length) parts.push(`${mustInclude.length} 项必带`)
+  if (taboo.length) parts.push(`${taboo.length} 条红线`)
+  return {
+    points,
+    mustInclude,
+    taboo,
+    parts,
+  }
+}

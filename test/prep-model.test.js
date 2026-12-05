@@ -9,8 +9,10 @@ import {
   isEditableTarget,
   isQuickCaptureShortcut,
   noteDisplayText,
+  parseSellingPointBlocks,
   prepDateline,
   prepOverview,
+  summarizeExtractedBrief,
   summarizePrep,
 } from '../client/prep-model.js'
 
@@ -378,4 +380,43 @@ test('noteDisplayText 去掉链接纸条正文里的原链接，只剩链接时�
   assert.equal(noteDisplayText(link(`卖点可以对照着拆 ${url}`)), '卖点可以对照着拆')
   assert.equal(noteDisplayText(link(`  ${url}\n`)), url)
   assert.equal(noteDisplayText({ kind: 'text', text: `看看 ${url} 再说` }), `看看 ${url} 再说`)
+})
+
+test('parseSellingPointBlocks 按段落拆分并识别小标题，忽略 URL 协议冒号与长句', () => {
+  const sample = [
+    '产品定位：安全可靠的AI办公平台，访问地址 work.n.cn。',
+    'AI剪辑（需求即成片）：上传素材后用一句话描述需求。',
+    '1. 低成本高效率：制作成本约10-50元。',
+    'https://work.n.cn 是官方入口，支持全端登录。',
+    '适合职场人、自媒体和产品经理：直接拖入文档即可生成。',
+  ].join('\n\n')
+
+  assert.deepEqual(parseSellingPointBlocks(sample), [
+    { heading: '产品定位', body: '安全可靠的AI办公平台，访问地址 work.n.cn。' },
+    { heading: 'AI剪辑（需求即成片）', body: '上传素材后用一句话描述需求。' },
+    { heading: '低成本高效率', body: '制作成本约10-50元。' },
+    { heading: '', body: 'https://work.n.cn 是官方入口，支持全端登录。' },
+    { heading: '适合职场人、自媒体和产品经理', body: '直接拖入文档即可生成。' },
+  ])
+
+  assert.deepEqual(parseSellingPointBlocks('- 亮点一：速度快\n- 亮点二：成本低'), [
+    { heading: '亮点一', body: '速度快' },
+    { heading: '亮点二', body: '成本低' },
+  ])
+
+  assert.deepEqual(parseSellingPointBlocks('  \n\n '), [])
+})
+
+test('summarizeExtractedBrief 汇总提炼结果计数并过滤空项', () => {
+  const summary = summarizeExtractedBrief({
+    sellingPoints: '卖点A：内容A\n\n卖点B：内容B',
+    mustInclude: ['必带话题 #AI', '', '评论区置顶'],
+    taboo: ['不要太硬广'],
+  })
+  assert.equal(summary.points.length, 2)
+  assert.deepEqual(summary.mustInclude, ['必带话题 #AI', '评论区置顶'])
+  assert.deepEqual(summary.taboo, ['不要太硬广'])
+  assert.deepEqual(summary.parts, ['2 条卖点', '2 项必带', '1 条红线'])
+
+  assert.deepEqual(summarizeExtractedBrief(null).parts, [])
 })

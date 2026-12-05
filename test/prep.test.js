@@ -472,6 +472,38 @@ test('extractBriefFromRaw 拒绝空输入或超长输入（400），清洗非法
   await assert.rejects(() => extractBriefFromRaw(badJsonCtx, '甲方原文'), err => err.status === 502)
 })
 
+test('extractBriefFromRaw 兼容 Markdown 非法反斜杠转义，并在首次输出被截断时自动扩容重试', async () => {
+  const escapedMarkdownJson = '{"partner":"纳米 Work\\-视频","sellingPoints":"访问 work\\.n\\.cn\\n\\n一句话出片","mustInclude":["引导访问 work\\.n\\.cn"],"taboo":[],"targetDate":null}'
+  const { ctx: escCtx, calls: escCalls } = makeMockAiCtx(escapedMarkdownJson)
+  const parsed = await extractBriefFromRaw(escCtx, '甲方原文')
+  assert.equal(escCalls.length, 1)
+  assert.equal(escCalls[0].opts.maxTokens, 4000)
+  assert.equal(parsed.partner, '纳米 Work\\-视频')
+  assert.equal(parsed.sellingPoints, '访问 work\\.n\\.cn\n\n一句话出片')
+  assert.deepEqual(parsed.mustInclude, ['引导访问 work\\.n\\.cn'])
+
+  let attempt = 0
+  const budgets = []
+  const prompts = []
+  const retryResult = await extractBriefFromRaw({}, '超长甲方原文', {
+    callModelImpl: async (_ctx, req) => {
+      attempt += 1
+      budgets.push(req.maxTokens)
+      prompts.push(req.user)
+      if (attempt === 1) {
+        req.onFinish?.('max-tokens')
+        return '{"partner":"纳米 Work","sellingPoints":"被截断'
+      }
+      req.onFinish?.('stop')
+      return '{"partner":"纳米 Work","sellingPoints":"完整卖点","mustInclude":["必带1"],"taboo":[],"targetDate":null}'
+    },
+  })
+  assert.deepEqual(budgets, [4000, 6000])
+  assert.match(prompts[1], /长度上限截断/)
+  assert.equal(retryResult.partner, '纳米 Work')
+  assert.equal(retryResult.sellingPoints, '完整卖点')
+})
+
 test('clusterFreeNotes 要求至少 5 条自由纸条，去重并过滤无效/已入袋 ID，丢弃 <2 条并上限 3 组', async () => {
   const fourFreePlusTwoInBag = [
     { id: 'n1', text: '自由1', kind: 'text', bagId: null },

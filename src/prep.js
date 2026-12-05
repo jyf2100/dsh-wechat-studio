@@ -1631,16 +1631,41 @@ export function parseExtractBriefResult(output) {
  * @param {{ signal?: AbortSignal, callModelImpl?: typeof callModel }} [options] - 可选取消信号或测试注入函数。
  * @returns {Promise<{ partner: string, sellingPoints: string, mustInclude: string[], taboo: string[], targetDate: string | null }>}
  */
+function isTruncatedFinish(kind) {
+  return kind === 'max-tokens' || kind === 'length' || kind === 'max_tokens'
+}
+
 export async function extractBriefFromRaw(ctx, rawText, { signal, callModelImpl = callModel } = {}) {
   const { system, user } = buildExtractBriefPrompt(rawText)
-  const output = await callModelImpl(ctx, {
-    system,
-    user,
-    task: 'prep-extract-brief',
-    maxTokens: 1200,
-    signal,
-  })
-  return parseExtractBriefResult(output)
+  const budgets = [4000, 6000]
+  let lastErr = null
+  let lastTruncated = false
+  for (let attempt = 0; attempt < budgets.length; attempt += 1) {
+    let finishKind
+    const retryNote = attempt === 0
+      ? ''
+      : lastTruncated
+        ? '\n\n上次输出被长度上限截断，导致 JSON 未闭合。请精简措辞并严格只输出一个完整闭合的 JSON 对象。'
+        : '\n\n上次输出未构成完整合法 JSON。请严格只输出一个完整 JSON 对象，所有字符串中不要出现非法反斜杠转义，确保对象闭合。'
+    const output = await callModelImpl(ctx, {
+      system,
+      user: `${user}${retryNote}`,
+      task: 'prep-extract-brief',
+      maxTokens: budgets[attempt],
+      signal,
+      onFinish: kind => { finishKind = kind },
+    })
+    try {
+      return parseExtractBriefResult(output)
+    } catch (err) {
+      lastErr = err
+      lastTruncated = isTruncatedFinish(finishKind)
+      if (attempt + 1 >= budgets.length || (!lastTruncated && err?.status !== 502)) {
+        throw err
+      }
+    }
+  }
+  throw lastErr
 }
 
 const CLUSTER_NOTES_SYSTEM = [

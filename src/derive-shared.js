@@ -509,8 +509,17 @@ export function repairLooseJson(raw) {
         out += ch
         escaped = false
       } else if (ch === '\\') {
-        out += ch
-        escaped = true
+        const next = s[i + 1]
+        const validEscape = next !== undefined && (
+          '"\\/bfnrt'.includes(next)
+          || (next === 'u' && /^[0-9a-fA-F]{4}/.test(s.slice(i + 2, i + 6)))
+        )
+        if (validEscape) {
+          out += ch
+          escaped = true
+        } else {
+          out += '\\\\'
+        }
       } else if (ch === '"') {
         if (isLikelyClosingQuote(s, i, containerStack, expectingKey)) {
           out += '"'
@@ -524,6 +533,8 @@ export function repairLooseJson(raw) {
         // 忽略裸 \r
       } else if (ch === '\t') {
         out += '\\t'
+      } else if (ch.charCodeAt(0) < 0x20) {
+        out += `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
       } else {
         out += ch
       }
