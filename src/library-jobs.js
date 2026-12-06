@@ -156,3 +156,79 @@ export async function startLibraryGeneration(deps, input, { bindAfter = null } =
   })
   return job
 }
+
+export const INPAINT_PROMPT = instruction => [
+  'Edit the supplied image. A bright magenta outline marks the only region you may change.',
+  `Inside that region: ${instruction}`,
+  'Outside the outline, reproduce the image exactly: same composition, framing, colors, text and details.',
+  'Do not draw the magenta outline in the result. Keep the same aspect ratio.',
+].join('\n')
+
+export const REWRITE_PROMPT = instruction => [
+  'Use the supplied image as the base.',
+  instruction,
+  'Keep the overall composition and aspect ratio unless the instruction asks otherwise. Do not add watermarks, logos or extra text.',
+].join('\n')
+
+const nearestAspect = (width, height) => {
+  const ratio = width / height
+  return Object.entries(LIBRARY_ASPECTS).sort(([, a], [, b]) => Math.abs(a.ratio[0] / a.ratio[1] - ratio) - Math.abs(b.ratio[0] / b.ratio[1] - ratio))[0][0]
+}
+
+export async function startLibraryEdit(deps, body) {
+  const { store, fetchImpl, ownerId = null, hostLabel = 'dsh' } = deps
+  const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : ''
+  if (!instruction) throw Object.assign(new Error('请先写一句改法。'), { status: 400 })
+  if (instruction.length > 1000) throw Object.assign(new Error('改法不能超过 1000 字。'), { status: 400 })
+  if (!['inpaint', 'rewrite'].includes(body.mode)) throw Object.assign(new Error('精修方式无效。'), { status: 400 })
+  let mask = null
+  if (body.mode === 'inpaint') {
+    const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(body.mask ?? ''))
+    if (!match) throw Object.assign(new Error('请先涂出要修改的区域。'), { status: 400 })
+    mask = Buffer.from(match[1], 'base64')
+  }
+  const provider = await resolveImageProvider(store.root)
+  const libraryStore = libraryStoreFor(store)
+  const [state, library] = await Promise.all([store.read(), libraryStore.read()])
+  const original = await readRefImage({ root: store.root, articles: state.articles, library, fetchImpl }, body.ref)
+  const ops = await import('../dist/image-ops.mjs')
+  const { width, height } = ops.decodeImage(original)
+  const reference = body.mode === 'inpaint' ? ops.inpaintReference(original, mask) : original
+  const job = {
+    id: randomUUID(), kind: body.mode, status: 'running', prompt: instruction, aspect: nearestAspect(width, height),
+    count: 1, done: 0, assetIds: [], errors: [], bindErrors: [], createdAt: new Date().toISOString(),
+  }
+  const lease = acquireJobLeaseSync(store.root, 'library', `edit-${job.id.slice(0, 8)}`, {
+    ownerId, host: hostLabel, label: body.mode === 'inpaint' ? '局部重绘' : '整图改写', kind: 'library', jobId: job.id,
+  })
+  table(store).set(job.id, job)
+  const prompt = body.mode === 'inpaint' ? INPAINT_PROMPT(instruction) : REWRITE_PROMPT(instruction)
+  const options = {
+    ...libraryImageOptions(provider.provider, job.aspect),
+    apiKey: provider.apiKey, model: provider.model, baseUrl: provider.baseUrl,
+    format: 'png', referenceImage: toDataUrl(reference), storeRoot: store.root, subject: '图片',
+  }
+  const run = async () => {
+    try {
+      const raw = await generateCoverImage(provider.provider, prompt, options, fetchImpl)
+      const finished = body.mode === 'inpaint'
+        ? ops.finishInpaint(original, raw, mask)
+        : ops.encodeImage(ops.fitToSize(ops.decodeImage(raw), width, height), 'png')
+      const file = await saveLibraryFile(store.root, finished)
+      const record = await libraryStore.update(next => addAssetRecord(next, {
+        file, origin: body.mode, prompt: instruction, provider: provider.provider, model: provider.model, parentRef: body.ref,
+      }))
+      job.assetIds.push(record.id)
+    } catch (err) {
+      job.errors.push(err.name === 'TimeoutError' ? '生成超时，请重试。' : err.message)
+    } finally {
+      job.done = 1
+    }
+  }
+  run().finally(() => {
+    job.status = job.assetIds.length ? 'succeeded' : 'failed'
+    job.finishedAt = Date.now()
+    lease.release()
+  })
+  return job
+}

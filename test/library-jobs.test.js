@@ -135,3 +135,45 @@ test('生图预选 bindTo: inline 完成后自动绑定到指定段落', async (
   const saved = (await store.read()).articles.find(item => item.id === article.id)
   assert.ok(saved.inlineDiagrams?.some(d => d.source === 'library' && d.anchorId === blockId))
 })
+
+const maskDataUrl = (width, height) => {
+  const data = Buffer.alloc(width * height * 4)
+  for (let y = 4; y < 10; y++) for (let x = 4; x < 10; x++) data[(y * width + x) * 4 + 3] = 255
+  return `data:image/png;base64,${PNG.sync.write({ width, height, data }).toString('base64')}`
+}
+
+test('局部重绘：结果尺寸等于原图，进入同一条版本链', async () => {
+  const red = PNG.sync.write({ width: 64, height: 36, data: Buffer.alloc(64 * 36 * 4, 255) })
+  const seen = []
+  const fetchImpl = async (url, init) => {
+    seen.push(JSON.parse(init.body))
+    return { ok: true, status: 200, json: async () => ({ data: [{ b64_json: red.toString('base64') }] }) }
+  }
+  const { request, store } = await setupLibrary({ fetchImpl })
+  await updateSettings(store.root, { arkKey: 'k' })
+  const base = PNG.sync.write({ width: 32, height: 18, data: Buffer.alloc(32 * 18 * 4, 30) })
+  const { body } = await request('library/upload?origin=upload', base)
+  const assetId = body.items.find(item => item.kind === 'asset').ref.assetId
+  const res = await request('library/edit', { ref: { kind: 'asset', assetId }, mode: 'inpaint', instruction: '把这块换成一只猫', mask: maskDataUrl(32, 18) })
+  assert.equal(res.status, 200, res.body.error)
+  assert.ok(res.body.jobId)
+  const done = await waitJobs(request)
+  const edited = done.items.find(item => item.origin === 'inpaint')
+  assert.deepEqual([edited.width, edited.height], [32, 18])
+  assert.equal(edited.chainKey, `asset:${assetId}`)
+  assert.match(seen[0].prompt, /magenta outline/)
+  assert.ok(seen[0].image, '局部重绘必须带参考图')
+})
+
+test('整图改写不需要 mask；局部重绘缺 mask 报错', async () => {
+  const { request, store } = await setupLibrary({ fetchImpl: arkOk })
+  await updateSettings(store.root, { arkKey: 'k' })
+  const { body } = await request('library/upload?origin=upload', png)
+  const assetId = body.items.find(item => item.kind === 'asset').ref.assetId
+  assert.equal((await request('library/edit', { ref: { kind: 'asset', assetId }, mode: 'inpaint', instruction: 'x' })).status, 400)
+  const ok = await request('library/edit', { ref: { kind: 'asset', assetId }, mode: 'rewrite', instruction: '换成水彩风' })
+  assert.equal(ok.status, 200, ok.body.error)
+  const done = await waitJobs(request)
+  const rewritten = done.items.find(item => item.origin === 'rewrite')
+  assert.deepEqual([rewritten.width, rewritten.height], [320, 180])
+})

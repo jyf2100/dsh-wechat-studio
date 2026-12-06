@@ -5,7 +5,7 @@ import { buildLibraryView, refKey } from './library-aggregate.js'
 import { addAssetRecord, assertAssetId, findAsset, LIBRARY_LIMITS, LIBRARY_MIME, libraryStoreFor, readLibraryFile, removeAssetRecord, removeLibraryFile, saveLibraryFile, setAssetAnnotations } from './image-library.js'
 import { applyAsset } from './library-apply.js'
 import { bindAsset, preflightBindTarget } from './library-bind.js'
-import { listLibraryJobs as jobsOf, startLibraryGeneration, validateGenerateInput } from './library-jobs.js'
+import { listLibraryJobs as jobsOf, startLibraryEdit, startLibraryGeneration, validateGenerateInput } from './library-jobs.js'
 import { readRefImage } from './library-refs.js'
 
 export function isLibraryPath(path) {
@@ -101,7 +101,7 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
     const record = await libraryStoreFor(store).update(state => addAssetRecord(state, { file, origin, parentRef, annotations }))
     return helpers.json(res, 200, { ...(await libraryView(deps)), uploadedAssetId: record.id })
   }
-  const body = await helpers.readJson(req)
+  const body = await helpers.readJson(req, path === 'library/edit' ? 10_000_000 : undefined)
   switch (path) {
     case 'library/import': {
       refKey(body.ref)
@@ -127,6 +127,10 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
         : null
       await startLibraryGeneration(deps, input, { bindAfter })
       return helpers.json(res, 200, await libraryView(deps))
+    }
+    case 'library/edit': {
+      const job = await startLibraryEdit(deps, body)
+      return helpers.json(res, 200, { ...(await libraryView(deps)), jobId: job.id })
     }
     case 'library/bind': {
       await bindAsset(deps, body, helpers.guards)
