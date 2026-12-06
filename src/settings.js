@@ -1,4 +1,5 @@
-import { CHATGPT_SUB_MODEL, COVER_PROVIDERS, modelsFor } from './cover-options.js'
+import { CHATGPT_SUB_MODEL, COVER_PROVIDER_META, COVER_PROVIDERS, modelsFor } from './cover-options.js'
+import { readChatGPTSubStatus } from './chatgpt-sub.js'
 import { normalizeGeminiBaseUrl, normalizeOpenAIBaseUrl } from './cover.js'
 import { DEFAULT_PERSONA, normalizePersona, PERSONA_GENDERS, PERSONA_OUTFITS } from './cover-persona.js'
 import { findBlocked, loadCoverBlocklist } from './cover-prompt.js'
@@ -437,4 +438,24 @@ export function publicSettings(settings, chatgptSub = null) {
     model: settings.model,
     modelSlots: settings.modelSlots ?? {},
   }
+}
+
+export async function readPublicSettings(root, settings = null) {
+  const [resolved, chatgptSub] = await Promise.all([
+    settings ? Promise.resolve(settings) : readSettings(root),
+    readChatGPTSubStatus(root),
+  ])
+  return publicSettings(resolved, chatgptSub)
+}
+
+export async function hasImageProviderAuth(root, settings, provider = settings?.coverProvider, env = null) {
+  const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
+  if (!meta) return false
+  if (meta.authMode === 'subscription') {
+    const status = await readChatGPTSubStatus(root)
+    return Boolean(status.loggedIn)
+  }
+  const envVal = env && meta.envKey ? env[meta.envKey] : undefined
+  const key = String(envVal ?? (meta.keyField ? settings?.[meta.keyField] : '') ?? '').trim()
+  return Boolean(key)
 }
