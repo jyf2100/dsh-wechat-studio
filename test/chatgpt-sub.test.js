@@ -146,8 +146,10 @@ test('OAuth 回环登录：换码保存 0600 独立凭证、拒绝错误 state �
   assert.equal(blob.accountId, 'acct-xyz')
   assert.equal(blob.email, 'writer@example.com')
 
-  const fileMode = (await stat(join(root, CHATGPT_SUB_AUTH_FILE))).mode & 0o777
-  assert.equal(fileMode, 0o600)
+  if (process.platform !== 'win32') {
+    const fileMode = (await stat(join(root, CHATGPT_SUB_AUTH_FILE))).mode & 0o777
+    assert.equal(fileMode, 0o600)
+  }
 
   const rawSettings = JSON.parse(await readFile(join(root, 'settings.json'), 'utf8'))
   assert.equal(rawSettings.image.provider, 'ark')
