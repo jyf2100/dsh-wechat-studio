@@ -1,13 +1,16 @@
 // client/library.jsx
-// 图库：暗房印样（contact sheet）布局，按文章分组、等高成行、版本叠放。
+// 图库：暗房印样（contact sheet）布局，按文章分组、等高成行、版本叠放；支持生图、上传、绑定与灯箱预览。
 import React from 'react'
+import { BindDialog } from './library-bind.jsx'
+import { GenerateDrawer } from './library-generate.jsx'
 import { buildLibrarySections, cardKind, groupByChain, KIND_LABELS, LIBRARY_FILTERS } from './library-model.js'
 import { openArticleInPaper } from './prep-shared.jsx'
 import { apiUrl } from './runtime.js'
-import { copyText, loadLibrary, setState, useStudio } from './state.js'
+import { confirmAction, copyText, libraryPost, loadInlineStyles, loadLibrary, setState, toast, uploadLibraryImage, useStudio } from './state.js'
 
 const ZH_DIGITS = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九']
 const ZH_DAYS = ['日', '一', '二', '三', '四', '五', '六']
+const JOB_ASPECT_AR = { cover: 2.35, inline: 1.777, square: 1, portrait: 0.75 }
 
 function zhNumber(n) {
   const value = Math.max(0, Math.floor(Number(n) || 0))
@@ -85,6 +88,7 @@ function cardDescriptor(card, broken) {
   }
   const parts = []
   if (lead.origin === 'refine') parts.push('精修版')
+  else if (lead.origin === 'img2img') parts.push('图生图')
   else if (lead.origin === 'upload') parts.push('上传')
   else if (lead.origin === 'generate') parts.push('文生图')
   else if (kind === 'cover') parts.push(card.inUse ? '在用封面' : '历史候选')
@@ -106,6 +110,7 @@ function usePoll(active, fn, ms) {
 export function LibraryView() {
   const library = useStudio(s => s.library)
   const error = useStudio(s => s.libraryError)
+  const inlineStyles = useStudio(s => s.inlineStyles?.styles ?? [])
   const [kind, setKind] = React.useState('all')
   const [query, setQuery] = React.useState('')
   const [layout, setLayout] = React.useState('article')
@@ -115,14 +120,23 @@ export function LibraryView() {
   const [brokenKeys, setBrokenKeys] = React.useState(() => new Set())
   const [onlyBroken, setOnlyBroken] = React.useState(false)
   const [lightbox, setLightbox] = React.useState(null)
+  const [drawer, setDrawer] = React.useState(null)
+  const [bindCard, setBindCard] = React.useState(null)
+  const [dragOver, setDragOver] = React.useState(false)
   const searchRef = React.useRef(null)
+  const uploadInputRef = React.useRef(null)
 
-  React.useEffect(() => { loadLibrary() }, [])
+  React.useEffect(() => {
+    loadLibrary()
+    loadInlineStyles?.({ quiet: true })
+  }, [])
   usePoll(Boolean(library?.jobs?.some(job => job.status === 'running')), () => loadLibrary({ quiet: true }), 1500)
+
+  const modalOpen = Boolean(lightbox || drawer || bindCard)
 
   React.useEffect(() => {
     const onKeyDown = event => {
-      if (lightbox) return
+      if (modalOpen) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         searchRef.current?.focus()
@@ -131,7 +145,7 @@ export function LibraryView() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [lightbox])
+  }, [modalOpen])
 
   const markBroken = React.useCallback(key => {
     setBrokenKeys(prev => {
@@ -141,6 +155,35 @@ export function LibraryView() {
       return next
     })
   }, [])
+
+  const uploadFiles = React.useCallback(async files => {
+    const valid = [...(files ?? [])].filter(file => /^image\/(png|jpeg)$/.test(file.type))
+    if (!valid.length) {
+      if (files?.length) toast('只支持上传 PNG 或 JPEG 图片。', true)
+      return
+    }
+    let count = 0
+    for (const file of valid) {
+      if (await uploadLibraryImage(file, { origin: 'upload' })) count += 1
+    }
+    if (count > 0) toast(count === 1 ? '已上传到散页' : `已上传 ${count} 张到散页`)
+  }, [])
+
+  const handleDeleteAsset = React.useCallback(async card => {
+    const assetId = card.lead?.ref?.assetId
+    if (!assetId) return
+    const ok = await confirmAction('删除这张素材？已经绑定到文章的副本不受影响。', {
+      title: '删除素材',
+      confirmLabel: '删除',
+      danger: true,
+    })
+    if (!ok) return
+    const done = await libraryPost('library/delete', { assetId })
+    if (done) {
+      if (lightbox?.chainKey === card.chainKey) setLightbox(null)
+      toast('已删除素材')
+    }
+  }, [lightbox])
 
   const stats = React.useMemo(() => {
     const items = library?.items ?? []
@@ -212,11 +255,37 @@ export function LibraryView() {
     asset: stats.cardCounts.asset,
   }
   const runningJobs = (library.jobs ?? []).filter(job => job.status === 'running')
+  const failedJobs = (library.jobs ?? []).filter(job => job.status === 'failed' || (job.status === 'partial' && job.errors?.length))
   const globalHistoryOpen = showAllHistory || kind === 'cover'
   let articleOrdinal = 0
 
   return (
-    <section className="ws-lib" aria-label="图库">
+    <section
+      className={`ws-lib${dragOver ? ' is-dragover' : ''}`}
+      aria-label="图库"
+      onDragOver={event => {
+        if (event.dataTransfer?.types?.includes('Files')) {
+          event.preventDefault()
+          if (!dragOver) setDragOver(true)
+        }
+      }}
+      onDragLeave={event => {
+        if (event.currentTarget === event.target) setDragOver(false)
+      }}
+      onDrop={event => {
+        event.preventDefault()
+        setDragOver(false)
+        if (event.dataTransfer?.files?.length) uploadFiles(event.dataTransfer.files)
+      }}
+      onPaste={event => {
+        if (modalOpen) return
+        const files = [...(event.clipboardData?.files ?? [])].filter(f => /^image\/(png|jpeg)$/.test(f.type))
+        if (files.length) {
+          event.preventDefault()
+          uploadFiles(files)
+        }
+      }}
+    >
       <div className="ws-lib-col">
         <header className="ws-lib-mast-row" data-window-drag="">
           <div className="ws-lib-mast">
@@ -241,6 +310,29 @@ export function LibraryView() {
                 ? <button type="button" className="ws-lib-search-clear" aria-label="清空搜索" onClick={() => setQuery('')}>×</button>
                 : <kbd>⌘K</kbd>}
             </label>
+            <input
+              ref={uploadInputRef}
+              type="file"
+              accept="image/png,image/jpeg"
+              multiple
+              hidden
+              onChange={event => {
+                uploadFiles(event.target.files)
+                event.target.value = ''
+              }}
+            />
+            <button type="button" className="ws-lib-btn is-line" onClick={() => uploadInputRef.current?.click()}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <path d="M12 16V5M7 10l5-5 5 5M5 19h14" />
+              </svg>
+              上传
+            </button>
+            <button type="button" className="ws-lib-btn is-dark" onClick={() => setDrawer({ reference: null })}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />
+              </svg>
+              生图
+            </button>
           </div>
         </header>
 
@@ -263,7 +355,7 @@ export function LibraryView() {
             ) : null}
             {!stats.brokenCards && !library.failedArticles && !stats.refinedUnused && !stats.runningJobs ? (
               <span className="ws-lib-proof-item is-calm">
-                <b>{stats.totalCards}</b>{totalItems ? '张印样齐备，链接全部正常' : '张印样，写稿配图后会自动收齐'}
+                <b>{stats.totalCards}</b>{totalItems ? '张印样齐备，链接全部正常' : '张印样，写稿配图或上传后会自动收齐'}
               </span>
             ) : null}
           </div>
@@ -277,6 +369,28 @@ export function LibraryView() {
             </button>
           ) : null}
         </div>
+
+        {failedJobs.length > 0 ? (
+          <div className="ws-lib-failed-jobs" role="alert">
+            {failedJobs.map(job => (
+              <div key={job.id} className="ws-lib-failed-row">
+                <span>生图未完成：{job.errors?.[0] || '请重试'}</span>
+                <button
+                  type="button"
+                  className="ws-lib-ulink"
+                  onClick={() => setDrawer({
+                    reference: null,
+                    initialPrompt: job.prompt || '',
+                    initialAspect: job.aspect || 'inline',
+                    initialCount: job.count || 1,
+                  })}
+                >
+                  重试
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
 
         <section className="ws-lib-epigraph" aria-label="图库概览">
           <h2>
@@ -335,7 +449,7 @@ export function LibraryView() {
                 ? '目前没有失效链接。'
                 : totalItems
                   ? '没有符合条件的印样。'
-                  : '这里会收齐你的封面、插图和正文图片。'}
+                  : '这里会收齐你的封面、插图和正文图片，也可以直接拖入图片或点右上角生图。'}
             </p>
             {(query || kind !== 'all' || onlyBroken) ? (
               <button
@@ -385,6 +499,9 @@ export function LibraryView() {
                   brokenKeys={brokenKeys}
                   onMarkBroken={markBroken}
                   onPreview={setLightbox}
+                  onImg2Img={lead => setDrawer({ reference: lead })}
+                  onBind={setBindCard}
+                  onDelete={handleDeleteAsset}
                 />
               )
             })}
@@ -403,20 +520,39 @@ export function LibraryView() {
           card={lightbox}
           catalogNo={stats.catalogNos.get(lightbox.chainKey)}
           onClose={() => setLightbox(null)}
+          onImg2Img={lead => { setLightbox(null); setDrawer({ reference: lead }) }}
+          onBind={card => { setLightbox(null); setBindCard(card) }}
+          onDelete={handleDeleteAsset}
         />
+      ) : null}
+
+      {drawer ? (
+        <GenerateDrawer
+          reference={drawer.reference ?? null}
+          initialPrompt={drawer.initialPrompt ?? ''}
+          initialAspect={drawer.initialAspect ?? null}
+          initialCount={drawer.initialCount ?? 1}
+          styles={inlineStyles}
+          onClose={() => setDrawer(null)}
+        />
+      ) : null}
+
+      {bindCard ? (
+        <BindDialog card={bindCard} onClose={() => setBindCard(null)} />
       ) : null}
     </section>
   )
 }
 
 function DevelopingCard({ job }) {
+  const ar = JOB_ASPECT_AR[job.aspect] ?? 1.777
   return (
-    <figure className="ws-lib-card is-dev" style={{ '--ar': job.aspectRatio || 2.35 }}>
+    <figure className="ws-lib-card is-dev" style={{ '--ar': ar }} aria-busy="true">
       <div className="ws-lib-mat">
         <div className="ws-lib-plate is-developing">
           <div className="ws-lib-dev-label">
             <b>显影中</b>
-            <span>{job.progress || '正在生成…'}</span>
+            <span>{job.done ?? 0} / {job.count ?? 1} 张</span>
           </div>
           <div className="ws-lib-dev-bar" />
         </div>
@@ -425,7 +561,7 @@ function DevelopingCard({ job }) {
         <span className="ws-lib-cap-k">素材</span>
         <span className="ws-lib-cap-no">№ —</span>
         <span className="ws-lib-cap-t">{job.prompt ? `“${job.prompt.slice(0, 22)}”` : '新图生成中'}</span>
-        <span className="ws-lib-cap-d">文生图 · 生成后放进散页</span>
+        <span className="ws-lib-cap-d">{job.kind === 'img2img' ? '图生图' : '文生图'} · 生成后放进散页</span>
       </figcaption>
     </figure>
   )
@@ -436,6 +572,7 @@ function LibrarySection({
   collapsed, onToggleCollapsed, onOnlyAssets,
   globalHistoryOpen, historyOpen, onToggleHistory,
   catalogNos, brokenKeys, onMarkBroken, onPreview,
+  onImg2Img, onBind, onDelete,
 }) {
   const isArticle = !isLoose && !isFlat
   const breakdown = React.useMemo(() => {
@@ -497,6 +634,9 @@ function LibrarySection({
               broken={Boolean(card.lead.broken) || brokenKeys.has(card.lead.key)}
               onMarkBroken={onMarkBroken}
               onPreview={onPreview}
+              onImg2Img={onImg2Img}
+              onBind={onBind}
+              onDelete={onDelete}
               showArticleTitle={isFlat}
             />
           ))}
@@ -528,10 +668,11 @@ function LibrarySection({
   )
 }
 
-function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, showArticleTitle }) {
+function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, onImg2Img, onBind, onDelete, showArticleTitle }) {
   const [ar, setAr] = React.useState(() => initialAspect(card))
   const kind = cardKind(card)
   const lead = card.lead
+  const isAsset = lead.kind === 'asset'
   const isRemoteBody = kind === 'body' && /^https?:/.test(lead.url)
   const versionCount = card.versions.length
   const stackClass = versionCount >= 3 ? ' is-stack is-deep' : versionCount >= 2 ? ' is-stack' : ''
@@ -596,14 +737,15 @@ function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, showArt
             {card.inUse ? <span className="ws-lib-chip is-live" title="文章正在使用">在用</span> : null}
             {versionCount > 1 ? <span className="ws-lib-chip is-ver">v{versionCount}<em>/{versionCount}</em></span> : null}
             <div className="ws-lib-ops" onClick={event => event.stopPropagation()}>
-              {card.articleId ? (
-                <button type="button" className="is-pri" onClick={jump}>去稿面</button>
+              {isAsset ? (
+                <button type="button" className="is-pri" onClick={() => onBind(card)}>绑定</button>
               ) : null}
+              <button type="button" onClick={() => onImg2Img(lead)}>图生图</button>
               {!isRemoteBody ? (
                 <a className="ws-lib-op-link" href={apiUrl(`${lead.url}${lead.url.includes('?') ? '&' : '?'}download=1`)} download>下载</a>
               ) : null}
-              {lead.prompt ? (
-                <button type="button" onClick={() => copyText(lead.prompt, '已复制提示词')}>复制提示词</button>
+              {isAsset ? (
+                <button type="button" onClick={() => onDelete(card)}>删除</button>
               ) : null}
             </div>
           </div>
@@ -624,9 +766,10 @@ function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, showArt
   )
 }
 
-function LibraryLightbox({ card, catalogNo, onClose }) {
+function LibraryLightbox({ card, catalogNo, onClose, onImg2Img, onBind, onDelete }) {
   const kind = cardKind(card)
   const lead = card.lead
+  const isAsset = lead.kind === 'asset'
   const isRemoteBody = kind === 'body' && /^https?:/.test(lead.url)
   const title = cardTitle(card)
   const dialogRef = React.useRef(null)
@@ -700,13 +843,16 @@ function LibraryLightbox({ card, catalogNo, onClose }) {
             {catalogNo ? <span className="ws-lib-cap-no">№ {catalogNo}</span> : null}
           </div>
           <div className="ws-lib-lb-actions">
+            {isAsset ? <button type="button" className="ws-lib-btn is-dark" onClick={() => onBind(card)}>绑定</button> : null}
+            <button type="button" className="ws-lib-btn is-line" onClick={() => onImg2Img(lead)}>图生图</button>
             {card.articleId ? <button type="button" className="ws-lib-btn is-line" onClick={jump}>去稿面</button> : null}
             {!isRemoteBody ? (
               <a className="ws-lib-btn is-line" href={apiUrl(`${lead.url}${lead.url.includes('?') ? '&' : '?'}download=1`)} download>下载原图</a>
             ) : null}
             {lead.prompt ? (
-              <button type="button" className="ws-lib-btn is-dark" onClick={() => copyText(lead.prompt, '已复制提示词')}>复制提示词</button>
+              <button type="button" className="ws-lib-btn is-line" onClick={() => copyText(lead.prompt, '已复制提示词')}>复制提示词</button>
             ) : null}
+            {isAsset ? <button type="button" className="ws-lib-btn is-line" onClick={() => onDelete(card)}>删除</button> : null}
             <button type="button" className="ws-lib-lb-close" aria-label="关闭预览" onClick={onClose}>×</button>
           </div>
         </header>

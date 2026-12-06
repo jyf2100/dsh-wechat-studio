@@ -723,11 +723,26 @@ export async function libraryPost(path, body = {}) {
 
 export async function uploadLibraryImage(blob, params = {}) {
   const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value != null && value !== ''))
-  const library = await request(`library/upload?${query}`, {
-    method: 'POST', headers: { 'content-type': blob.type || 'image/png' }, body: blob,
-  })
-  setState({ library })
-  return library
+  try {
+    const library = await request(`library/upload?${query}`, {
+      method: 'POST', headers: { 'content-type': blob.type || 'image/png' }, body: blob,
+    })
+    setState({ library })
+    return library
+  } catch (err) {
+    toast(err.message, true)
+    return null
+  }
+}
+
+export async function requestLibraryBlocks(articleId) {
+  try {
+    const { blocks } = await request(`library/blocks?${new URLSearchParams({ id: articleId })}`)
+    return Array.isArray(blocks) ? blocks : []
+  } catch (err) {
+    toast(err.message, true)
+    return []
+  }
 }
 
 export async function uploadPortrait(file) {
