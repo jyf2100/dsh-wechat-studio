@@ -7,7 +7,7 @@ import { GenerateDrawer } from './library-generate.jsx'
 import { buildLibrarySections, cardKind, groupByChain, KIND_LABELS, LIBRARY_FILTERS } from './library-model.js'
 import { openArticleInPaper } from './prep-shared.jsx'
 import { apiUrl } from './runtime.js'
-import { confirmAction, copyText, libraryPost, loadInlineStyles, loadLibrary, setState, toast, uploadLibraryImage, useStudio } from './state.js'
+import { confirmAction, copyText, libraryPost, loadInlineStyles, loadLibrary, requestLibraryJobMask, setState, toast, uploadLibraryImage, useStudio } from './state.js'
 
 const ZH_DIGITS = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九']
 const ZH_DAYS = ['日', '一', '二', '三', '四', '五', '六']
@@ -33,7 +33,7 @@ function chineseDateLabel(date = new Date()) {
   const m = date.getMonth() + 1
   const d = date.getDate()
   const w = ZH_DAYS[date.getDay()]
-  return `${zhNumber(m)}月${zhNumber(d)}日　星期${w}`
+  return `${m} 月 ${d} 日 · 星期${w}`
 }
 
 function shortDate(iso) {
@@ -89,6 +89,8 @@ function cardDescriptor(card, broken) {
   }
   const parts = []
   if (lead.origin === 'refine') parts.push('精修版')
+  else if (lead.origin === 'inpaint') parts.push('局部重绘')
+  else if (lead.origin === 'rewrite') parts.push('整图改写')
   else if (lead.origin === 'img2img') parts.push('图生图')
   else if (lead.origin === 'upload') parts.push('上传')
   else if (lead.origin === 'generate') parts.push('文生图')
@@ -124,6 +126,7 @@ export function LibraryView() {
   const [drawer, setDrawer] = React.useState(null)
   const [bindCard, setBindCard] = React.useState(null)
   const [canvasCard, setCanvasCard] = React.useState(null)
+  const [canvasEdit, setCanvasEdit] = React.useState(null)
   const [dragOver, setDragOver] = React.useState(false)
   const searchRef = React.useRef(null)
   const uploadInputRef = React.useRef(null)
@@ -271,6 +274,37 @@ export function LibraryView() {
       return false
     }) ?? null
   }
+  const retryJob = async job => {
+    if (job.kind === 'inpaint' || job.kind === 'rewrite') {
+      const refItem = findRefItem(job.referenceRef)
+      const targetCard = refItem ? groupByChain(library.items).find(card => card.chainKey === refItem.chainKey) ?? null : null
+      if (!targetCard) {
+        toast('原图已不存在，无法重试。', true)
+        return
+      }
+      let mask = null
+      if (job.kind === 'inpaint' && job.hasMask) {
+        mask = await requestLibraryJobMask(job.id)
+        if (!mask) return
+      }
+      setCanvasEdit({
+        mode: job.kind,
+        instruction: job.prompt || '',
+        assetId: job.referenceRef?.kind === 'asset' ? job.referenceRef.assetId : null,
+        mask,
+      })
+      setCanvasCard(targetCard)
+      return
+    }
+    setDrawer({
+      reference: findRefItem(job.referenceRef),
+      initialPrompt: job.prompt || '',
+      initialAspect: job.aspect || 'inline',
+      initialCount: job.count || 1,
+      initialStyleId: job.styleId || '',
+      initialBindTo: job.bindTo || null,
+    })
+  }
   let articleOrdinal = 0
 
   return (
@@ -388,22 +422,12 @@ export function LibraryView() {
           <div className="ws-lib-failed-jobs" role="alert">
             {failedJobs.map(job => {
               const bindOnly = Boolean(job.bindErrors?.length) && !job.errors?.length
+              const failPrefix = job.kind === 'inpaint' ? '局部重绘未完成' : job.kind === 'rewrite' ? '整图改写未完成' : '生图未完成'
               return (
                 <div key={job.id} className="ws-lib-failed-row">
-                  <span>{bindOnly ? `生图已入库，但绑定失败：${job.bindErrors[0]}` : `生图未完成：${job.errors?.[0] || job.bindErrors?.[0] || '请重试'}`}</span>
+                  <span>{bindOnly ? `生图已入库，但绑定失败：${job.bindErrors[0]}` : `${failPrefix}：${job.errors?.[0] || job.bindErrors?.[0] || '请重试'}`}</span>
                   {!bindOnly ? (
-                    <button
-                      type="button"
-                      className="ws-lib-ulink"
-                      onClick={() => setDrawer({
-                        reference: findRefItem(job.referenceRef),
-                        initialPrompt: job.prompt || '',
-                        initialAspect: job.aspect || 'inline',
-                        initialCount: job.count || 1,
-                        initialStyleId: job.styleId || '',
-                        initialBindTo: job.bindTo || null,
-                      })}
-                    >
+                    <button type="button" className="ws-lib-ulink" onClick={() => retryJob(job)}>
                       重试
                     </button>
                   ) : null}
@@ -520,7 +544,7 @@ export function LibraryView() {
                   brokenKeys={brokenKeys}
                   onMarkBroken={markBroken}
                   onPreview={setLightbox}
-                  onRefine={setCanvasCard}
+                  onRefine={card => { setCanvasEdit(null); setCanvasCard(card) }}
                   onImg2Img={lead => setDrawer({ reference: lead })}
                   onBind={setBindCard}
                   onDelete={handleDeleteAsset}
@@ -542,7 +566,7 @@ export function LibraryView() {
           card={lightbox}
           catalogNo={stats.catalogNos.get(lightbox.chainKey)}
           onClose={() => setLightbox(null)}
-          onRefine={card => { setLightbox(null); setCanvasCard(card) }}
+          onRefine={card => { setLightbox(null); setCanvasEdit(null); setCanvasCard(card) }}
           onImg2Img={lead => { setLightbox(null); setDrawer({ reference: lead }) }}
           onBind={card => { setLightbox(null); setBindCard(card) }}
           onDelete={handleDeleteAsset}
@@ -567,7 +591,7 @@ export function LibraryView() {
       ) : null}
 
       {canvasCard ? (
-        <ImageCanvas card={canvasCard} onClose={() => setCanvasCard(null)} />
+        <ImageCanvas card={canvasCard} initialEdit={canvasEdit} onClose={() => { setCanvasCard(null); setCanvasEdit(null) }} />
       ) : null}
     </section>
   )
@@ -575,22 +599,39 @@ export function LibraryView() {
 
 function DevelopingCard({ job }) {
   const ar = JOB_ASPECT_AR[job.aspect] ?? 1.777
+  const isEdit = job.kind === 'inpaint' || job.kind === 'rewrite'
+  const kindLabel = job.kind === 'inpaint'
+    ? '局部重绘'
+    : job.kind === 'rewrite'
+      ? '整图改写'
+      : job.kind === 'img2img'
+        ? '图生图'
+        : '文生图'
+  const destLabel = isEdit
+    ? '生成后放进原版本链'
+    : job.bindTo?.target === 'cover'
+      ? '生成后加入封面候选'
+      : job.bindTo?.target === 'inline'
+        ? '生成后挂入正文插图'
+        : job.bindTo?.target === 'bag'
+          ? '生成后放入选题袋'
+          : '生成后放进散页'
   return (
     <figure className="ws-lib-card is-dev" style={{ '--ar': ar }} aria-busy="true">
       <div className="ws-lib-mat">
         <div className="ws-lib-plate is-developing">
           <div className="ws-lib-dev-label">
             <b>显影中</b>
-            <span>{job.done ?? 0} / {job.count ?? 1} 张</span>
+            <span>{isEdit ? `${kindLabel}中…` : `${job.done ?? 0} / ${job.count ?? 1} 张`}</span>
           </div>
           <div className="ws-lib-dev-bar" />
         </div>
       </div>
       <figcaption className="ws-lib-cap">
-        <span className="ws-lib-cap-k">素材</span>
+        <span className="ws-lib-cap-k">{isEdit ? kindLabel : '素材'}</span>
         <span className="ws-lib-cap-no">№ —</span>
-        <span className="ws-lib-cap-t">{job.prompt ? `“${job.prompt.slice(0, 22)}”` : '新图生成中'}</span>
-        <span className="ws-lib-cap-d">{job.kind === 'img2img' ? '图生图' : '文生图'} · 生成后放进散页</span>
+        <span className="ws-lib-cap-t">{job.prompt ? `“${job.prompt.slice(0, 22)}”` : (isEdit ? `${kindLabel}中` : '新图生成中')}</span>
+        <span className="ws-lib-cap-d">{kindLabel} · {destLabel}</span>
       </figcaption>
     </figure>
   )

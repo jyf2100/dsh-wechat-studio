@@ -61,28 +61,37 @@ function resolveInitialAsset(card) {
   return best
 }
 
-export function ImageCanvas({ card, onClose }) {
+export function ImageCanvas({ card, initialEdit = null, onClose }) {
   const library = useStudio(s => s.library)
   const cloudinaryReady = Boolean(useStudio(s => s.data?.cloudinaryReady))
   const confirmOpen = Boolean(useStudio(s => s.confirmDialog))
-  const initialAsset = React.useMemo(() => resolveInitialAsset(card), [card])
+  const initialAsset = React.useMemo(() => {
+    if (initialEdit?.assetId) {
+      const matched = (card.versions ?? []).find(item => item.kind === 'asset' && item.ref?.assetId === initialEdit.assetId)
+      if (matched) return matched
+      return { kind: 'asset', ref: { kind: 'asset', assetId: initialEdit.assetId }, baseAssetId: initialEdit.assetId, annotations: [] }
+    }
+    return resolveInitialAsset(card)
+  }, [card, initialEdit])
   const [assetId, setAssetId] = React.useState(initialAsset ? initialAsset.ref.assetId : null)
   const [baseAssetId, setBaseAssetId] = React.useState(initialAsset ? (initialAsset.baseAssetId || initialAsset.ref.assetId) : null)
   const [image, setImage] = React.useState(null)
   const [loading, setLoading] = React.useState(true)
   const [tool, setTool] = React.useState('rect')
   const [state, dispatch] = React.useReducer(canvasReducer, null)
-  const [tab, setTab] = React.useState('annotate')
+  const [tab, setTab] = React.useState(initialEdit?.mode === 'inpaint' || initialEdit?.mode === 'rewrite' ? initialEdit.mode : 'annotate')
   const [saving, setSaving] = React.useState(false)
   const [applyingId, setApplyingId] = React.useState(null)
   const [textDraft, setTextDraft] = React.useState(null)
 
   // Phase 4: AI 局部重绘 / 整图改写 / 对比状态
   const [strokes, setStrokes] = React.useState([])
+  const [restoredMask, setRestoredMask] = React.useState(initialEdit?.mode === 'inpaint' ? (initialEdit.mask || null) : null)
+  const [restoredMaskImg, setRestoredMaskImg] = React.useState(null)
   const [maskMode, setMaskMode] = React.useState('brush')
   const [brushScale, setBrushScale] = React.useState(1)
-  const [instruction, setInstruction] = React.useState('')
-  const [activeJobId, setActiveJobId] = React.useState(null)
+  const [instruction, setInstruction] = React.useState(initialEdit?.instruction || '')
+  const [activeJobMeta, setActiveJobMeta] = React.useState(null)
   const [submittingEdit, setSubmittingEdit] = React.useState(false)
   const [compare, setCompare] = React.useState(null)
 
@@ -101,8 +110,8 @@ export function ImageCanvas({ card, onClose }) {
   }, [library, card])
 
   const activeJob = React.useMemo(
-    () => (activeJobId ? (library?.jobs ?? []).find(job => job.id === activeJobId) ?? null : null),
-    [library, activeJobId],
+    () => (activeJobMeta?.id ? (library?.jobs ?? []).find(job => job.id === activeJobMeta.id) ?? null : null),
+    [library, activeJobMeta],
   )
 
   const canApplyChain = !String(card.chainKey).startsWith('asset:')
@@ -161,26 +170,41 @@ export function ImageCanvas({ card, onClose }) {
     return () => { alive = false }
   }, [])
 
-  // 监听 AI 编辑任务完成 -> 自动打开对比视图
+  // 监听 AI 编辑任务完成 -> 自动打开对比视图（固定使用提交时的源版本作为修改前）
   React.useEffect(() => {
     if (!activeJob || activeJob.status === 'running') return
     if (activeJob.status === 'succeeded' && activeJob.assetIds?.[0]) {
       const nextId = activeJob.assetIds[0]
+      const beforeAssetId = activeJobMeta?.sourceAssetId || activeJob.referenceRef?.assetId || assetId
       setCompare({
-        beforeUrl: apiUrl(`wechat-studio/library/file?id=${assetId}`),
+        beforeUrl: apiUrl(`wechat-studio/library/file?id=${beforeAssetId}`),
         afterUrl: apiUrl(`wechat-studio/library/file?id=${nextId}`),
         afterAssetId: nextId,
         position: 50,
       })
       setStrokes([])
+      setRestoredMask(null)
       setInstruction('')
-      setActiveJobId(null)
+      setActiveJobMeta(null)
       toast(activeJob.kind === 'inpaint' ? '局部重绘完成' : '整图改写完成')
     } else if (activeJob.status === 'failed') {
       toast(activeJob.errors?.[0] || 'AI 编辑失败，请重试。', true)
-      setActiveJobId(null)
+      setActiveJobMeta(null)
     }
-  }, [activeJob, assetId])
+  }, [activeJob, activeJobMeta, assetId])
+
+  React.useEffect(() => {
+    if (!restoredMask) {
+      setRestoredMaskImg(null)
+      return
+    }
+    let alive = true
+    const img = new Image()
+    img.decoding = 'async'
+    img.src = restoredMask
+    img.decode().then(() => { if (alive) setRestoredMaskImg(img) }).catch(() => { if (alive) setRestoredMaskImg(null) })
+    return () => { alive = false }
+  }, [restoredMask])
 
   React.useEffect(() => {
     const canvas = overlayRef.current
@@ -197,8 +221,19 @@ export function ImageCanvas({ card, onClose }) {
     if (!canvas || !state) return
     const ctx = canvas.getContext('2d')
     ctx.clearRect(0, 0, canvas.width, canvas.height)
+    if (restoredMaskImg) {
+      const tint = document.createElement('canvas')
+      tint.width = canvas.width
+      tint.height = canvas.height
+      const tctx = tint.getContext('2d')
+      tctx.drawImage(restoredMaskImg, 0, 0, canvas.width, canvas.height)
+      tctx.globalCompositeOperation = 'source-in'
+      tctx.fillStyle = 'rgba(201, 100, 62, 0.42)'
+      tctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(tint, 0, 0)
+    }
     if (strokes.length) paintStrokes(ctx, strokes, 'rgba(201, 100, 62, 0.42)')
-  }, [strokes, state, tab])
+  }, [strokes, restoredMaskImg, state, tab])
 
   React.useEffect(() => {
     if (textDraft) textInputRef.current?.focus({ preventScroll: true })
@@ -423,32 +458,57 @@ export function ImageCanvas({ card, onClose }) {
     }
   }
 
+  const buildInpaintMask = async () => {
+    if (restoredMask && !strokes.length) return restoredMask
+    if (restoredMask && strokes.length) {
+      let img = restoredMaskImg
+      if (!img) {
+        img = new Image()
+        img.decoding = 'async'
+        img.src = restoredMask
+        await img.decode()
+      }
+      const canvas = document.createElement('canvas')
+      canvas.width = state.width
+      canvas.height = state.height
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img, 0, 0, state.width, state.height)
+      paintStrokes(ctx, strokes, '#ffffff')
+      return canvas.toDataURL('image/png')
+    }
+    return maskDataUrl(state.width, state.height, strokes)
+  }
+
   const submitEdit = async event => {
     event.preventDefault()
     if (!assetId || !state || !instruction.trim() || submittingEdit || activeJob) return
-    if (tab === 'inpaint' && !strokes.length) return
+    if (tab === 'inpaint' && !strokes.length && !restoredMask) return
     setSubmittingEdit(true)
+    const submittedAssetId = assetId
     try {
       const payload = {
-        ref: { kind: 'asset', assetId },
+        ref: { kind: 'asset', assetId: submittedAssetId },
         mode: tab,
         instruction: instruction.trim(),
-        ...(tab === 'inpaint' ? { mask: maskDataUrl(state.width, state.height, strokes) } : {}),
+        ...(tab === 'inpaint' ? { mask: await buildInpaintMask() } : {}),
       }
       const res = await libraryPost('library/edit', payload)
-      if (res?.jobId) setActiveJobId(res.jobId)
+      if (res?.jobId) setActiveJobMeta({ id: res.jobId, sourceAssetId: submittedAssetId })
+    } catch (err) {
+      toast(err.message, true)
     } finally {
       setSubmittingEdit(false)
     }
   }
 
   const switchVersion = async item => {
-    if (item.kind !== 'asset') return
+    if (item.kind !== 'asset' || isDeveloping || submittingEdit) return
     const id = item.ref.assetId
     if (id === assetId && !compare) return
     const nextBaseId = item.baseAssetId || id
     setCompare(null)
     setStrokes([])
+    setRestoredMask(null)
     setAssetId(id)
     setBaseAssetId(nextBaseId)
     setTextDraft(null)
@@ -497,6 +557,7 @@ export function ImageCanvas({ card, onClose }) {
   const ar = state ? state.width / state.height : 1.6
   const kindLabel = KIND_LABELS[cardKind(card)] || '图片'
   const isDeveloping = Boolean(activeJob && activeJob.status === 'running')
+  const hasMask = Boolean(strokes.length || restoredMask)
 
   return (
     <div ref={rootRef} tabIndex={-1} className="ws-canvas" role="dialog" aria-modal="true" aria-label="画布精修">
@@ -589,7 +650,7 @@ export function ImageCanvas({ card, onClose }) {
                 className="ws-canvas-brush-range"
               />
             </label>
-            <button type="button" className="ws-canvas-tool" disabled={!strokes.length} onClick={() => setStrokes([])}>
+            <button type="button" className="ws-canvas-tool" disabled={!hasMask} onClick={() => { setStrokes([]); setRestoredMask(null) }}>
               <span>清空</span>
             </button>
           </>
@@ -714,7 +775,7 @@ export function ImageCanvas({ card, onClose }) {
                 {tab === 'annotate'
                   ? (state.layers.length ? `已添加 ${state.layers.length} 个标注 · Delete 删除选中` : '拖拽框选、点按编号，存为新版本不改原图')
                   : tab === 'inpaint'
-                    ? (strokes.length ? `已涂抹 ${strokes.length} 笔 · [ / ] 调笔刷大小` : '在画面上涂出要改的区域，区域外像素保持原样')
+                    ? (hasMask ? `${strokes.length ? `已涂抹 ${strokes.length} 笔` : '已恢复上次涂抹区域'} · [ / ] 调笔刷大小` : '在画面上涂出要改的区域，区域外像素保持原样')
                     : '保持构图与比例，在右侧写整体改法'}
               </span>
             </div>
@@ -727,7 +788,7 @@ export function ImageCanvas({ card, onClose }) {
           <form className="ws-canvas-ai" onSubmit={submitEdit}>
             <div className="ws-canvas-rail-head">
               <h3>{tab === 'inpaint' ? '局部重绘' : '整图改写'}</h3>
-              <span>{tab === 'inpaint' ? (strokes.length ? '已选区域' : '未涂抹') : '整图'}</span>
+              <span>{tab === 'inpaint' ? (hasMask ? '已选区域' : '未涂抹') : '整图'}</span>
             </div>
             <div className="ws-canvas-ai-body">
               <textarea
@@ -749,7 +810,7 @@ export function ImageCanvas({ card, onClose }) {
               <button
                 type="submit"
                 className="ws-lib-btn is-dark ws-canvas-ai-submit"
-                disabled={!instruction.trim() || (tab === 'inpaint' && !strokes.length) || submittingEdit || isDeveloping}
+                disabled={!instruction.trim() || (tab === 'inpaint' && !hasMask) || submittingEdit || isDeveloping}
               >
                 {submittingEdit || isDeveloping
                   ? '显影中…'
@@ -769,7 +830,7 @@ export function ImageCanvas({ card, onClose }) {
             const isCurrent = isAsset && item.ref.assetId === assetId
             return (
               <li key={item.key} className={`ws-canvas-ver${isCurrent ? ' is-on' : ''}`}>
-                <button type="button" className="ws-canvas-ver-pick" disabled={!isAsset} onClick={() => switchVersion(item)}>
+                <button type="button" className="ws-canvas-ver-pick" disabled={!isAsset || isDeveloping || submittingEdit} onClick={() => switchVersion(item)}>
                   <img src={apiUrl(item.url)} alt="" loading="lazy" />
                   <div className="ws-canvas-ver-meta">
                     <b>v{index + 1} · {item.origin ? (ORIGIN_LABELS[item.origin] || item.origin) : KIND_LABELS[item.kind]}</b>

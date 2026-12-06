@@ -122,11 +122,91 @@ function boxBlur(mask, w, h, r, passes = 2) {
   return a
 }
 
-// 羽化只向内收：结果乘回硬 mask，保证涂抹区域以外的像素一个都不变。
+// 羽化只向内收：结果严格限制在硬 mask 内，保证涂抹区域以外的像素一个都不变。
+// 用距离变换 + 沿梯度下传的局部最大厚度做归一化，既保留宽区域的平滑羽化，又保证细线/小字等窄区域不会被归零。
 export function featherMask(hard, w, h, radius) {
   if (radius <= 0) return Float32Array.from(hard)
-  const soft = boxBlur(hard, w, h, Math.max(1, Math.round(radius / 2)))
-  for (let i = 0; i < soft.length; i++) soft[i] = hard[i] ? Math.min(1, soft[i] * 2 - 1 > 0 ? soft[i] * 2 - 1 : 0.0001) : 0
+  const n = w * h
+  const dist = new Uint16Array(n)
+  for (let i = 0; i < n; i++) if (hard[i]) dist[i] = radius
+
+  // 1. 4-邻域距离变换（图像边缘视为 mask 内部延续，不强制衰减）
+  for (let y = 0; y < h; y++) {
+    const row = y * w
+    for (let x = 0; x < w; x++) {
+      const i = row + x
+      if (!hard[i]) continue
+      let d = dist[i]
+      if (y > 0) {
+        const up = dist[i - w] + 1
+        if (up < d) d = up
+      }
+      if (x > 0) {
+        const left = dist[i - 1] + 1
+        if (left < d) d = left
+      }
+      dist[i] = d
+    }
+  }
+  for (let y = h - 1; y >= 0; y--) {
+    const row = y * w
+    for (let x = w - 1; x >= 0; x--) {
+      const i = row + x
+      if (!hard[i]) continue
+      let d = dist[i]
+      if (y + 1 < h) {
+        const down = dist[i + w] + 1
+        if (down < d) d = down
+      }
+      if (x + 1 < w) {
+        const right = dist[i + 1] + 1
+        if (right < d) d = right
+      }
+      dist[i] = d
+    }
+  }
+
+  // 2. 沿 dist 严格递减方向传播局部最大厚度（覆盖 8-邻域以处理直角边角）
+  const scale = Uint16Array.from(dist)
+  for (let y = 0; y < h; y++) {
+    const row = y * w
+    for (let x = 0; x < w; x++) {
+      const i = row + x
+      const d = dist[i]
+      if (!d) continue
+      let s = scale[i]
+      if (x > 0 && dist[i - 1] > d && scale[i - 1] > s) s = scale[i - 1]
+      if (y > 0) {
+        const u = i - w
+        if (dist[u] > d && scale[u] > s) s = scale[u]
+        if (x > 0 && dist[u - 1] > d && scale[u - 1] > s) s = scale[u - 1]
+        if (x + 1 < w && dist[u + 1] > d && scale[u + 1] > s) s = scale[u + 1]
+      }
+      scale[i] = s
+    }
+  }
+  for (let y = h - 1; y >= 0; y--) {
+    const row = y * w
+    for (let x = w - 1; x >= 0; x--) {
+      const i = row + x
+      const d = dist[i]
+      if (!d) continue
+      let s = scale[i]
+      if (x + 1 < w && dist[i + 1] > d && scale[i + 1] > s) s = scale[i + 1]
+      if (y + 1 < h) {
+        const dn = i + w
+        if (dist[dn] > d && scale[dn] > s) s = scale[dn]
+        if (x + 1 < w && dist[dn + 1] > d && scale[dn + 1] > s) s = scale[dn + 1]
+        if (x > 0 && dist[dn - 1] > d && scale[dn - 1] > s) s = scale[dn - 1]
+      }
+      scale[i] = s
+    }
+  }
+
+  const soft = new Float32Array(n)
+  for (let i = 0; i < n; i++) {
+    if (dist[i]) soft[i] = Math.min(1, dist[i] / scale[i])
+  }
   return soft
 }
 

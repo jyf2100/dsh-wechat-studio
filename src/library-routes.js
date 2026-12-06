@@ -5,7 +5,7 @@ import { buildLibraryView, refKey } from './library-aggregate.js'
 import { addAssetRecord, assertAssetId, findAsset, LIBRARY_LIMITS, LIBRARY_MIME, libraryStoreFor, readLibraryFile, removeAssetRecord, removeLibraryFile, saveLibraryFile, setAssetAnnotations } from './image-library.js'
 import { applyAsset } from './library-apply.js'
 import { bindAsset, preflightBindTarget } from './library-bind.js'
-import { listLibraryJobs as jobsOf, startLibraryEdit, startLibraryGeneration, validateGenerateInput } from './library-jobs.js'
+import { getLibraryJobMask, listLibraryJobs as jobsOf, startLibraryEdit, startLibraryGeneration, validateGenerateInput } from './library-jobs.js'
 import { readRefImage } from './library-refs.js'
 
 export function isLibraryPath(path) {
@@ -74,6 +74,9 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
           taken: taken.has(block.id),
         })),
       })
+    }
+    if (path === 'library/job-mask') {
+      return helpers.json(res, 200, { mask: getLibraryJobMask(store, url.searchParams.get('id')) })
     }
     if (path === 'library/file') {
       const id = String(url.searchParams.get('id') ?? '').toLowerCase()

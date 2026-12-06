@@ -91,3 +91,31 @@ test('inpaintReference 在 mask 外围画出品红描边', () => {
   void compositeMasked
   void outlineMask
 })
+
+test('finishInpaint：2px 宽窄区域局部重绘有效写入且外部像素不变', () => {
+  const original = PNG.sync.write(solid(64, 64, [0, 0, 0]))
+  const generated = PNG.sync.write(solid(64, 64, [255, 255, 255]))
+  const out = decodeImage(finishInpaint(original, generated, maskPng(64, 64, { x: 31, y: 0, w: 2, h: 64 })))
+  for (const x of [31, 32]) {
+    const inside = (32 * 64 + x) * 4
+    assert.ok(out.data[inside] > 200, `窄条内部像素 (${x}, 32) 应被替换，实际为 ${out.data[inside]}`)
+  }
+  for (const x of [30, 33]) {
+    const outside = (32 * 64 + x) * 4
+    assert.deepEqual([...out.data.subarray(outside, outside + 3)], [0, 0, 0])
+  }
+})
+
+test('featherMask 同时包含宽区域与 2px 细线时，宽区域平滑羽化且细线不衰减归零', () => {
+  const data = Buffer.alloc(64 * 64 * 4)
+  for (let y = 10; y < 30; y++) for (let x = 10; x < 30; x++) data[(y * 64 + x) * 4 + 3] = 255
+  for (let y = 10; y < 50; y++) for (let x = 50; x < 52; x++) data[(y * 64 + x) * 4 + 3] = 255
+  const hard = hardMask(decodeImage(PNG.sync.write({ width: 64, height: 64, data })), 64, 64)
+  const soft = featherMask(hard, 64, 64, 6)
+  assert.ok(soft[10 * 64 + 10] > 0 && soft[10 * 64 + 10] < 1)
+  assert.ok(soft[20 * 64 + 20] > 0.99)
+  assert.ok(soft[30 * 64 + 50] > 0.99)
+  assert.ok(soft[30 * 64 + 51] > 0.99)
+  assert.equal(soft[30 * 64 + 49], 0)
+  assert.equal(soft[30 * 64 + 52], 0)
+})

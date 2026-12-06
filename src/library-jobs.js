@@ -46,7 +46,18 @@ export function listLibraryJobs(store) {
   const jobs = table(store)
   const now = Date.now()
   for (const [id, job] of jobs) if (job.finishedAt && now - job.finishedAt > KEEP_FINISHED_MS) jobs.delete(id)
-  return [...jobs.values()].map(({ finishedAt, ...job }) => job).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  return [...jobs.values()]
+    .map(({ finishedAt, mask, ...job }) => ({ ...job, hasMask: Boolean(mask) }))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+export function getLibraryJobMask(store, jobId) {
+  const jobs = table(store)
+  const now = Date.now()
+  for (const [id, job] of jobs) if (job.finishedAt && now - job.finishedAt > KEEP_FINISHED_MS) jobs.delete(id)
+  const job = jobs.get(String(jobId ?? ''))
+  if (!job?.mask) throw Object.assign(new Error('未找到对应的涂抹区域，可能已过期。'), { status: 404 })
+  return job.mask
 }
 
 export async function resolveImageProvider(root) {
@@ -196,6 +207,8 @@ export async function startLibraryEdit(deps, body) {
   const reference = body.mode === 'inpaint' ? ops.inpaintReference(original, mask) : original
   const job = {
     id: randomUUID(), kind: body.mode, status: 'running', prompt: instruction, aspect: nearestAspect(width, height),
+    referenceRef: body.ref ?? null,
+    mask: body.mode === 'inpaint' ? String(body.mask) : null,
     count: 1, done: 0, assetIds: [], errors: [], bindErrors: [], createdAt: new Date().toISOString(),
   }
   const lease = acquireJobLeaseSync(store.root, 'library', `edit-${job.id.slice(0, 8)}`, {
@@ -227,6 +240,7 @@ export async function startLibraryEdit(deps, body) {
   }
   run().finally(() => {
     job.status = job.assetIds.length ? 'succeeded' : 'failed'
+    if (job.status === 'succeeded') job.mask = null
     job.finishedAt = Date.now()
     lease.release()
   })

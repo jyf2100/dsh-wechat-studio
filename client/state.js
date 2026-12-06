@@ -745,6 +745,16 @@ export async function requestLibraryBlocks(articleId) {
   }
 }
 
+export async function requestLibraryJobMask(jobId) {
+  try {
+    const { mask } = await request(`library/job-mask?${new URLSearchParams({ id: jobId })}`)
+    return typeof mask === 'string' && mask ? mask : null
+  } catch (err) {
+    toast(err.message, true)
+    return null
+  }
+}
+
 export async function uploadPortrait(file) {
   const { url } = await request('settings/portrait', {
     method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file,
