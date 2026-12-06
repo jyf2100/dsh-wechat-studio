@@ -57,6 +57,22 @@ test('正文图收录远程链接；已插入正文的插图不重复算作正�
   assert.equal(items.find(item => item.kind === 'inline').inUse, true)
 })
 
+test('同一插图 URL 在其他段落复用时仍收录为正文图', () => {
+  const article = sample()
+  const url = 'https://res.cloudinary.com/demo/inline.png'
+  article.inlineDiagrams[0].publicUrl = url
+  article.blocks.splice(1, 0, { id: 'b_inserted', text: `![概念图](${url})`, check: null })
+  article.inlineDiagrams[0].insertedBlockId = 'b_inserted'
+  article.blocks.push({ id: 'b_reused', text: `![复用概念图](${url})`, check: null })
+  const items = collectArticleImages(article)
+  const inline = items.filter(item => item.kind === 'inline')
+  const body = items.filter(item => item.kind === 'body')
+  assert.equal(inline.length, 1)
+  assert.equal(inline[0].inUse, true)
+  assert.equal(body.length, 2)
+  assert.ok(body.some(item => item.ref.blockId === 'b_reused' && item.url === url))
+})
+
 test('归档稿件不进入图库', () => {
   const article = sample()
   article.archivedAt = '2026-12-01T00:00:00.000Z'

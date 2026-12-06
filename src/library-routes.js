@@ -13,7 +13,7 @@ export async function libraryView(deps) {
     articles: state.articles,
     assets: library.assets,
     jobs: listLibraryJobs(deps.store),
-    problems: deps.store.problems.length,
+    problems: deps.store.failedArticleIds?.size ?? 0,
   })
 }
 

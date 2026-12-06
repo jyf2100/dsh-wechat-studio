@@ -54,7 +54,7 @@ test('展开历史后显示全部封面', () => {
 test('类型筛选与平铺', () => {
   const covers = buildLibrarySections(items, { kind: 'cover', query: '', layout: 'flat', historyOpen: new Set() })
   assert.equal(covers.length, 1)
-  assert.deepEqual(covers[0].cards.map(card => card.chainKey), ['cover:a1:c2', 'cover:a1:c3', 'cover:a1:c1'])
+  assert.deepEqual(covers[0].cards.map(card => card.chainKey), ['cover:a1:c3', 'cover:a1:c2', 'cover:a1:c1'])
 })
 
 test('没有结果时返回空数组', () => {

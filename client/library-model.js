@@ -50,8 +50,7 @@ export function buildLibrarySections(items, { kind = 'all', query = '', layout =
     .filter(card => kind === 'all' || cardKind(card) === kind)
     .filter(card => matchesQuery(card, query))
   if (!cards.length) return []
-  const latestAt = card => String(card.versions[card.versions.length - 1]?.createdAt ?? card.lead.createdAt ?? '')
-  const newestFirst = (a, b) => latestAt(b).localeCompare(latestAt(a))
+  const newestFirst = (a, b) => String(b.lead.createdAt ?? '').localeCompare(String(a.lead.createdAt ?? ''))
   if (layout === 'flat') return [{ id: 'flat', title: '', cards: [...cards].sort(newestFirst), hiddenCovers: 0 }]
   const sections = []
   const free = cards.filter(card => !card.articleId).sort(newestFirst)

@@ -129,6 +129,7 @@ export class Store {
     this.writing = 0
     this.loading = null
     this.problems = []
+    this.failedArticleIds = new Set()
     this.written = new Map() // id -> { articleHash, historyHash }
     this.writtenIndex = null
   }
@@ -205,6 +206,7 @@ export class Store {
       const body = await readJsonSafe(join(base, 'article.json'))
       if (body.status === 'missing') continue
       if (body.status === 'corrupt') {
+        this.failedArticleIds.add(id)
         this.problems.push({ id, message: `稿件 ${id} 已损坏，已改名保留，未加载` })
         continue
       }
@@ -222,6 +224,7 @@ export class Store {
         history: Array.isArray(history.value) ? history.value : [],
         ...(Array.isArray(xhsRuns.value) && xhsRuns.value.length > 0 ? { xhsRuns: xhsRuns.value } : {}),
       }
+      this.failedArticleIds.delete(id)
       articles.push(article)
       const { articleHash, historyHash, xhsRunsHash } = this.hashes(article)
       this.written.set(id, { articleHash, historyHash, xhsRunsHash })

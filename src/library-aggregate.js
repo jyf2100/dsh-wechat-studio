@@ -54,11 +54,11 @@ export function collectArticleImages(article) {
       })
     }
   }
-  const insertedUrls = new Set()
+  const insertedBlockUrls = new Set()
   for (const diagram of article.inlineDiagrams ?? []) {
     if (!diagram?.assetId || diagram.status === 'ignored') continue
     const inserted = Boolean(diagram.publicUrl) && article.blocks.some(block => block.id === diagram.insertedBlockId && block.text.includes(diagram.publicUrl))
-    if (inserted) insertedUrls.add(diagram.publicUrl)
+    if (inserted) insertedBlockUrls.add(`${diagram.insertedBlockId}\0${diagram.publicUrl}`)
     const anchor = article.blocks.find(block => block.id === diagram.anchorId)
     const ref = { kind: 'inline', articleId: article.id, diagramId: diagram.id, assetId: diagram.assetId }
     items.push({
@@ -72,7 +72,7 @@ export function collectArticleImages(article) {
   }
   for (const block of article.blocks ?? []) {
     markdownImageDestinations(block.text).forEach(({ src, caption }, index) => {
-      if (insertedUrls.has(src)) return
+      if (insertedBlockUrls.has(`${block.id}\0${src}`)) return
       const ref = { kind: 'body', articleId: article.id, blockId: block.id, index, src }
       const url = bodyImageUrl(src)
       items.push({

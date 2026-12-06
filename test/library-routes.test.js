@@ -54,3 +54,46 @@ test('GET library/file 拒绝非法 ID', async () => {
   assert.equal(status, 400)
   assert.match(body.error, /无效的素材/)
 })
+
+test('failedArticles 只统计未加载的损坏稿件，不把历史恢复等非加载问题算进去', async () => {
+  const { mkdirSync, writeFileSync } = await import('node:fs')
+  const { store, article, request } = await setupLibrary()
+  // 模拟改稿历史损坏（文章本身正常加载）以及一篇真正损坏未加载的稿件
+  writeFileSync(join(store.dir, article.id, 'history.json'), '{bad json')
+  const badId = 'corrupt-article-1'
+  mkdirSync(join(store.dir, badId), { recursive: true })
+  writeFileSync(join(store.dir, badId, 'article.json'), '{bad json')
+  // 重新打开 Store 触发磁盘加载
+  const reloaded = new Store(store.root)
+  const deps = { ctx: { get: () => null }, store: reloaded, pipeline: { job: () => null }, fetchImpl: async () => { throw new Error('unexpected') } }
+  const req = { url: '/wechat-studio/library', method: 'GET', headers: {}, async *[Symbol.asyncIterator]() {} }
+  let body
+  let status = 200
+  await route(deps, req, {
+    headers: {},
+    set statusCode(v) { status = v },
+    get statusCode() { return status },
+    setHeader(k, v) { this.headers[k] = v },
+    end(v) { body = JSON.parse(v) },
+  })
+  assert.equal(status, 200)
+  assert.equal(reloaded.problems.length, 2)
+  assert.equal(body.failedArticles, 1)
+
+  // 仅有历史损坏（无未加载稿件）时 failedArticles 为 0
+  const cleanRoot = mkdtempSync(join(tmpdir(), 'ws-library-hist-'))
+  const s2 = new Store(cleanRoot)
+  await s2.update(state => { state.articles.push(article); state.currentId = article.id })
+  writeFileSync(join(s2.dir, article.id, 'history.json'), '{bad json')
+  const r2 = new Store(cleanRoot)
+  let body2
+  await route({ ctx: { get: () => null }, store: r2, pipeline: { job: () => null } }, req, {
+    headers: {},
+    set statusCode(_) {},
+    setHeader(k, v) { this.headers[k] = v },
+    end(v) { body2 = JSON.parse(v) },
+  })
+  assert.equal(r2.problems.length, 1)
+  assert.equal(body2.failedArticles, 0)
+  void request
+})
