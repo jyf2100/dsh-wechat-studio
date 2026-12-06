@@ -53,6 +53,11 @@ await build(pdf)
 await build(imageCrop)
 await build({
   ...imageCrop,
+  stdin: { contents: "export * from './src/image-ops.js'", resolveDir: process.cwd() },
+  outfile: 'dist/image-ops.mjs',
+})
+await build({
+  ...imageCrop,
   stdin: { contents: "export { docxToText } from './src/docx-text.js'", resolveDir: process.cwd() },
   outfile: 'dist/docx-text.mjs',
   supported: { 'template-literal': false },
