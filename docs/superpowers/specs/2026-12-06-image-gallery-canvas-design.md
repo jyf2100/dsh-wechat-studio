@@ -184,3 +184,19 @@
 5. **（后续）CLI / MCP**：复用 `GET /images` 与 bind 接口，新增 `wechat-studio images` 子命令与 MCP 工具。
 
 每期独立可交付，结束时通过第 4 节验证门槛。
+
+## 12. 实现修订（以本节为准）
+
+写实现计划（`docs/superpowers/plans/2026-12-06-image-library.md`）时对照代码做了以下调整，与前文冲突处以本节为准。
+
+* **命名**：模块 id 是 `images`，界面叫「图库」，代码里统一叫 `library`。`src/gallery.js` 已是 Markdown「图集」组件，不能复用 gallery 这个名字；前文的 `gallery-aggregate` / `gallery-model` / `image-bind` 分别落为 `library-aggregate` / `library-model` / `library-bind`。
+* **接口前缀**：`images/upload` 已被正文图片上传占用，图库接口一律用 `library/` 前缀，路径不带 id 段。GET `library`、`library/file`、`library/blocks`；POST `library/upload`（二进制，query 带 `origin` / `parent`）、`library/generate`、`library/delete`、`library/bind`、`library/import`、`library/annotate`、`library/apply`、`library/edit`（JSON 上限 10 MB）。前文的 `GET /images`、`POST /images/:id/bind` 对应 `library`、`library/bind`。
+* **路由组织**：图库接口集中在 `src/library-routes.js`，`host.js` 用 `isLibraryPath` 提前分流，并注入 `isCoverBusy` / `isDiagramBusy` 守卫，避免 host.js 再膨胀。
+* **素材记录**：新增 `chainKey` 字段表示版本链归属（父图是素材取父素材的 `chainKey`，父图是封面 / 插图 / 正文图取其 `refKey`，无父图为 `asset:<id>`）；删除中间版本时子版本改挂到祖父，链不断。`origin` 取值 `generate` / `img2img` / `upload` / `refine` / `inpaint` / `rewrite` / `snapshot`。上限 2000 张、单张 24 MB。
+* **非素材图进画布**：封面、插图、正文远程图先经 `library/import` 复制成 `snapshot` 素材再编辑（同一 `chainKey` 复用已有 snapshot），保证画布同源可导出，也顺带完成 8.4 的原图快照。
+* **生图比例**：封面 47:20、插图 16:9、方图、竖图 3:4；风格只列插图风格。任务用 `acquireJobLeaseSync(root, 'library', 'gen-xxxx')` 租约。
+* **「用到文章」**：替换正文图与已插入正文的插图需要 Cloudinary 外链，未配置时按钮置灰并说明原因；替换前用 `expectedText` 复核段落。
+* **聚合缓存**：首版不做 mtime 缓存，按请求现算；若真实库实测超过 300 ms 再补缓存。
+* **像素处理**：裁切、双线性缩放、mask 内侧羽化、洋红描边提示、回贴都在 `src/image-ops.js`，打包为 `dist/image-ops.mjs`。`inlineAnchorOccupied` 从 host.js 挪到 `src/inline-diagrams.js` 以便绑定复用；`markdown-images.js` 新增 `replaceImageSources`。
+* **导航顺序**：备稿 / 稿面 / 图库 / 排期 / 复盘 / 技能；MCP `open_studio.module` 枚举加 `images`。
+* **视觉基准**：`docs/mockups/image-library/index.html` 原型定下布局、字号、间距与各状态，实现以原型为准。
