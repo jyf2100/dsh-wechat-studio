@@ -524,7 +524,10 @@ function chatgptSubPromptWithAspect(prompt, { size = null, aspectRatio = null } 
   }
   const ratio = `${width / a}:${height / a}`
   const orientation = width > height ? '横向宽屏' : width < height ? '竖向' : '正方形'
-  return `${prompt}\n\n输出图片的画布宽高比必须为${ratio}，${orientation}构图，完整画面铺满${orientation}画布。`
+  const safeArea = width / a === 47 && height / a === 20
+    ? '并确保核心标题与人物主体位于画面中部安全区内，避免贴近上下边缘。'
+    : ''
+  return `${prompt}\n\n输出图片的画布宽高比必须为${ratio}，${orientation}构图，完整画面铺满${orientation}画布。${safeArea}`
 }
 
 function chatgptSubErrorMessage({ status, body, auth, subject = '封面' }) {
@@ -605,7 +608,11 @@ export async function generateChatGPTSubCover(
   let res = await postOnce(auth)
   if (!res.ok && res.status === 401 && !session && storeRoot && auth.refreshToken) {
     await res.body?.cancel?.().catch(() => {})
-    auth = await ensureFreshChatGPTSubAuth(storeRoot, { forceRefresh: true, fetchImpl })
+    auth = await ensureFreshChatGPTSubAuth(storeRoot, {
+      forceRefresh: true,
+      failedAccessToken: auth.accessToken,
+      fetchImpl,
+    })
     res = await postOnce(auth)
   }
   if (!res.ok) {
@@ -622,12 +629,12 @@ export async function generateChatGPTSubCover(
   }
   const normalized = encoded.trim()
   if (normalized.length > MAX_B64_CHARS) {
-    throw new Error(`ChatGPT 订阅${subject}超过 24 MB，试试降低分辨率。`)
+    throw new Error(`ChatGPT 订阅${subject}超过 24 MB，请重试或精简提示词。`)
   }
   const raw = Buffer.from(normalized, 'base64')
   if (!raw.length) throw new Error(`ChatGPT 订阅未返回可保存的${subject}。`)
   if (raw.length > MAX_IMAGE) {
-    throw new Error(`ChatGPT 订阅${subject}超过 24 MB，试试降低分辨率。`)
+    throw new Error(`ChatGPT 订阅${subject}超过 24 MB，请重试或精简提示词。`)
   }
   try {
     const { normalizeImageFormat } = await import('../dist/image-crop.mjs')

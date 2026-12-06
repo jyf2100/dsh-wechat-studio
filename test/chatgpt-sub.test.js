@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { mkdtempSync } from 'node:fs'
-import { readFile, stat, writeFile } from 'node:fs/promises'
+import { readFile, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
@@ -576,5 +576,69 @@ test('KIMI 回归 3：429 限流、审核拒绝、地区受限与超时均标记
       throw e
     }),
     err => err.nonRetryable === true && /超时/.test(err.message),
+  )
+})
+
+test('Claude 回归：锁过期时间统一、401 跨进程刷新去重、封面安全区提示与超限文案', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ws-chatgpt-sub-claude-'))
+  await saveChatGPTSubBlob(root, {
+    accessToken: 'already-rotated-tok',
+    refreshToken: 'ref-rotated',
+    expiresAt: Date.now() + 3600_000,
+    email: 'claude@example.com',
+    label: 'claude@example.com',
+    accountId: 'acct-claude',
+  })
+
+  // 1. Point 6: 401 强制刷新传入 failedAccessToken 时，若磁盘已是新令牌，直接复用不发多余 refresh 请求
+  let refreshCalls = 0
+  const reused = await ensureFreshChatGPTSubAuth(root, {
+    forceRefresh: true,
+    failedAccessToken: 'old-failed-tok',
+    fetchImpl: async () => {
+      refreshCalls++
+      throw new Error('should not refresh when disk already has newer token')
+    },
+  })
+  assert.equal(refreshCalls, 0)
+  assert.equal(reused.accessToken, 'already-rotated-tok')
+
+  // 2. Point 2: 锁文件 mtime 为 20 秒前（> 默认 15s，但 < 刷新锁 35s），logoutChatGPTSub 不应抢删正在持有的刷新锁
+  const lockPath = join(root, `${CHATGPT_SUB_AUTH_FILE}.lock`)
+  await writeFile(lockPath, JSON.stringify({ pid: process.pid, at: Date.now() - 20_000 }))
+  const twentySecondsAgo = new Date(Date.now() - 20_000)
+  await utimes(lockPath, twentySecondsAgo, twentySecondsAgo)
+  let logoutDone = false
+  const logoutPromise = logoutChatGPTSub(root).then(() => { logoutDone = true })
+  await new Promise(resolve => setTimeout(resolve, 120))
+  assert.equal(logoutDone, false, '20 秒的活跃刷新锁不应被 logout 当成 15s 过期锁强行删除')
+  const { rm } = await import('node:fs/promises')
+  await rm(lockPath, { force: true })
+  await logoutPromise
+  assert.equal(await readChatGPTSubBlob(root), null)
+
+  // 3. Point 1 & 5: 封面提示词包含中部安全区引导，且超 24 MB 报错不再提示「降低分辨率」
+  await saveChatGPTSubBlob(root, {
+    accessToken: 'tok-prompt',
+    refreshToken: 'ref-prompt',
+    expiresAt: Date.now() + 3600_000,
+    email: 'p@example.com',
+    label: 'p@example.com',
+    accountId: 'acct-p',
+  })
+  let capturedPrompt = ''
+  const png = makePng(94, 40)
+  await generateChatGPTSubCover('测试封面', { storeRoot: root, format: 'png', subject: '封面' }, async (_url, init) => {
+    capturedPrompt = JSON.parse(init.body).prompt
+    return Response.json({ data: [{ b64_json: png.toString('base64') }] })
+  })
+  assert.match(capturedPrompt, /47:20/)
+  assert.match(capturedPrompt, /中部安全区/)
+
+  const hugeB64 = 'A'.repeat(33 * 1024 * 1024)
+  await assert.rejects(
+    generateChatGPTSubCover('过大图', { storeRoot: root, format: 'png', subject: '封面' }, async () =>
+      Response.json({ data: [{ b64_json: hugeB64 }] })),
+    err => /超过 24 MB/.test(err.message) && !/降低分辨率/.test(err.message),
   )
 })

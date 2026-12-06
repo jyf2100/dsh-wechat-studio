@@ -22,6 +22,7 @@ export const CHATGPT_SUB_AUTH_FILE = 'chatgpt-sub-auth.json'
 const TOKEN_TIMEOUT_MS = 25_000
 const REFRESH_LOCK_TIMEOUT_MS = 30_000
 const REFRESH_LOCK_STALE_MS = 35_000
+const AUTH_LOCK_OPTIONS = { timeoutMs: REFRESH_LOCK_TIMEOUT_MS, staleMs: REFRESH_LOCK_STALE_MS }
 const REFRESH_SKEW_MS = 60_000
 const DEFAULT_LOGIN_TIMEOUT_MS = 10 * 60 * 1000
 const LOOPBACK_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
@@ -178,7 +179,7 @@ export async function saveChatGPTSubBlob(root, blob) {
   return withFileLock(`${file}.lock`, async () => {
     await writeJsonAtomic(file, normalized)
     return normalized
-  })
+  }, AUTH_LOCK_OPTIONS)
 }
 
 export async function logoutChatGPTSub(root) {
@@ -190,7 +191,7 @@ export async function logoutChatGPTSub(root) {
       rm(file, { force: true }),
       rm(`${file}.bak`, { force: true }),
     ])
-  })
+  }, AUTH_LOCK_OPTIONS)
 }
 
 async function formTokenRequest(url, params, fetchImpl = fetch, redactBlob = null) {
@@ -414,15 +415,20 @@ export async function beginChatGPTSubLogin(root, {
 
 export async function ensureFreshChatGPTSubAuth(root, {
   forceRefresh = false,
+  failedAccessToken = '',
   fetchImpl = fetch,
   now = () => Date.now(),
 } = {}) {
+  const isFresh = blob => Boolean(blob.accessToken) && blob.expiresAt !== 0 && blob.expiresAt - REFRESH_SKEW_MS > now()
+  const alreadyRotated = blob => Boolean(
+    forceRefresh && failedAccessToken && blob.accessToken && blob.accessToken !== failedAccessToken && (blob.expiresAt === 0 || blob.expiresAt - REFRESH_SKEW_MS > now()),
+  )
   const initial = await readChatGPTSubBlob(root)
   if (!initial) {
     throw Object.assign(new Error('请先在设置中登录 ChatGPT 订阅账号。'), { status: 400 })
   }
   if (!initial.refreshToken) return initial
-  if (!forceRefresh && initial.accessToken && initial.expiresAt !== 0 && initial.expiresAt - REFRESH_SKEW_MS > now()) {
+  if ((!forceRefresh && isFresh(initial)) || alreadyRotated(initial)) {
     return initial
   }
 
@@ -439,7 +445,7 @@ export async function ensureFreshChatGPTSubAuth(root, {
         throw Object.assign(new Error('请先在设置中登录 ChatGPT 订阅账号。'), { status: 400 })
       }
       if (!latest.refreshToken) return latest
-      if (!forceRefresh && latest.accessToken && latest.expiresAt !== 0 && latest.expiresAt - REFRESH_SKEW_MS > now()) {
+      if ((!forceRefresh && isFresh(latest)) || alreadyRotated(latest)) {
         return latest
       }
       let next
@@ -462,7 +468,7 @@ export async function ensureFreshChatGPTSubAuth(root, {
       }
       await writeJsonAtomic(file, next)
       return next
-    }, { timeoutMs: REFRESH_LOCK_TIMEOUT_MS, staleMs: REFRESH_LOCK_STALE_MS })
+    }, AUTH_LOCK_OPTIONS)
   })().finally(() => {
     if (refreshLocks.get(key) === task) refreshLocks.delete(key)
   })
