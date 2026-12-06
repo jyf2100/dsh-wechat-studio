@@ -1,11 +1,12 @@
 // client/image-canvas.jsx
-// 全屏暗房画布：Phase 3 实现标注（框选 / 箭头 / 编号 / 文字）、版本链、保存新版本与「用到文章」；Phase 4 追加局部重绘与整图改写。
+// 全屏暗房画布：标注（框选 / 箭头 / 编号 / 文字）、AI 局部重绘（画笔/矩形 mask）、整图改写、前后对比与版本链。
 import React from 'react'
+import { brushRadius, maskDataUrl, paintStrokes } from './canvas-mask.js'
 import { ANNOTATION_COLORS, canvasReducer, createCanvasState, hitTest } from './canvas-model.js'
 import { drawLayers, drawSelection, flattenToPng } from './canvas-render.js'
 import { cardKind, KIND_LABELS } from './library-model.js'
 import { apiUrl } from './runtime.js'
-import { libraryPost, postJson, setState, toast, uploadLibraryImage, useStudio } from './state.js'
+import { confirmAction, libraryPost, postJson, setState, toast, uploadLibraryImage, useStudio } from './state.js'
 
 const TOOLS = [
   { id: 'select', label: '选择', key: 'V' },
@@ -14,6 +15,8 @@ const TOOLS = [
   { id: 'label', label: '编号', key: 'N' },
   { id: 'text', label: '文字', key: 'T' },
 ]
+
+const REWRITE_PRESETS = ['换成水彩', '改成冷色调', '去掉画面里的文字']
 
 const ORIGIN_LABELS = {
   snapshot: '原图快照',
@@ -73,15 +76,34 @@ export function ImageCanvas({ card, onClose }) {
   const [saving, setSaving] = React.useState(false)
   const [applyingId, setApplyingId] = React.useState(null)
   const [textDraft, setTextDraft] = React.useState(null)
+
+  // Phase 4: AI 局部重绘 / 整图改写 / 对比状态
+  const [strokes, setStrokes] = React.useState([])
+  const [maskMode, setMaskMode] = React.useState('brush')
+  const [brushScale, setBrushScale] = React.useState(1)
+  const [instruction, setInstruction] = React.useState('')
+  const [activeJobId, setActiveJobId] = React.useState(null)
+  const [submittingEdit, setSubmittingEdit] = React.useState(false)
+  const [compare, setCompare] = React.useState(null)
+
   const rootRef = React.useRef(null)
   const overlayRef = React.useRef(null)
+  const maskCanvasRef = React.useRef(null)
+  const compareBoardRef = React.useRef(null)
   const textInputRef = React.useRef(null)
   const drag = React.useRef(null)
+  const maskDrag = React.useRef(null)
+  const compareDrag = React.useRef(false)
 
   const chainItems = React.useMemo(() => {
     const items = (library?.items ?? []).filter(item => item.chainKey === card.chainKey)
     return items.length ? items : card.versions
   }, [library, card])
+
+  const activeJob = React.useMemo(
+    () => (activeJobId ? (library?.jobs ?? []).find(job => job.id === activeJobId) ?? null : null),
+    [library, activeJobId],
+  )
 
   const canApplyChain = !String(card.chainKey).startsWith('asset:')
   const rootPrefix = String(card.chainKey).split(':')[0]
@@ -139,6 +161,27 @@ export function ImageCanvas({ card, onClose }) {
     return () => { alive = false }
   }, [])
 
+  // 监听 AI 编辑任务完成 -> 自动打开对比视图
+  React.useEffect(() => {
+    if (!activeJob || activeJob.status === 'running') return
+    if (activeJob.status === 'succeeded' && activeJob.assetIds?.[0]) {
+      const nextId = activeJob.assetIds[0]
+      setCompare({
+        beforeUrl: apiUrl(`wechat-studio/library/file?id=${assetId}`),
+        afterUrl: apiUrl(`wechat-studio/library/file?id=${nextId}`),
+        afterAssetId: nextId,
+        position: 50,
+      })
+      setStrokes([])
+      setInstruction('')
+      setActiveJobId(null)
+      toast(activeJob.kind === 'inpaint' ? '局部重绘完成' : '整图改写完成')
+    } else if (activeJob.status === 'failed') {
+      toast(activeJob.errors?.[0] || 'AI 编辑失败，请重试。', true)
+      setActiveJobId(null)
+    }
+  }, [activeJob, assetId])
+
   React.useEffect(() => {
     const canvas = overlayRef.current
     if (!canvas || !state) return
@@ -148,6 +191,14 @@ export function ImageCanvas({ card, onClose }) {
     const selected = state.layers.find(layer => layer.id === state.selectedId)
     if (selected) drawSelection(ctx, selected)
   }, [state])
+
+  React.useEffect(() => {
+    const canvas = maskCanvasRef.current
+    if (!canvas || !state) return
+    const ctx = canvas.getContext('2d')
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    if (strokes.length) paintStrokes(ctx, strokes, 'rgba(201, 100, 62, 0.42)')
+  }, [strokes, state, tab])
 
   React.useEffect(() => {
     if (textDraft) textInputRef.current?.focus({ preventScroll: true })
@@ -183,12 +234,25 @@ export function ImageCanvas({ card, onClose }) {
       }
       if (event.target.closest?.('input, textarea')) return
       const mod = event.metaKey || event.ctrlKey
-      if (mod && event.key.toLowerCase() === 'z') {
+      if (compare && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
         event.preventDefault()
-        dispatch({ type: event.shiftKey ? 'redo' : 'undo' })
+        setCompare(prev => prev && {
+          ...prev,
+          position: Math.max(0, Math.min(100, prev.position + (event.key === 'ArrowLeft' ? -2 : 2))),
+        })
         return
       }
-      if ((event.key === 'Backspace' || event.key === 'Delete') && state?.selectedId) {
+      if (tab === 'inpaint' && !compare && !mod) {
+        if (event.key === '[') { event.preventDefault(); setBrushScale(s => Math.max(0.3, Number((s - 0.2).toFixed(2)))); return }
+        if (event.key === ']') { event.preventDefault(); setBrushScale(s => Math.min(3, Number((s + 0.2).toFixed(2)))); return }
+      }
+      if (mod && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        if (tab === 'inpaint' && !event.shiftKey) setStrokes(prev => prev.slice(0, -1))
+        else dispatch({ type: event.shiftKey ? 'redo' : 'undo' })
+        return
+      }
+      if ((event.key === 'Backspace' || event.key === 'Delete') && tab === 'annotate' && state?.selectedId) {
         event.preventDefault()
         dispatch({ type: 'remove', id: state.selectedId })
         return
@@ -197,21 +261,22 @@ export function ImageCanvas({ card, onClose }) {
         event.preventDefault()
         event.stopPropagation()
         if (textDraft) setTextDraft(null)
+        else if (compare) setCompare(null)
         else if (state?.selectedId) dispatch({ type: 'select', id: null })
         else onClose()
         return
       }
-      if (tab === 'annotate' && !mod) {
+      if (tab === 'annotate' && !compare && !mod) {
         const hit = TOOLS.find(item => item.key === event.key.toUpperCase())
         if (hit) setTool(hit.id)
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [state?.selectedId, tab, textDraft, confirmOpen, onClose])
+  }, [state?.selectedId, tab, textDraft, compare, confirmOpen, onClose])
 
-  const toImage = event => {
-    const rect = overlayRef.current.getBoundingClientRect()
+  const toImage = (event, target) => {
+    const rect = target.getBoundingClientRect()
     return {
       x: ((event.clientX - rect.left) / rect.width) * state.width,
       y: ((event.clientY - rect.top) / rect.height) * state.height,
@@ -225,11 +290,12 @@ export function ImageCanvas({ card, onClose }) {
     setTextDraft(null)
   }
 
+  // 标注画布指针交互
   const onPointerDown = event => {
-    if (!state || tab !== 'annotate') return
+    if (!state || tab !== 'annotate' || compare) return
     if (textDraft) commitTextDraft()
     event.currentTarget.setPointerCapture(event.pointerId)
-    const p = toImage(event)
+    const p = toImage(event, overlayRef.current)
     if (tool === 'select') {
       const hit = hitTest(state.layers, p.x, p.y)
       dispatch({ type: 'select', id: hit?.id ?? null })
@@ -253,7 +319,7 @@ export function ImageCanvas({ card, onClose }) {
 
   const onPointerMove = event => {
     if (!drag.current || !state) return
-    const p = toImage(event)
+    const p = toImage(event, overlayRef.current)
     const id = drag.current.id ?? state.selectedId
     if (drag.current.mode === 'draw') {
       const { from } = drag.current
@@ -278,6 +344,50 @@ export function ImageCanvas({ card, onClose }) {
     if (!drag.current) return
     drag.current = null
     dispatch({ type: 'commit' })
+  }
+
+  // 局部重绘 mask 指针交互
+  const onMaskDown = event => {
+    if (!state || tab !== 'inpaint' || compare || activeJob) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const p = toImage(event, maskCanvasRef.current)
+    if (maskMode === 'rect') {
+      maskDrag.current = { mode: 'rect', from: p }
+      setStrokes(prev => [...prev, { rect: { x: p.x, y: p.y, w: 1, h: 1 } }])
+    } else {
+      const r = brushRadius(state.width, state.height, brushScale)
+      maskDrag.current = { mode: 'brush', r }
+      setStrokes(prev => [...prev, { points: [[p.x, p.y]], r }])
+    }
+  }
+
+  const onMaskMove = event => {
+    if (!maskDrag.current || !state) return
+    const p = toImage(event, maskCanvasRef.current)
+    if (maskDrag.current.mode === 'rect') {
+      const { from } = maskDrag.current
+      const rect = { x: Math.min(from.x, p.x), y: Math.min(from.y, p.y), w: Math.abs(p.x - from.x), h: Math.abs(p.y - from.y) }
+      setStrokes(prev => [...prev.slice(0, -1), { rect }])
+    } else {
+      setStrokes(prev => {
+        const last = prev[prev.length - 1]
+        if (!last?.points) return prev
+        return [...prev.slice(0, -1), { ...last, points: [...last.points, [p.x, p.y]] }]
+      })
+    }
+  }
+
+  const onMaskUp = () => {
+    maskDrag.current = null
+  }
+
+  // 对比滑杆拖动
+  const updateComparePos = clientX => {
+    const board = compareBoardRef.current
+    if (!board) return
+    const rect = board.getBoundingClientRect()
+    const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100))
+    setCompare(prev => prev && { ...prev, position: Math.round(pct) })
   }
 
   const saveAnnotations = async () => {
@@ -313,11 +423,32 @@ export function ImageCanvas({ card, onClose }) {
     }
   }
 
+  const submitEdit = async event => {
+    event.preventDefault()
+    if (!assetId || !state || !instruction.trim() || submittingEdit || activeJob) return
+    if (tab === 'inpaint' && !strokes.length) return
+    setSubmittingEdit(true)
+    try {
+      const payload = {
+        ref: { kind: 'asset', assetId },
+        mode: tab,
+        instruction: instruction.trim(),
+        ...(tab === 'inpaint' ? { mask: maskDataUrl(state.width, state.height, strokes) } : {}),
+      }
+      const res = await libraryPost('library/edit', payload)
+      if (res?.jobId) setActiveJobId(res.jobId)
+    } finally {
+      setSubmittingEdit(false)
+    }
+  }
+
   const switchVersion = async item => {
     if (item.kind !== 'asset') return
     const id = item.ref.assetId
-    if (id === assetId) return
+    if (id === assetId && !compare) return
     const nextBaseId = item.baseAssetId || id
+    setCompare(null)
+    setStrokes([])
     setAssetId(id)
     setBaseAssetId(nextBaseId)
     setTextDraft(null)
@@ -339,8 +470,33 @@ export function ImageCanvas({ card, onClose }) {
     }
   }
 
+  const continueEditingCompare = async () => {
+    if (!compare?.afterAssetId) return
+    const nextId = compare.afterAssetId
+    setCompare(null)
+    setAssetId(nextId)
+    setBaseAssetId(nextId)
+    await loadAssetImage(nextId, [])
+  }
+
+  const discardCompare = async () => {
+    if (!compare?.afterAssetId) return
+    const ok = await confirmAction('这一版会从素材库删除，原图不受影响。', {
+      title: '丢弃这一版',
+      confirmText: '丢弃',
+      danger: true,
+    })
+    if (!ok) return
+    const done = await libraryPost('library/delete', { assetId: compare.afterAssetId })
+    if (done) {
+      setCompare(null)
+      toast('已丢弃这一版')
+    }
+  }
+
   const ar = state ? state.width / state.height : 1.6
   const kindLabel = KIND_LABELS[cardKind(card)] || '图片'
+  const isDeveloping = Boolean(activeJob && activeJob.status === 'running')
 
   return (
     <div ref={rootRef} tabIndex={-1} className="ws-canvas" role="dialog" aria-modal="true" aria-label="画布精修">
@@ -354,11 +510,20 @@ export function ImageCanvas({ card, onClose }) {
         </div>
         <div className="ws-canvas-tabs" role="tablist" aria-label="精修方式">
           {[['annotate', '标注'], ['inpaint', '局部重绘'], ['rewrite', '整图改写']].map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'is-on' : ''} onClick={() => setTab(id)}>{label}</button>
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={tab === id ? 'is-on' : ''}
+              onClick={() => { setTab(id); setCompare(null) }}
+            >
+              {label}
+            </button>
           ))}
         </div>
         <div className="ws-canvas-right">
-          {tab === 'annotate' ? (
+          {tab === 'annotate' && !compare ? (
             <>
               <button type="button" className="ws-canvas-ico" title="撤销（⌘Z）" disabled={!state?.past.length} onClick={() => dispatch({ type: 'undo' })}>↶</button>
               <button type="button" className="ws-canvas-ico" title="重做（⇧⌘Z）" disabled={!state?.future.length} onClick={() => dispatch({ type: 'redo' })}>↷</button>
@@ -367,6 +532,9 @@ export function ImageCanvas({ card, onClose }) {
                 {saving ? '保存中…' : '保存为新版本'}
               </button>
             </>
+          ) : null}
+          {compare ? (
+            <button type="button" className="ws-lib-btn is-line" onClick={() => setCompare(null)}>退出对比</button>
           ) : null}
         </div>
       </header>
@@ -400,14 +568,90 @@ export function ImageCanvas({ card, onClose }) {
               />
             ))}
           </>
+        ) : tab === 'inpaint' ? (
+          <>
+            <button type="button" className={`ws-canvas-tool${maskMode === 'brush' ? ' is-on' : ''}`} aria-pressed={maskMode === 'brush'} onClick={() => setMaskMode('brush')}>
+              <span>画笔</span>
+            </button>
+            <button type="button" className={`ws-canvas-tool${maskMode === 'rect' ? ' is-on' : ''}`} aria-pressed={maskMode === 'rect'} onClick={() => setMaskMode('rect')}>
+              <span>矩形</span>
+            </button>
+            <div className="ws-canvas-tsep" aria-hidden="true" />
+            <label className="ws-canvas-brush-wrap" title="画笔大小（[ / ] 调节）">
+              <span className="ws-canvas-toolnote">笔刷</span>
+              <input
+                type="range"
+                min="0.3"
+                max="3"
+                step="0.1"
+                value={brushScale}
+                onChange={event => setBrushScale(Number(event.target.value))}
+                className="ws-canvas-brush-range"
+              />
+            </label>
+            <button type="button" className="ws-canvas-tool" disabled={!strokes.length} onClick={() => setStrokes([])}>
+              <span>清空</span>
+            </button>
+          </>
         ) : (
-          <p className="ws-canvas-toolnote">AI 编辑将在 Phase 4 接入</p>
+          <p className="ws-canvas-toolnote">在右侧写改法</p>
         )}
       </aside>
 
       <main className="ws-canvas-stage">
         {loading || !state ? (
           <span className="ws-shimmer">正在载入暗房画布…</span>
+        ) : compare ? (
+          <div className="ws-canvas-stage-inner" style={{ '--ar': ar }}>
+            <div
+              ref={compareBoardRef}
+              className="ws-canvas-board ws-canvas-compare"
+              onPointerMove={event => { if (compareDrag.current) updateComparePos(event.clientX) }}
+              onPointerUp={() => { compareDrag.current = false }}
+              onPointerCancel={() => { compareDrag.current = false }}
+            >
+              <img src={compare.beforeUrl} alt="修改前" draggable={false} />
+              <img
+                src={compare.afterUrl}
+                alt="修改后"
+                draggable={false}
+                className="ws-canvas-compare-after"
+                style={{ clipPath: `inset(0 0 0 ${compare.position}%)` }}
+              />
+              <div
+                className="ws-canvas-divider"
+                style={{ left: `${compare.position}%` }}
+                role="slider"
+                tabIndex={0}
+                aria-label="拖动对比修改前后"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={compare.position}
+                onPointerDown={event => {
+                  event.currentTarget.setPointerCapture(event.pointerId)
+                  compareDrag.current = true
+                  updateComparePos(event.clientX)
+                }}
+              >
+                <span aria-hidden="true">↔</span>
+              </div>
+              <span className="ws-canvas-compare-tag is-left">原图</span>
+              <span className="ws-canvas-compare-tag is-right">新版本</span>
+            </div>
+            <div className="ws-canvas-compare-bar">
+              {canApplyChain ? (
+                applyBlocked ? (
+                  <button type="button" className="ws-lib-btn is-line" onClick={() => { onClose(); setState({ dialog: 'settings' }) }}>需先配图床</button>
+                ) : (
+                  <button type="button" className="ws-lib-btn is-dark" disabled={Boolean(applyingId)} onClick={() => applyVersion(compare.afterAssetId)}>
+                    {applyingId === compare.afterAssetId ? '应用中…' : '用到文章'}
+                  </button>
+                )
+              ) : null}
+              <button type="button" className="ws-lib-btn is-line" onClick={continueEditingCompare}>继续改这一版</button>
+              <button type="button" className="ws-lib-btn is-line" onClick={discardCompare}>丢弃这一版</button>
+            </div>
+          </div>
         ) : (
           <div className="ws-canvas-stage-inner" style={{ '--ar': ar }}>
             <div className="ws-canvas-board">
@@ -417,11 +661,24 @@ export function ImageCanvas({ card, onClose }) {
                 width={state.width}
                 height={state.height}
                 className="ws-canvas-overlay"
+                style={{ pointerEvents: tab === 'annotate' ? 'auto' : 'none' }}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onPointerCancel={onPointerUp}
               />
+              {tab === 'inpaint' ? (
+                <canvas
+                  ref={maskCanvasRef}
+                  width={state.width}
+                  height={state.height}
+                  className="ws-canvas-overlay is-mask"
+                  onPointerDown={onMaskDown}
+                  onPointerMove={onMaskMove}
+                  onPointerUp={onMaskUp}
+                  onPointerCancel={onMaskUp}
+                />
+              ) : null}
               {textDraft ? (
                 <input
                   ref={textInputRef}
@@ -441,16 +698,67 @@ export function ImageCanvas({ card, onClose }) {
                   }}
                 />
               ) : null}
+              {isDeveloping ? (
+                <div className="ws-canvas-developing" role="status">
+                  <div className="ws-lib-dev-label">
+                    <b>显影中</b>
+                    <span>{activeJob.kind === 'inpaint' ? '局部重绘生成中…' : '整图改写生成中…'}</span>
+                  </div>
+                  <div className="ws-lib-dev-bar" />
+                </div>
+              ) : null}
             </div>
             <div className="ws-canvas-cap">
               <span>{state.width} × {state.height} px</span>
-              <span>{state.layers.length ? `已添加 ${state.layers.length} 个标注 · Delete 删除选中` : '拖拽框选、点按编号，存为新版本不改原图'}</span>
+              <span>
+                {tab === 'annotate'
+                  ? (state.layers.length ? `已添加 ${state.layers.length} 个标注 · Delete 删除选中` : '拖拽框选、点按编号，存为新版本不改原图')
+                  : tab === 'inpaint'
+                    ? (strokes.length ? `已涂抹 ${strokes.length} 笔 · [ / ] 调笔刷大小` : '在画面上涂出要改的区域，区域外像素保持原样')
+                    : '保持构图与比例，在右侧写整体改法'}
+              </span>
             </div>
           </div>
         )}
       </main>
 
-      <aside className="ws-canvas-rail" aria-label="版本链">
+      <aside className="ws-canvas-rail" aria-label="精修面板与版本链">
+        {tab === 'inpaint' || tab === 'rewrite' ? (
+          <form className="ws-canvas-ai" onSubmit={submitEdit}>
+            <div className="ws-canvas-rail-head">
+              <h3>{tab === 'inpaint' ? '局部重绘' : '整图改写'}</h3>
+              <span>{tab === 'inpaint' ? (strokes.length ? '已选区域' : '未涂抹') : '整图'}</span>
+            </div>
+            <div className="ws-canvas-ai-body">
+              <textarea
+                rows={4}
+                maxLength={1000}
+                value={instruction}
+                placeholder={tab === 'inpaint' ? '比如：把桌上的钢笔换成一枝红梅' : '比如：整体改成水彩插画风，柔和暖光'}
+                onChange={event => setInstruction(event.target.value)}
+              />
+              {tab === 'rewrite' ? (
+                <div className="ws-canvas-presets">
+                  {REWRITE_PRESETS.map(preset => (
+                    <button key={preset} type="button" className="ws-canvas-preset" onClick={() => setInstruction(preset)}>
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <button
+                type="submit"
+                className="ws-lib-btn is-dark ws-canvas-ai-submit"
+                disabled={!instruction.trim() || (tab === 'inpaint' && !strokes.length) || submittingEdit || isDeveloping}
+              >
+                {submittingEdit || isDeveloping
+                  ? '显影中…'
+                  : tab === 'inpaint' ? '开始重绘' : '开始改写'}
+              </button>
+            </div>
+          </form>
+        ) : null}
+
         <div className="ws-canvas-rail-head">
           <h3>版本链</h3>
           <span>{chainItems.length} 版</span>
