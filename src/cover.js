@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import {
+  CODEX_IMAGE_EDIT_URL,
+  CODEX_IMAGE_MODEL,
+  CODEX_IMAGE_URL,
+  codexIdentityHeaders,
+  ensureFreshChatGPTSubAuth,
+  redactChatGPTSubSecrets,
+} from './chatgpt-sub.js'
 import { BAILIAN_SIZES, GEMINI_DEFAULT_BASE_URL, MINIMAX_SIZES, OPENAI_DEFAULT_BASE_URL, OPENAI_LEGACY_LANDSCAPE_SIZE, OPENAI_SIZES } from './cover-options.js'
 import { resolveCoverStyleName } from './cover-styles.js'
 export { coverPrompt } from './cover-prompt.js'
@@ -490,12 +498,118 @@ export async function generateOpenAICover(
   }
 }
 
+const CHATGPT_SUB_TIMEOUT_MS = 180_000
+
+function chatgptSubPromptWithAspect(prompt, { size = null, aspectRatio = null } = {}) {
+  let width = 47
+  let height = 20
+  const ratioMatch = typeof aspectRatio === 'string' ? /^(\d+):(\d+)$/.exec(aspectRatio.trim()) : null
+  const dimMatch = !ratioMatch && typeof size === 'string' ? /^(\d+)x(\d+)$/.exec(size.trim()) : null
+  if (ratioMatch) {
+    width = Number(ratioMatch[1])
+    height = Number(ratioMatch[2])
+  } else if (dimMatch) {
+    width = Number(dimMatch[1])
+    height = Number(dimMatch[2])
+  }
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) {
+    return prompt
+  }
+  let a = width
+  let b = height
+  while (b !== 0) {
+    const t = a % b
+    a = b
+    b = t
+  }
+  const ratio = `${width / a}:${height / a}`
+  const orientation = width > height ? '横向宽屏' : width < height ? '竖向' : '正方形'
+  return `${prompt}\n\n输出图片的画布宽高比必须为${ratio}，${orientation}构图，完整画面铺满${orientation}画布。`
+}
+
+function chatgptSubErrorMessage({ status, body, auth, subject = '封面' }) {
+  const code = redactChatGPTSubSecrets(body?.error?.code, auth).slice(0, 120)
+  const message = redactChatGPTSubSecrets(body?.error?.message ?? body?.detail, auth).slice(0, 300)
+  if (status === 401) {
+    return 'ChatGPT 订阅授权已失效，请在「设置 → 生图模型」重新登录 ChatGPT 账号。'
+  }
+  if (status === 403) {
+    return 'ChatGPT 订阅账号无权调用订阅生图接口，请检查订阅状态或重新登录。'
+  }
+  if (status === 429 || code === 'rate_limit_exceeded') {
+    return 'ChatGPT 订阅生图触发频率限制或额度已用尽，请稍后再试。'
+  }
+  if (OPENAI_MODERATION_CODES.has(code)) {
+    return '提示词或生成结果未通过 ChatGPT 内容安全审核，请调整后重试。'
+  }
+  if (status === 400 && /country|region|territory|unsupported_country/i.test(message)) {
+    return '当前网络出口地区不支持调用 ChatGPT 订阅生图，请检查代理或 TUN 模式配置。'
+  }
+  const details = [code && `错误码：${code}`, message && `原因：${message}`].filter(Boolean).join('；')
+  return `ChatGPT 订阅${subject}生成失败（HTTP ${status}）${details ? `：${details}` : '，请重试。'}`
+}
+
+export async function generateChatGPTSubCover(
+  prompt,
+  { storeRoot = '', session = null, format = 'png', referenceImage = null, size = null, aspectRatio = null, subject = '封面' } = {},
+  fetchImpl = fetch,
+) {
+  const auth = session ?? await ensureFreshChatGPTSubAuth(storeRoot, { fetchImpl })
+  const hasRef = Boolean(referenceImage)
+  const endpoint = hasRef ? CODEX_IMAGE_EDIT_URL : CODEX_IMAGE_URL
+  const payload = {
+    prompt: chatgptSubPromptWithAspect(prompt, { size, aspectRatio }),
+    model: CODEX_IMAGE_MODEL,
+    size: OPENAI_LEGACY_LANDSCAPE_SIZE,
+  }
+  if (hasRef) {
+    const ref = await loadReferenceImage(referenceImage, fetchImpl)
+    payload.images = [{ image_url: `data:${ref.mimeType};base64,${ref.data}` }]
+  }
+
+  const res = await fetchImpl(endpoint, {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(CHATGPT_SUB_TIMEOUT_MS),
+    headers: codexIdentityHeaders(auth),
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    throw new Error(chatgptSubErrorMessage({ status: res.status, body, auth, subject }))
+  }
+  const body = await res.json().catch(() => null)
+  if (!body || typeof body !== 'object') {
+    throw new Error(`ChatGPT 订阅返回了无效响应，无法保存${subject}。`)
+  }
+  const encoded = body.data?.[0]?.b64_json
+  if (typeof encoded !== 'string' || !encoded.trim()) {
+    throw new Error(`ChatGPT 订阅未返回可保存的${subject}。`)
+  }
+  const normalized = encoded.trim()
+  if (normalized.length > MAX_B64_CHARS) {
+    throw new Error(`ChatGPT 订阅${subject}超过 24 MB，试试降低分辨率。`)
+  }
+  const raw = Buffer.from(normalized, 'base64')
+  if (!raw.length) throw new Error(`ChatGPT 订阅未返回可保存的${subject}。`)
+  if (raw.length > MAX_IMAGE) {
+    throw new Error(`ChatGPT 订阅${subject}超过 24 MB，试试降低分辨率。`)
+  }
+  try {
+    const { normalizeImageFormat } = await import('../dist/image-crop.mjs')
+    return normalizeImageFormat(raw, format)
+  } catch {
+    throw new Error(`ChatGPT 订阅返回了无法解析的${subject}格式。`)
+  }
+}
+
 export async function generateCoverImage(provider, prompt, options, fetchImpl = fetch) {
   if (provider === 'ark') return generateArkCover(prompt, options, fetchImpl)
   if (provider === 'bailian') return generateBailianCover(prompt, options, fetchImpl)
   if (provider === 'minimax') return generateMinimaxCover(prompt, options, fetchImpl)
   if (provider === 'gemini') return generateGeminiCover(prompt, options, fetchImpl)
   if (provider === 'openai') return generateOpenAICover(prompt, options, fetchImpl)
+  if (provider === 'chatgpt-sub') return generateChatGPTSubCover(prompt, options, fetchImpl)
   throw Object.assign(new Error('请选择有效的生图提供方。'), { status: 400 })
 }
 

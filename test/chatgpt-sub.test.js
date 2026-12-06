@@ -10,6 +10,9 @@ import {
   buildCodexAuthorizeUrl,
   CHATGPT_SUB_AUTH_FILE,
   CODEX_CLIENT_ID,
+  CODEX_IMAGE_EDIT_URL,
+  CODEX_IMAGE_MODEL,
+  CODEX_IMAGE_URL,
   CODEX_REDIRECT_URI,
   CODEX_TOKEN,
   codexIdentityHeaders,
@@ -26,7 +29,9 @@ import {
   saveChatGPTSubBlob,
   testChatGPTSubConnection,
 } from '../src/chatgpt-sub.js'
+import { generateChatGPTSubCover, generateCoverImage } from '../src/cover.js'
 import { hasImageProviderAuth, readPublicSettings, updateSettings } from '../src/settings.js'
+import { PNG } from 'pngjs'
 
 function fakeJwt(payload) {
   const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url')
@@ -276,4 +281,113 @@ test('损坏凭证安全降级、纯本地测试连接、退出登录与 hasImag
   await logoutChatGPTSub(root)
   assert.deepEqual(await readChatGPTSubStatus(root), { loggedIn: false, email: '' })
   assert.equal(await hasImageProviderAuth(root, { coverProvider: 'chatgpt-sub' }), false)
+})
+
+function makePng(width, height) {
+  const png = new PNG({ width, height })
+  for (let i = 0; i < png.data.length; i += 4) {
+    png.data[i] = 240
+    png.data[i + 1] = 180
+    png.data[i + 2] = 120
+    png.data[i + 3] = 255
+  }
+  return PNG.sync.write(png)
+}
+
+test('ChatGPT 订阅生图：文生图、16:9 插图、参考图 edits（data URL 与 HTTPS）、格式转换及错误脱敏', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ws-chatgpt-sub-gen-'))
+  await saveChatGPTSubBlob(root, {
+    accessToken: 'tok-secret-111',
+    refreshToken: 'ref-secret-222',
+    expiresAt: Date.now() + 3600_000,
+    email: 'creator@example.com',
+    label: 'creator@example.com',
+    accountId: 'acct-secret-333',
+  })
+
+  const png = makePng(94, 40)
+  const calls = []
+  const okFetch = async (url, init) => {
+    calls.push({ url, init })
+    if (url === 'https://example.com/ref.png') {
+      return new Response(png, { status: 200, headers: { 'content-type': 'image/png' } })
+    }
+    return Response.json({ data: [{ b64_json: png.toString('base64') }] })
+  }
+
+  // 1. 封面文生图 + JPEG 转码
+  const outJpeg = await generateCoverImage('chatgpt-sub', '画一张公众号封面', {
+    storeRoot: root,
+    format: 'jpeg',
+    resolution: '2K',
+    subject: '封面',
+  }, okFetch)
+  assert.equal(outJpeg.toString('hex', 0, 3), 'ffd8ff')
+  assert.equal(calls[0].url, CODEX_IMAGE_URL)
+  assert.equal(calls[0].init.headers.authorization, 'Bearer tok-secret-111')
+  assert.equal(calls[0].init.headers['chatgpt-account-id'], 'acct-secret-333')
+  assert.equal(calls[0].init.headers.originator, 'codex_cli_rs')
+  const coverBody = JSON.parse(calls[0].init.body)
+  assert.equal(coverBody.model, CODEX_IMAGE_MODEL)
+  assert.equal(coverBody.size, '1536x1024')
+  assert.match(coverBody.prompt, /47:20/)
+  assert.equal(coverBody.images, undefined)
+
+  // 2. 正文插图（2048x1152 -> 16:9 提示词比例，size 仍传 1536x1024）
+  const outInline = await generateChatGPTSubCover('架构示意图', {
+    storeRoot: root,
+    format: 'png',
+    size: '2048x1152',
+    subject: '插图',
+  }, okFetch)
+  assert.equal(outInline.toString('hex', 0, 8), '89504e470d0a1a0a')
+  const inlineBody = JSON.parse(calls[1].init.body)
+  assert.equal(inlineBody.size, '1536x1024')
+  assert.match(inlineBody.prompt, /16:9/)
+
+  // 3. 带 data URL 参考图走 CODEX_IMAGE_EDIT_URL
+  const dataUrl = `data:image/png;base64,${png.toString('base64')}`
+  await generateChatGPTSubCover('按风格出图', {
+    storeRoot: root,
+    format: 'png',
+    referenceImage: dataUrl,
+  }, okFetch)
+  assert.equal(calls[2].url, CODEX_IMAGE_EDIT_URL)
+  const editBody = JSON.parse(calls[2].init.body)
+  assert.deepEqual(editBody.images, [{ image_url: dataUrl }])
+
+  // 4. 带 HTTPS 参考图自动下载并转为 data URL 传给 CODEX_IMAGE_EDIT_URL
+  await generateChatGPTSubCover('按人物出图', {
+    storeRoot: root,
+    format: 'png',
+    referenceImage: 'https://example.com/ref.png',
+  }, okFetch)
+  assert.equal(calls[3].url, 'https://example.com/ref.png')
+  assert.equal(calls[4].url, CODEX_IMAGE_EDIT_URL)
+  assert.deepEqual(JSON.parse(calls[4].init.body).images, [{ image_url: dataUrl }])
+
+  // 5. 错误映射与敏感信息脱敏（Review Focus #4）
+  const errReply = (status, body) => async () => Response.json(body, { status })
+  await assert.rejects(
+    generateChatGPTSubCover('p', { storeRoot: root }, errReply(401, { error: { message: 'token expired' } })),
+    /ChatGPT 订阅授权已失效.*重新登录/,
+  )
+  await assert.rejects(
+    generateChatGPTSubCover('p', { storeRoot: root }, errReply(429, { error: { code: 'rate_limit_exceeded' } })),
+    /频率|限流|额度/,
+  )
+  await assert.rejects(
+    generateChatGPTSubCover('p', { storeRoot: root }, errReply(400, { error: { code: 'content_policy_violation' } })),
+    /内容安全审核/,
+  )
+  await assert.rejects(
+    generateChatGPTSubCover('p', { storeRoot: root }, errReply(500, {
+      error: { message: 'boom tok-secret-111 ref-secret-222 acct-secret-333 creator@example.com' },
+    })),
+    err => /HTTP 500/.test(err.message)
+      && !err.message.includes('tok-secret-111')
+      && !err.message.includes('ref-secret-222')
+      && !err.message.includes('acct-secret-333')
+      && !err.message.includes('creator@example.com'),
+  )
 })
