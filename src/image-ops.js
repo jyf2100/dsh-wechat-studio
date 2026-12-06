@@ -78,3 +78,89 @@ export function fitToSize(src, width, height) {
 export function toRatio(buffer, [aw, ah], format = 'png') {
   return encodeImage(cropToAspect(decodeImage(buffer), aw, ah), format)
 }
+
+export function hardMask(maskImage, width, height) {
+  const scaled = maskImage.width === width && maskImage.height === height ? maskImage : resizeBilinear(maskImage, width, height)
+  const out = new Float32Array(width * height)
+  let any = false
+  for (let i = 0; i < out.length; i++) {
+    if (scaled.data[i * 4 + 3] >= 128) { out[i] = 1; any = true }
+  }
+  if (!any) throw Object.assign(new Error('请先涂出要修改的区域。'), { status: 400 })
+  return out
+}
+
+function blurH(src, dst, w, h, r) {
+  const div = 2 * r + 1
+  for (let y = 0; y < h; y++) {
+    const row = y * w
+    let sum = 0
+    for (let x = -r; x <= r; x++) sum += src[row + Math.min(w - 1, Math.max(0, x))]
+    for (let x = 0; x < w; x++) {
+      dst[row + x] = sum / div
+      sum += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)]
+    }
+  }
+}
+
+function blurV(src, dst, w, h, r) {
+  const div = 2 * r + 1
+  for (let x = 0; x < w; x++) {
+    let sum = 0
+    for (let y = -r; y <= r; y++) sum += src[Math.min(h - 1, Math.max(0, y)) * w + x]
+    for (let y = 0; y < h; y++) {
+      dst[y * w + x] = sum / div
+      sum += src[Math.min(h - 1, y + r + 1) * w + x] - src[Math.max(0, y - r) * w + x]
+    }
+  }
+}
+
+function boxBlur(mask, w, h, r, passes = 2) {
+  let a = Float32Array.from(mask)
+  const b = new Float32Array(mask.length)
+  for (let i = 0; i < passes; i++) { blurH(a, b, w, h, r); blurV(b, a, w, h, r) }
+  return a
+}
+
+// 羽化只向内收：结果乘回硬 mask，保证涂抹区域以外的像素一个都不变。
+export function featherMask(hard, w, h, radius) {
+  if (radius <= 0) return Float32Array.from(hard)
+  const soft = boxBlur(hard, w, h, Math.max(1, Math.round(radius / 2)))
+  for (let i = 0; i < soft.length; i++) soft[i] = hard[i] ? Math.min(1, soft[i] * 2 - 1 > 0 ? soft[i] * 2 - 1 : 0.0001) : 0
+  return soft
+}
+
+export function outlineMask(src, hard, { width = 6, color = [255, 0, 255] } = {}) {
+  const grown = boxBlur(hard, src.width, src.height, width, 1)
+  const data = Buffer.from(src.data)
+  for (let i = 0; i < hard.length; i++) {
+    if (!hard[i] && grown[i] > 0) data.set(color, i * 4)
+  }
+  return { width: src.width, height: src.height, data }
+}
+
+export function compositeMasked(base, edited, alpha) {
+  const data = Buffer.from(base.data)
+  for (let i = 0; i < alpha.length; i++) {
+    const a = alpha[i]
+    if (!a) continue
+    const o = i * 4
+    for (let c = 0; c < 3; c++) data[o + c] = Math.round(base.data[o + c] * (1 - a) + edited.data[o + c] * a)
+  }
+  return { width: base.width, height: base.height, data }
+}
+
+export function inpaintReference(originalBuffer, maskBuffer, { width } = {}) {
+  const original = decodeImage(originalBuffer)
+  const hard = hardMask(decodeImage(maskBuffer), original.width, original.height)
+  const ring = width ?? Math.max(4, Math.round(Math.min(original.width, original.height) / 160))
+  return encodeImage(outlineMask(original, hard, { width: ring }), 'png')
+}
+
+export function finishInpaint(originalBuffer, generatedBuffer, maskBuffer, { feather } = {}) {
+  const original = decodeImage(originalBuffer)
+  const edited = fitToSize(decodeImage(generatedBuffer), original.width, original.height)
+  const hard = hardMask(decodeImage(maskBuffer), original.width, original.height)
+  const radius = feather ?? Math.max(4, Math.round(Math.min(original.width, original.height) / 90))
+  return encodeImage(compositeMasked(original, edited, featherMask(hard, original.width, original.height, radius)), 'png')
+}
