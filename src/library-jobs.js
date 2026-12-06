@@ -1,0 +1,129 @@
+// src/library-jobs.js
+// 图库后台任务：文生图、图生图（Phase 4 追加局部重绘与整图改写）。任务在进程内跑，结果写进素材库。
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { generateCoverImage } from './cover.js'
+import { providerMeta } from './cover-options.js'
+import { addAssetRecord, libraryStoreFor, saveLibraryFile } from './image-library.js'
+import { loadInlineStyle } from './inline-skill.js'
+import { acquireJobLeaseSync } from './job-lease.js'
+import { readRefImage, toDataUrl } from './library-refs.js'
+import { hasImageProviderAuth, readSettings } from './settings.js'
+
+export const LIBRARY_ASPECTS = {
+  cover: { ratio: [47, 20], dims: [3008, 1280], bailian: '2048*872', label: '2.35:1', gemini: '21:9' },
+  inline: { ratio: [16, 9], dims: [2048, 1152], bailian: '2048*1152', label: '16:9', gemini: '16:9' },
+  square: { ratio: [1, 1], dims: [2048, 2048], bailian: '1536*1536', label: '1:1', gemini: '1:1' },
+  portrait: { ratio: [3, 4], dims: [1536, 2048], bailian: '1536*2048', label: '3:4', gemini: '3:4' },
+}
+const KEEP_FINISHED_MS = 10 * 60 * 1000
+const jobTables = new WeakMap()
+
+export function libraryImageOptions(provider, aspect) {
+  const spec = LIBRARY_ASPECTS[aspect]
+  if (!spec) throw Object.assign(new Error('图片比例无效。'), { status: 400 })
+  if (provider === 'gemini') return { resolution: '2K', size: '2K', aspectRatio: spec.gemini }
+  const dims = provider === 'bailian' ? spec.bailian : `${spec.dims[0]}x${spec.dims[1]}`
+  return { resolution: dims, size: dims, ...(provider === 'chatgpt-sub' ? { aspectRatio: spec.gemini } : {}) }
+}
+
+export function buildLibraryPrompt({ prompt, aspect, style = null, hasReference = false }) {
+  const spec = LIBRARY_ASPECTS[aspect]
+  return [
+    ...(style ? [style.content, ...(style.guidance ? ['STYLE USAGE GUIDANCE:', style.guidance] : [])] : []),
+    ...(hasReference ? ['Use the supplied reference image as the visual starting point. Keep its subject and composition unless the request below says otherwise.'] : []),
+    String(prompt).trim(),
+    `Compose for a ${spec.label} frame and keep every important element inside the frame. Do not add watermarks or signatures.`,
+  ].join('\n\n')
+}
+
+function table(store) {
+  if (!jobTables.has(store)) jobTables.set(store, new Map())
+  return jobTables.get(store)
+}
+
+export function listLibraryJobs(store) {
+  const jobs = table(store)
+  const now = Date.now()
+  for (const [id, job] of jobs) if (job.finishedAt && now - job.finishedAt > KEEP_FINISHED_MS) jobs.delete(id)
+  return [...jobs.values()].map(({ finishedAt, ...job }) => job).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+export async function resolveImageProvider(root) {
+  const settings = await readSettings(root)
+  const provider = settings.coverProvider
+  const meta = providerMeta(provider)
+  if (!(await hasImageProviderAuth(root, settings, provider))) throw Object.assign(new Error(meta.missingKeyError), { status: 400 })
+  return {
+    provider,
+    apiKey: meta.keyField ? settings[meta.keyField] : '',
+    model: settings[meta.modelField],
+    baseUrl: meta.baseUrlField ? settings[meta.baseUrlField] : '',
+  }
+}
+
+export async function validateGenerateInput(deps, body) {
+  const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
+  if (!prompt) throw Object.assign(new Error('请先写一句提示词。'), { status: 400 })
+  if (prompt.length > 2000) throw Object.assign(new Error('提示词不能超过 2000 字。'), { status: 400 })
+  if (!LIBRARY_ASPECTS[body.aspect]) throw Object.assign(new Error('图片比例无效。'), { status: 400 })
+  const count = body.count ?? 1
+  if (!Number.isInteger(count) || count < 1 || count > 4) throw Object.assign(new Error('生成张数需要在 1 至 4 之间。'), { status: 400 })
+  let bindTo = null
+  if (body.bindTo != null) {
+    const target = body.bindTo?.target
+    if (target !== 'cover' && target !== 'bag') throw Object.assign(new Error('生成后仅支持绑定到封面候选或选题袋。'), { status: 400 })
+    if (target === 'cover' && !body.bindTo.articleId) throw Object.assign(new Error('请选择要绑定封面的文章。'), { status: 400 })
+    if (target === 'bag' && !body.bindTo.bagId) throw Object.assign(new Error('请选择要绑定的选题袋。'), { status: 400 })
+    bindTo = { target, articleId: body.bindTo.articleId ?? null, bagId: body.bindTo.bagId ?? null }
+  }
+  const style = body.styleId ? await loadInlineStyle(body.styleId, join(deps.store.root, 'skills'), { storeRoot: deps.store.root }) : null
+  return { prompt, aspect: body.aspect, count, style, referenceRef: body.referenceRef ?? null, bindTo }
+}
+
+/** 启动文生图或图生图；立即返回任务对象，结果异步写入素材库。 */
+export async function startLibraryGeneration(deps, input, { bindAfter = null } = {}) {
+  const { store, fetchImpl, ownerId = null, hostLabel = 'dsh' } = deps
+  const provider = await resolveImageProvider(store.root)
+  const libraryStore = libraryStoreFor(store)
+  let referenceImage = null
+  if (input.referenceRef) {
+    const [state, library] = await Promise.all([store.read(), libraryStore.read()])
+    referenceImage = toDataUrl(await readRefImage({ root: store.root, articles: state.articles, library, fetchImpl }, input.referenceRef))
+  }
+  const job = {
+    id: randomUUID(), kind: input.referenceRef ? 'img2img' : 'generate', status: 'running',
+    prompt: input.prompt, aspect: input.aspect, count: input.count, done: 0, assetIds: [], errors: [],
+    createdAt: new Date().toISOString(),
+  }
+  const lease = acquireJobLeaseSync(store.root, 'library', `gen-${job.id.slice(0, 8)}`, { ownerId, host: hostLabel, label: '图库生图', kind: 'library', jobId: job.id })
+  table(store).set(job.id, job)
+  const prompt = buildLibraryPrompt({ ...input, hasReference: Boolean(referenceImage) })
+  const options = { ...libraryImageOptions(provider.provider, input.aspect), apiKey: provider.apiKey, model: provider.model, baseUrl: provider.baseUrl, format: 'png', referenceImage, storeRoot: store.root, subject: '图片' }
+  const run = async () => {
+    const { toRatio } = await import('../dist/image-ops.mjs')
+    for (let index = 1; index <= input.count; index++) {
+      try {
+        const raw = await generateCoverImage(provider.provider, prompt, options, fetchImpl)
+        const file = await saveLibraryFile(store.root, toRatio(raw, LIBRARY_ASPECTS[input.aspect].ratio))
+        const record = await libraryStore.update(state => addAssetRecord(state, {
+          file, origin: job.kind, prompt: input.prompt, provider: provider.provider, model: provider.model,
+          parentRef: input.referenceRef ?? null,
+        }))
+        job.assetIds.push(record.id)
+        if (bindAfter) await bindAfter(record)
+      } catch (err) {
+        job.errors.push(`第 ${index} 张：${err.name === 'TimeoutError' ? '生成超时，请重试。' : err.message}`)
+        if (err.nonRetryable) break
+      } finally {
+        job.done = index
+      }
+    }
+  }
+  run().finally(() => {
+    job.status = !job.assetIds.length ? 'failed' : job.errors.length ? 'partial' : 'succeeded'
+    job.finishedAt = Date.now()
+    lease.release()
+  })
+  return job
+}
