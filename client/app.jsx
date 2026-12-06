@@ -2604,18 +2604,18 @@ function CoverStyleDialog({ article }) {
   }, [])
   React.useEffect(() => { void readCoverSettings() }, [readCoverSettings])
   const stylesList = coverStylesState?.styles?.length ? coverStylesState.styles : COVER_STYLES
+  const builtinCount = stylesList.filter(item => item.source !== 'custom').length
   const customCount = stylesList.filter(item => item.source === 'custom').length
   const atLimit = customCount >= CUSTOM_COVER_STYLE_LIMITS.maxStyles
   const provider = settingsStatus === 'ready' ? settings?.coverProvider : null
   const formats = providerFormats(provider)
   const [style, setStyle] = React.useState(selectedCoverStyleId ?? article.cover?.style ?? 'classic')
+  const [styleFilter, setStyleFilter] = React.useState('all')
   const [resolution, setResolution] = React.useState(article.cover?.resolution ?? '2K')
   const [count, setCount] = React.useState(article.cover?.count ?? 1)
   const [format, setFormat] = React.useState(article.cover?.format ?? 'png')
   const [busy, setBusy] = React.useState(false)
   const [deletingId, setDeletingId] = React.useState(null)
-  const scrimRef = React.useRef(null)
-  const [zoom, setZoom] = React.useState(null)
   const effectiveFormat = formats.includes(format) ? format : 'png'
 
   React.useEffect(() => {
@@ -2631,8 +2631,24 @@ function CoverStyleDialog({ article }) {
     }
   }, [coverStylesState, stylesList, style])
 
+  React.useEffect(() => {
+    if (styleFilter === 'custom' && customCount === 0) setStyleFilter('all')
+  }, [styleFilter, customCount])
+
   const { closing, requestClose } = useDialogClose(() => setState({ dialog: null }))
-  const close = () => { if (!busy) requestClose() }
+  const close = React.useCallback(() => { if (!busy) requestClose() }, [busy, requestClose])
+
+  React.useEffect(() => {
+    const onKeyDown = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        close()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [close])
+
   const submit = async event => {
     event.preventDefault()
     if (busy || !provider) return
@@ -2647,7 +2663,6 @@ function CoverStyleDialog({ article }) {
     if (busy || deletingId) return
     if (!(await confirmAction(`确定删除自定义封面风格「${item.name}」吗？\n删除后不影响已生成的文章封面，但后续无法再用此风格。`, { title: '删除自定义封面风格', confirmText: '删除', danger: true }))) return
     setDeletingId(item.id)
-    setZoom(null)
     try {
       await deleteCustomCoverStyle(item.id)
       if (style === item.id) setStyle('classic')
@@ -2658,104 +2673,248 @@ function CoverStyleDialog({ article }) {
       setDeletingId(null)
     }
   }
-  const previewSrcOf = item => (item.source === 'custom' ? item.previewUrl : coverStylePreviews[item.id])
+  const previewSrcOf = item => (item?.source === 'custom' ? item.previewUrl : coverStylePreviews[item?.id])
+  const visibleStyles = styleFilter === 'builtin'
+    ? stylesList.filter(item => item.source !== 'custom')
+    : styleFilter === 'custom'
+      ? stylesList.filter(item => item.source === 'custom')
+      : stylesList
+  const selectedStyle = stylesList.find(item => item.id === style) ?? stylesList[0] ?? null
+  const selectedSrc = previewSrcOf(selectedStyle)
+  const selectedIsCustom = selectedStyle?.source === 'custom'
+  const providerName = COVER_PROVIDERS.find(item => item.id === provider)?.name ?? ''
+  const resolutionSummary = provider === 'chatgpt-sub' ? '服务端尺寸' : resolution
+
   return (
-    <div className={`ws-scrim${closing ? ' is-closing' : ''}`} ref={scrimRef} onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
-      <form className="ws-dialog ws-cover-dialog" role="dialog" aria-modal="true" aria-label="选择封面风格" onSubmit={submit}>
-        <div className="ws-dialog-head">
-          <h2 className="ws-dialog-title">选择封面风格</h2>
-          <button type="button" className="ws-icon-btn" disabled={busy} aria-label="关闭" onClick={close}><Icon name="close" /></button>
-        </div>
+    <div className={`ws-scrim${closing ? ' is-closing' : ''}`} onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
+      <form className="ws-dialog ws-cover-dialog ws-cs" role="dialog" aria-modal="true" aria-label="选择封面风格" onSubmit={submit}>
+        <header className="ws-cs-head">
+          <div className="ws-cs-head-left">
+            <h2 className="ws-cs-title">选择封面风格</h2>
+            <span className="ws-cs-kicker" aria-hidden="true">STYLE ATELIER</span>
+            <div className="ws-cs-filters" role="tablist" aria-label="筛选封面风格">
+              <button type="button" role="tab" aria-selected={styleFilter === 'all'} className={styleFilter === 'all' ? 'is-on' : ''} onClick={() => setStyleFilter('all')}>
+                全部 <em>{stylesList.length}</em>
+              </button>
+              <button type="button" role="tab" aria-selected={styleFilter === 'builtin'} className={styleFilter === 'builtin' ? 'is-on' : ''} onClick={() => setStyleFilter('builtin')}>
+                内置 <em>{builtinCount}</em>
+              </button>
+              {customCount > 0 ? (
+                <button type="button" role="tab" aria-selected={styleFilter === 'custom'} className={styleFilter === 'custom' ? 'is-on' : ''} onClick={() => setStyleFilter('custom')}>
+                  自定义 <em>{customCount}</em>
+                </button>
+              ) : null}
+            </div>
+          </div>
+          <div className="ws-cs-head-right">
+            <button
+              type="button"
+              className="ws-cs-new-btn"
+              disabled={busy || atLimit}
+              title={atLimit ? `已达 ${CUSTOM_COVER_STYLE_LIMITS.maxStyles} 套自定义风格上限` : '上传参考图或写诉求，新建自定义封面风格'}
+              onClick={() => openCustomCoverStyleWizard({ mode: 'create', returnTo: 'cover' })}
+            >
+              <Icon name="plus" size={13} />
+              <span>{atLimit ? `已达 ${CUSTOM_COVER_STYLE_LIMITS.maxStyles} 套上限` : '新建风格'}</span>
+            </button>
+            <button type="button" className="ws-icon-btn" disabled={busy} aria-label="关闭" onClick={close}>
+              <Icon name="close" />
+            </button>
+          </div>
+        </header>
+
         <CustomCoverTestBanner returnTo="cover" />
-        <div className="ws-cover-dialog-body">
-          <fieldset className="ws-cover-gallery" disabled={busy}>
-            <legend>风格</legend>
+
+        <div className="ws-cs-body">
+          <fieldset className="ws-cs-gallery" disabled={busy}>
+            <legend className="ws-sr">风格列表</legend>
             {coverStylesState?.error ? (
-              <p className="ws-warn ws-small" role="status">读取自定义封面风格失败：{coverStylesState.error}</p>
+              <p className="ws-cs-notice is-bad" role="status">读取自定义封面风格失败：{coverStylesState.error}</p>
             ) : null}
             {coverStylesState?.warnings?.length ? (
-              <p className="ws-warn ws-small" role="status">{coverStylesState.warnings.join(' ')}</p>
+              <p className="ws-cs-notice" role="status">{coverStylesState.warnings.join(' ')}</p>
             ) : null}
-            <div className="ws-cover-style-grid">
-              {stylesList.map(item => {
+            <div className="ws-cs-grid">
+              {visibleStyles.map(item => {
                 const isCustom = item.source === 'custom'
+                const isSelected = style === item.id
                 const src = previewSrcOf(item)
                 return (
-                  <label className={`ws-choice ws-cover-style ${style === item.id ? 'is-on' : ''} ${isCustom ? 'is-custom' : ''}`} key={item.id}
-                    onMouseEnter={event => { if (src) setZoom({ el: event.currentTarget, src }) }} onMouseLeave={() => setZoom(null)}>
-                    <input type="radio" aria-label={item.name} name="cover-style" value={item.id} checked={style === item.id} onChange={() => setStyle(item.id)} />
-                    <span className="ws-cover-style-body">
-                      <span className="ws-cover-style-media">
-                        {src ? <img src={src} alt="" /> : <span className="ws-cover-placeholder-art"><span>{item.name}</span></span>}
-                        {isCustom ? <span className="ws-cover-badge">自定义</span> : null}
-                      </span>
-                      <span className="ws-cover-style-foot">
-                        <strong>{item.name}</strong>
-                        {isCustom ? (
-                          <span className="ws-cover-style-actions">
-                            <button
-                              type="button"
-                              className="ws-link"
-                              disabled={busy || Boolean(deletingId)}
-                              onClick={event => {
-                                event.preventDefault()
-                                event.stopPropagation()
-                                setZoom(null)
-                                openCustomCoverStyleWizard({ mode: 'edit', styleId: item.id, returnTo: 'cover' })
-                              }}
-                            >编辑</button>
-                            <button
-                              type="button"
-                              className="ws-link is-danger"
-                              disabled={busy || deletingId === item.id}
-                              onClick={event => void onDeleteCustom(event, item)}
-                            >{deletingId === item.id ? '删除中' : '删除'}</button>
-                          </span>
-                        ) : null}
-                      </span>
+                  <label
+                    key={item.id}
+                    className={`ws-cs-card${isSelected ? ' is-on' : ''}${isCustom ? ' is-custom' : ''}`}
+                  >
+                    <input
+                      type="radio"
+                      aria-label={item.name}
+                      name="cover-style"
+                      value={item.id}
+                      checked={isSelected}
+                      onChange={() => setStyle(item.id)}
+                    />
+                    <span className="ws-cs-card-media">
+                      {src ? (
+                        <img src={src} alt="" loading="lazy" />
+                      ) : (
+                        <span className="ws-cs-card-placeholder"><span>{item.name}</span></span>
+                      )}
+                      {isCustom ? <span className="ws-cs-tag">自定</span> : null}
+                      {isSelected ? (
+                        <span className="ws-cs-check" aria-hidden="true">
+                          <Icon name="check" size={11} />
+                        </span>
+                      ) : null}
                     </span>
+                    <span className="ws-cs-card-name" title={item.name}>{item.name}</span>
                   </label>
                 )
               })}
-              <button
-                type="button"
-                className="ws-cover-style-add"
-                disabled={busy || atLimit}
-                title={atLimit ? `已达 ${CUSTOM_COVER_STYLE_LIMITS.maxStyles} 套自定义风格上限` : '上传参考图或写诉求，新建自定义封面风格'}
-                onClick={() => {
-                  setZoom(null)
-                  openCustomCoverStyleWizard({ mode: 'create', returnTo: 'cover' })
-                }}
-              >
-                <span className="ws-cover-style-add-plus">+</span>
-                <strong>{atLimit ? `已达 ${CUSTOM_COVER_STYLE_LIMITS.maxStyles} 套上限` : '自定义风格'}</strong>
-              </button>
             </div>
-            <p className="ws-cover-style-description">{stylesList.find(item => item.id === style)?.description}</p>
           </fieldset>
-          <div className="ws-cover-options">
-            <CoverOptionGroup label="选择分辨率" name="cover-resolution" options={COVER_RESOLUTIONS}
-              value={resolution} onChange={setResolution} disabled={busy || provider === 'chatgpt-sub'} />
-            {provider === 'chatgpt-sub'
-              ? <p className="ws-muted ws-small">ChatGPT 订阅通道的输出尺寸由服务端决定，不支持手动切换分辨率。</p>
-              : null}
-            <CoverOptionGroup label="生成张数" name="cover-count" options={Array.from({ length: MAX_COVER_COUNT }, (_, i) => i + 1)}
-              value={count} onChange={setCount} disabled={busy} />
-            {provider ? <>
-              <CoverOptionGroup label="图片格式" name="cover-format" options={formats}
-                value={effectiveFormat} onChange={setFormat} disabled={busy} />
-              <p className="ws-muted ws-small">当前提供方：{COVER_PROVIDERS.find(item => item.id === provider)?.name}，在「设置 · 封面生成」里切换。</p>
-              {settings?.portraitIsAuthorSample ? <p className="ws-warn ws-small" role="status">当前参考图是插件作者的示例照片，生成的封面会是作者的脸。请到「设置 · 封面生成」换成自己的照片。</p> : null}
-            </> : settingsStatus === 'failed' ? <p className="ws-warn ws-small" role="status">无法读取封面设置。<button type="button" className="ws-link" onClick={readCoverSettings}>重试</button></p>
-              : <p className="ws-muted ws-small" role="status">正在读取封面设置…</p>}
+
+          <aside className="ws-cs-inspector" aria-label="已选风格与生成参数">
+            {selectedStyle ? (
+              <div className="ws-cs-specimen">
+                <div className="ws-cs-mat">
+                  <div className="ws-cs-mat-frame">
+                    {selectedSrc ? (
+                      <img src={selectedSrc} alt={selectedStyle.name} />
+                    ) : (
+                      <span className="ws-cs-card-placeholder"><span>{selectedStyle.name}</span></span>
+                    )}
+                  </div>
+                </div>
+                <div className="ws-cs-specimen-head">
+                  <h3 className="ws-cs-specimen-title">{selectedStyle.name}</h3>
+                  {selectedIsCustom ? (
+                    <div className="ws-cs-specimen-ops">
+                      <button
+                        type="button"
+                        className="ws-cs-inline-btn"
+                        disabled={busy || Boolean(deletingId)}
+                        onClick={event => {
+                          event.preventDefault()
+                          openCustomCoverStyleWizard({ mode: 'edit', styleId: selectedStyle.id, returnTo: 'cover' })
+                        }}
+                      >
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        className="ws-cs-inline-btn is-danger"
+                        disabled={busy || deletingId === selectedStyle.id}
+                        onClick={event => void onDeleteCustom(event, selectedStyle)}
+                      >
+                        {deletingId === selectedStyle.id ? '删除中' : '删除'}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+                {selectedStyle.description ? (
+                  <p className="ws-cs-specimen-desc">{selectedStyle.description}</p>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="ws-cs-params">
+              {provider === 'chatgpt-sub' ? (
+                <div className="ws-cs-spec-row">
+                  <span className="ws-cs-spec-label">输出分辨率</span>
+                  <span className="ws-cs-spec-val" title="ChatGPT 订阅通道的输出尺寸由服务端决定，不支持手动切换">服务端自动决定</span>
+                </div>
+              ) : (
+                <CoverOptionGroup
+                  label="输出分辨率"
+                  name="cover-resolution"
+                  options={COVER_RESOLUTIONS}
+                  value={resolution}
+                  onChange={setResolution}
+                  disabled={busy}
+                />
+              )}
+
+              <CoverOptionGroup
+                label="生成张数"
+                name="cover-count"
+                options={Array.from({ length: MAX_COVER_COUNT }, (_, i) => i + 1)}
+                value={count}
+                onChange={setCount}
+                disabled={busy}
+              />
+
+              {provider ? (
+                <CoverOptionGroup
+                  label="图片格式"
+                  name="cover-format"
+                  options={formats}
+                  value={effectiveFormat}
+                  onChange={setFormat}
+                  disabled={busy}
+                />
+              ) : null}
+            </div>
+
+            <div className="ws-cs-colophon">
+              {provider ? (
+                <>
+                  <div className="ws-cs-provider-row">
+                    <span>生成引擎</span>
+                    <div className="ws-cs-provider-right">
+                      <strong>{providerName}</strong>
+                      <button
+                        type="button"
+                        className="ws-cs-inline-btn"
+                        disabled={busy}
+                        onClick={() => setState({ dialog: 'settings', settingsPage: 'cover' })}
+                      >
+                        切换
+                      </button>
+                    </div>
+                  </div>
+                  {settings?.portraitIsAuthorSample ? (
+                    <div className="ws-cs-portrait-warn" role="status">
+                      <p>当前使用作者示例参考照，成图会出镜示例人脸。</p>
+                      <button
+                        type="button"
+                        className="ws-cs-portrait-link"
+                        disabled={busy}
+                        onClick={() => setState({ dialog: 'settings', settingsPage: 'persona' })}
+                      >
+                        去更换参考照 →
+                      </button>
+                    </div>
+                  ) : null}
+                </>
+              ) : settingsStatus === 'failed' ? (
+                <p className="ws-cs-notice is-bad" role="status">
+                  无法读取封面设置。<button type="button" className="ws-cs-inline-btn" onClick={readCoverSettings}>重试</button>
+                </p>
+              ) : (
+                <p className="ws-cs-loading" role="status">正在读取封面设置…</p>
+              )}
+            </div>
+          </aside>
+        </div>
+
+        <footer className="ws-cs-foot">
+          <div className="ws-cs-summary">
+            {selectedStyle ? (
+              <span>
+                <strong>{selectedStyle.name}</strong>
+                {' · '}
+                {count} 张
+                {provider ? ` · ${effectiveFormat.toUpperCase()} · ${resolutionSummary}` : ''}
+              </span>
+            ) : null}
           </div>
-        </div>
-        <div className="ws-dialog-foot">
-          <button type="button" className="ws-btn" disabled={busy} onClick={close}>取消</button>
-          <button type="submit" className="ws-btn is-primary" disabled={busy || !provider}>{busy ? '正在提交…' : '生成封面'}</button>
-        </div>
+          <div className="ws-cs-foot-ops">
+            <button type="button" className="ws-btn" disabled={busy} onClick={close}>取消</button>
+            <button type="submit" className="ws-btn is-primary" disabled={busy || !provider}>
+              {busy ? '正在提交…' : '生成封面'}
+            </button>
+          </div>
+        </footer>
       </form>
-      <CoverZoom scrim={scrimRef.current} target={zoom?.el} src={zoom?.src} maxWidth={560} />
     </div>
   )
 }
