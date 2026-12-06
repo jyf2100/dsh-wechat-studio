@@ -1,34 +1,8 @@
 import jpeg from 'jpeg-js'
 import { PNG } from 'pngjs'
+import { jpegDimensions, pngDimensions } from './image-meta.js'
 
-const SOF_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf])
 const MAX_PIXELS = 4700 * 2000
-
-function pngDimensions(image) {
-  if (image.length < 24 || image.toString('hex', 0, 8) !== '89504e470d0a1a0a' || image.toString('ascii', 12, 16) !== 'IHDR') return null
-  return { width: image.readUInt32BE(16), height: image.readUInt32BE(20) }
-}
-
-function jpegDimensions(image) {
-  if (image.length < 4 || image[0] !== 0xff || image[1] !== 0xd8) return null
-  let offset = 2
-  while (offset + 3 < image.length) {
-    if (image[offset] !== 0xff) return null
-    while (offset < image.length && image[offset] === 0xff) offset++
-    const marker = image[offset++]
-    if (marker === 0xda || marker === 0xd9) return null
-    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue
-    if (offset + 2 > image.length) return null
-    const length = image.readUInt16BE(offset)
-    if (length < 2 || offset + length > image.length) return null
-    if (SOF_MARKERS.has(marker)) {
-      if (length < 7) return null
-      return { width: image.readUInt16BE(offset + 5), height: image.readUInt16BE(offset + 3) }
-    }
-    offset += length
-  }
-  return null
-}
 
 // 47:20 = 公众号封面 2.35:1。尺寸闸在完整解码前执行，避免异常图片占用过多内存。
 export function cropCover(image, format) {
