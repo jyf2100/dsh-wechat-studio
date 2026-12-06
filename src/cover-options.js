@@ -119,6 +119,7 @@ export const COVER_PROVIDER_META = {
     subtitle: 'GPT Image · 订阅登录',
     authMode: 'subscription',
     fixedModel: true,
+    fixedResolution: true,
     modelField: 'chatgptSubModel',
     keyField: null,
     keySetField: 'chatgptSubLoggedIn',

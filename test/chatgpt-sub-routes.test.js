@@ -225,6 +225,8 @@ test('ChatGPT 订阅全链路：未登录拦截 400，已登录完成封面生�
   assert.equal(calls[0].url, CODEX_IMAGE_URL)
   assert.equal(current.cover.provider, 'chatgpt-sub')
   assert.equal(current.cover.model, CODEX_IMAGE_MODEL)
+  assert.equal(current.cover.resolution, null)
+  assert.equal(current.coverRuns[0].resolution, null)
   assert.ok(current.cover.id)
   } finally {
     dispose()
@@ -291,4 +293,37 @@ test('KIMI 回归 3 路由端到端：批量生成 4 张封面遇到 429 限流�
   } finally {
     dispose()
   }
+})
+
+test('KIMI 回归 4：CLI cover 使用 chatgpt-sub 时 resolution 返回 null，不误报 1K/2K', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ws-chatgpt-sub-cli-res-'))
+  await updateSettings(root, { coverProvider: 'chatgpt-sub' })
+  await saveChatGPTSubBlob(root, {
+    accessToken: 'cli-res-tok',
+    refreshToken: 'cli-res-ref',
+    expiresAt: Date.now() + 3600_000,
+    email: 'res@example.com',
+    label: 'res@example.com',
+    accountId: 'acct-res',
+  })
+  const promptPath = join(root, 'prompt.txt')
+  const { writeFile } = await import('node:fs/promises')
+  await writeFile(promptPath, '一张简洁的暖纸风公众号封面', 'utf8')
+  const png = makePng(94, 40)
+
+  let stdout = ''
+  let stderr = ''
+  const exitCode = await runCli(
+    ['cover', '--prompt-file', promptPath, '--resolution', '1K', '--data-dir', root, '--json'],
+    {
+      env: {},
+      fetchImpl: async () => Response.json({ data: [{ b64_json: png.toString('base64') }] }),
+      stdout: { write: chunk => { stdout += chunk } },
+      stderr: { write: chunk => { stderr += chunk } },
+    },
+  )
+  assert.equal(exitCode, 0, stderr)
+  const payload = JSON.parse(stdout)
+  assert.equal(payload.provider, 'chatgpt-sub')
+  assert.equal(payload.resolution, null)
 })

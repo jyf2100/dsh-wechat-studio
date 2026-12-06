@@ -1913,7 +1913,7 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
       styleName: resolved.name,
       provider,
       model,
-      resolution,
+      resolution: meta.fixedResolution ? null : resolution,
       count,
       generatedCount,
       status: coverRun?.status || 'succeeded',

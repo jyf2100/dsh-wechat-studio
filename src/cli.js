@@ -800,7 +800,7 @@ async function handleCover(argv, io, secrets) {
     style: values.style,
     provider,
     format: values.format,
-    resolution: values.resolution,
+    resolution: meta.fixedResolution ? null : values.resolution,
     savedPath,
     out: values.out ?? null,
     prompt,

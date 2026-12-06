@@ -2810,7 +2810,7 @@ function CoverHistoryDialog({ article }) {
                 <h3>{styleName(run)}</h3>
                 <span className={`ws-history-status is-${run.status}`}>{coverRunStatus[run.status]}</span>
               </div>
-              <p className="ws-history-meta">{[new Date(run.createdAt).toLocaleString('zh-CN'), run.model, run.resolution, run.format?.toUpperCase()].filter(Boolean).join(' · ')}</p>
+              <p className="ws-history-meta">{[new Date(run.createdAt).toLocaleString('zh-CN'), run.model, run.provider === 'chatgpt-sub' ? '服务端决定' : run.resolution, run.format?.toUpperCase()].filter(Boolean).join(' · ')}</p>
               <CoverJobProgress job={article.coverJob?.id === run.id ? article.coverJob : null} />
               <div className={`ws-history-images ${run.images.length > 1 ? 'is-grid' : ''}`}>
                 {run.images.map((image, index) => (

@@ -1705,7 +1705,7 @@ export async function route(deps, req, res) {
       const started = startCover(deps, article, apiKey, {
         style: resolved.id,
         styleName: resolved.name,
-        resolution,
+        resolution: meta.fixedResolution ? null : resolution,
         count,
         format,
         model,
