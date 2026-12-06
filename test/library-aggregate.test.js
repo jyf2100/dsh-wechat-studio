@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createArticle } from '../src/article.js'
-import { bodyImageUrl, collectArticleImages, refKey } from '../src/library-aggregate.js'
+import { bodyImageUrl, buildLibraryView, collectArticleImages, refKey } from '../src/library-aggregate.js'
 
 function sample() {
   const article = createArticle({ markdown: '# 标题\n\n第一段，讲概念。\n\n![截图一](https://img.example.com/a.png)\n\n第三段。' })
@@ -70,4 +70,27 @@ test('bodyImageUrl 处理远程、备稿本地图与无法解析的路径', () =
     'wechat-studio/prep/assets?id=55555555-5555-4555-8555-555555555555&ext=png',
   )
   assert.equal(bodyImageUrl('./local/x.png'), '')
+})
+
+test('buildLibraryView 合并多篇稿件与素材，素材继承版本链所属文章', () => {
+  const article = sample()
+  const assets = [
+    { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', format: 'png', origin: 'generate', prompt: '一只鲸鱼', createdAt: '2026-12-01T00:00:00.000Z', parentRef: null, chainKey: 'asset:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', bindings: [] },
+    {
+      id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', format: 'png', origin: 'refine', createdAt: '2026-12-02T00:00:00.000Z',
+      parentRef: { kind: 'cover', articleId: article.id, imageId: '22222222-2222-4222-8222-222222222222' },
+      chainKey: `cover:${article.id}:22222222-2222-4222-8222-222222222222`, bindings: [],
+    },
+  ]
+  const view = buildLibraryView({ articles: [article], assets, jobs: [], problems: 0 })
+  const free = view.items.find(item => item.ref.assetId === assets[0].id)
+  const refined = view.items.find(item => item.ref.assetId === assets[1].id)
+  assert.equal(free.articleId, null)
+  assert.equal(free.kind, 'asset')
+  assert.equal(refined.articleId, article.id)
+  assert.equal(refined.chainKey, assets[1].chainKey)
+  assert.equal(refined.url, `wechat-studio/library/file?id=${assets[1].id}`)
+  assert.equal(view.counts.cover, 2)
+  assert.equal(view.counts.asset, 2)
+  assert.equal(view.failedArticles, 0)
 })

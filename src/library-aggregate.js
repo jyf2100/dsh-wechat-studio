@@ -85,3 +85,41 @@ export function collectArticleImages(article) {
   }
   return items
 }
+
+const ARTICLE_KEY_RE = /^(?:cover|inline|body):([^:]+):/
+
+export function assetItem(asset, articleTitles) {
+  const ref = { kind: 'asset', assetId: asset.id }
+  const ownerId = ARTICLE_KEY_RE.exec(asset.chainKey ?? '')?.[1] ?? null
+  const ownerTitle = ownerId ? articleTitles.get(ownerId) ?? null : null
+  return {
+    ref, key: refKey(ref), chainKey: asset.chainKey ?? refKey(ref),
+    articleId: ownerTitle ? ownerId : null, articleTitle: ownerTitle ?? '', articleUpdatedAt: '',
+    kind: 'asset', origin: asset.origin, inUse: false,
+    url: `wechat-studio/library/file?${new URLSearchParams({ id: asset.id })}`,
+    format: asset.format, width: asset.width ?? 0, height: asset.height ?? 0,
+    prompt: asset.prompt ?? '', provider: asset.provider ?? '', model: asset.model ?? '',
+    createdAt: asset.createdAt ?? '', title: '', anchorBlockId: null, anchorText: '',
+    annotations: Array.isArray(asset.annotations) ? asset.annotations : null,
+    parentRef: asset.parentRef ?? null,
+    bindings: (asset.bindings ?? []).map(binding => ({ ...binding, articleTitle: binding.articleId ? articleTitles.get(binding.articleId) ?? '' : '' })),
+  }
+}
+
+export function buildLibraryView({ articles, assets, jobs, problems }) {
+  const active = (articles ?? []).filter(article => !article.archivedAt)
+  const titles = new Map(active.map(article => [article.id, article.title || article.topic || '未命名文章']))
+  const items = [
+    ...active.flatMap(collectArticleImages),
+    ...(assets ?? []).map(asset => assetItem(asset, titles)),
+  ]
+  const counts = Object.fromEntries(LIBRARY_KINDS.map(kind => [kind, items.filter(item => item.kind === kind).length]))
+  return {
+    items,
+    counts,
+    jobs: jobs ?? [],
+    failedArticles: problems ?? 0,
+    articles: active.map(article => ({ id: article.id, title: titles.get(article.id), updatedAt: article.updatedAt ?? '' }))
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))),
+  }
+}
