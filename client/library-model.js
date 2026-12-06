@@ -19,12 +19,15 @@ export function groupByChain(items) {
     chains.set(item.chainKey, list)
   }
   return [...chains.entries()].map(([chainKey, list]) => {
-    const versions = [...list].sort(byTime)
-    const lead = versions.find(item => item.inUse) ?? versions[versions.length - 1]
+    const versions = [...list].sort((a, b) => Number(b.origin === 'snapshot') - Number(a.origin === 'snapshot') || byTime(a, b))
+    const candidates = versions.filter(item => item.origin !== 'snapshot')
+    const pool = candidates.length ? candidates : versions
+    const lead = pool.find(item => item.inUse) ?? pool[pool.length - 1]
     const root = versions.find(item => item.key === chainKey) ?? versions[0]
+    const visibleVersions = candidates.length ? candidates : versions
     return {
       chainKey, lead, root, versions,
-      versionLabel: versions.length > 1 ? `v${versions.length}` : '',
+      versionLabel: visibleVersions.length > 1 ? `v${visibleVersions.length}` : '',
       articleId: versions.find(item => item.articleId)?.articleId ?? null,
       articleTitle: versions.find(item => item.articleTitle)?.articleTitle ?? '',
       articleUpdatedAt: versions.reduce((max, item) => (String(item.articleUpdatedAt) > max ? String(item.articleUpdatedAt) : max), ''),

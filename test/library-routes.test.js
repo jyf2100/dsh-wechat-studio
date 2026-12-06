@@ -97,3 +97,17 @@ test('failedArticles 只统计未加载的损坏稿件，不把历史恢复等�
   assert.equal(body2.failedArticles, 0)
   void request
 })
+
+test('library/import 把正文远程图复制成 snapshot 素材并复用', async () => {
+  const { PNG } = await import('pngjs')
+  const png = PNG.sync.write({ width: 2, height: 2, data: Buffer.alloc(16, 1) })
+  const { request, article } = await setupLibrary({ fetchImpl: async () => new Response(png, { headers: { 'content-type': 'image/png' } }) })
+  const ref = { kind: 'body', articleId: article.id, blockId: article.blocks[1].id, index: 0 }
+  const first = await request('library/import', { ref })
+  assert.equal(first.status, 200, first.body.error)
+  const second = await request('library/import', { ref })
+  assert.equal(first.body.assetId, second.body.assetId)
+  const snapshot = second.body.library.items.find(item => item.ref.assetId === first.body.assetId)
+  assert.equal(snapshot.origin, 'snapshot')
+  assert.equal(snapshot.chainKey, `body:${article.id}:${ref.blockId}:0`)
+})

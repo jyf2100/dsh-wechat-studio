@@ -17,12 +17,20 @@ const items = [
   { key: 'body:a2:b1:0', chainKey: 'body:a2:b1:0', kind: 'body', inUse: true, createdAt: '', articleId: 'a2', articleTitle: 'Agent 翻邮箱', articleUpdatedAt: '2026-12-06', prompt: '', title: '截图', anchorText: '截图' },
 ]
 
-test('groupByChain 折叠版本链，代表图优先取在用', () => {
+test('groupByChain 折叠版本链，代表图优先取在用；snapshot 排链首且不抢代表图', () => {
   const cards = groupByChain(items)
   const c2 = cards.find(card => card.chainKey === 'cover:a1:c2')
   assert.equal(c2.versions.length, 2)
   assert.equal(c2.lead.key, 'cover:a1:c2')
   assert.equal(c2.versionLabel, 'v2')
+
+  const withSnap = [
+    { key: 'body:a2:b1:0', chainKey: 'body:a2:b1:0', kind: 'body', inUse: false, createdAt: '', articleId: 'a2', articleTitle: 'T', articleUpdatedAt: '', prompt: '', title: '', anchorText: '' },
+    { key: 'asset:snap', chainKey: 'body:a2:b1:0', kind: 'asset', origin: 'snapshot', inUse: false, createdAt: '2026-12-06', articleId: 'a2', articleTitle: 'T', articleUpdatedAt: '', prompt: '', title: '', anchorText: '' },
+  ]
+  const [snapCard] = groupByChain(withSnap)
+  assert.equal(snapCard.versions[0].origin, 'snapshot')
+  assert.equal(snapCard.lead.key, 'body:a2:b1:0')
 })
 
 test('cardKind 让精修版跟随链根类型，散页素材绑定成封面后归类为封面', () => {

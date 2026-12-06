@@ -1,6 +1,7 @@
 // client/library.jsx
 // 图库：暗房印样（contact sheet）布局，按文章分组、等高成行、版本叠放；支持生图、上传、绑定与灯箱预览。
 import React from 'react'
+import { ImageCanvas } from './image-canvas.jsx'
 import { BindDialog } from './library-bind.jsx'
 import { GenerateDrawer } from './library-generate.jsx'
 import { buildLibrarySections, cardKind, groupByChain, KIND_LABELS, LIBRARY_FILTERS } from './library-model.js'
@@ -122,6 +123,7 @@ export function LibraryView() {
   const [lightbox, setLightbox] = React.useState(null)
   const [drawer, setDrawer] = React.useState(null)
   const [bindCard, setBindCard] = React.useState(null)
+  const [canvasCard, setCanvasCard] = React.useState(null)
   const [dragOver, setDragOver] = React.useState(false)
   const searchRef = React.useRef(null)
   const uploadInputRef = React.useRef(null)
@@ -132,7 +134,7 @@ export function LibraryView() {
   }, [])
   usePoll(Boolean(library?.jobs?.some(job => job.status === 'running')), () => loadLibrary({ quiet: true }), 1500)
 
-  const modalOpen = Boolean(lightbox || drawer || bindCard)
+  const modalOpen = Boolean(lightbox || drawer || bindCard || canvasCard)
 
   React.useEffect(() => {
     const onKeyDown = event => {
@@ -518,6 +520,7 @@ export function LibraryView() {
                   brokenKeys={brokenKeys}
                   onMarkBroken={markBroken}
                   onPreview={setLightbox}
+                  onRefine={setCanvasCard}
                   onImg2Img={lead => setDrawer({ reference: lead })}
                   onBind={setBindCard}
                   onDelete={handleDeleteAsset}
@@ -539,6 +542,7 @@ export function LibraryView() {
           card={lightbox}
           catalogNo={stats.catalogNos.get(lightbox.chainKey)}
           onClose={() => setLightbox(null)}
+          onRefine={card => { setLightbox(null); setCanvasCard(card) }}
           onImg2Img={lead => { setLightbox(null); setDrawer({ reference: lead }) }}
           onBind={card => { setLightbox(null); setBindCard(card) }}
           onDelete={handleDeleteAsset}
@@ -560,6 +564,10 @@ export function LibraryView() {
 
       {bindCard ? (
         <BindDialog card={bindCard} onClose={() => setBindCard(null)} />
+      ) : null}
+
+      {canvasCard ? (
+        <ImageCanvas card={canvasCard} onClose={() => setCanvasCard(null)} />
       ) : null}
     </section>
   )
@@ -593,7 +601,7 @@ function LibrarySection({
   collapsed, onToggleCollapsed, onOnlyAssets,
   globalHistoryOpen, historyOpen, onToggleHistory,
   catalogNos, brokenKeys, onMarkBroken, onPreview,
-  onImg2Img, onBind, onDelete,
+  onRefine, onImg2Img, onBind, onDelete,
 }) {
   const isArticle = !isLoose && !isFlat
   const breakdown = React.useMemo(() => {
@@ -655,6 +663,7 @@ function LibrarySection({
               broken={Boolean(card.lead.broken) || brokenKeys.has(card.lead.key)}
               onMarkBroken={onMarkBroken}
               onPreview={onPreview}
+              onRefine={onRefine}
               onImg2Img={onImg2Img}
               onBind={onBind}
               onDelete={onDelete}
@@ -689,7 +698,7 @@ function LibrarySection({
   )
 }
 
-function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, onImg2Img, onBind, onDelete, showArticleTitle }) {
+function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, onRefine, onImg2Img, onBind, onDelete, showArticleTitle }) {
   const [ar, setAr] = React.useState(() => initialAspect(card))
   const kind = cardKind(card)
   const lead = card.lead
@@ -758,8 +767,9 @@ function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, onImg2I
             {card.inUse ? <span className="ws-lib-chip is-live" title="文章正在使用">在用</span> : null}
             {versionCount > 1 ? <span className="ws-lib-chip is-ver">v{versionCount}<em>/{versionCount}</em></span> : null}
             <div className="ws-lib-ops" onClick={event => event.stopPropagation()}>
+              <button type="button" className="is-pri" onClick={() => onRefine(card)}>精修</button>
               {isAsset ? (
-                <button type="button" className="is-pri" onClick={() => onBind(card)}>绑定</button>
+                <button type="button" onClick={() => onBind(card)}>绑定</button>
               ) : null}
               <button type="button" onClick={() => onImg2Img(lead)}>图生图</button>
               {!isRemoteBody ? (
@@ -787,7 +797,7 @@ function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, onImg2I
   )
 }
 
-function LibraryLightbox({ card, catalogNo, onClose, onImg2Img, onBind, onDelete }) {
+function LibraryLightbox({ card, catalogNo, onClose, onRefine, onImg2Img, onBind, onDelete }) {
   const kind = cardKind(card)
   const lead = card.lead
   const isAsset = lead.kind === 'asset'
@@ -865,7 +875,8 @@ function LibraryLightbox({ card, catalogNo, onClose, onImg2Img, onBind, onDelete
             {catalogNo ? <span className="ws-lib-cap-no">№ {catalogNo}</span> : null}
           </div>
           <div className="ws-lib-lb-actions">
-            {isAsset ? <button type="button" className="ws-lib-btn is-dark" onClick={() => onBind(card)}>绑定</button> : null}
+            <button type="button" className="ws-lib-btn is-dark" onClick={() => onRefine(card)}>精修</button>
+            {isAsset ? <button type="button" className="ws-lib-btn is-line" onClick={() => onBind(card)}>绑定</button> : null}
             <button type="button" className="ws-lib-btn is-line" onClick={() => onImg2Img(lead)}>图生图</button>
             {card.articleId ? <button type="button" className="ws-lib-btn is-line" onClick={jump}>去稿面</button> : null}
             {!isRemoteBody ? (
