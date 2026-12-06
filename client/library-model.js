@@ -45,16 +45,16 @@ export function matchesQuery(card, query) {
     .some(value => String(value ?? '').toLowerCase().includes(q)))
 }
 
-export function buildLibrarySections(items, { kind = 'all', query = '', layout = 'article', historyOpen = new Set() } = {}) {
+export function buildLibrarySections(items, { kind = 'all', query = '', layout = 'article', historyOpen = new Set(), showAllHistory = false } = {}) {
   const cards = groupByChain(items)
     .filter(card => kind === 'all' || cardKind(card) === kind)
     .filter(card => matchesQuery(card, query))
   if (!cards.length) return []
   const newestFirst = (a, b) => String(b.lead.createdAt ?? '').localeCompare(String(a.lead.createdAt ?? ''))
-  if (layout === 'flat') return [{ id: 'flat', title: '', cards: [...cards].sort(newestFirst), hiddenCovers: 0 }]
+  if (layout === 'flat') return [{ id: 'flat', title: '', cards: [...cards].sort(newestFirst), hiddenCovers: 0, hiddenCards: [] }]
   const sections = []
   const free = cards.filter(card => !card.articleId).sort(newestFirst)
-  if (free.length) sections.push({ id: 'assets', title: '素材区', cards: free, hiddenCovers: 0 })
+  if (free.length) sections.push({ id: 'assets', title: '散页', cards: free, hiddenCovers: 0, hiddenCards: [] })
   const byArticle = new Map()
   for (const card of cards.filter(item => item.articleId)) {
     const list = byArticle.get(card.articleId) ?? []
@@ -64,11 +64,13 @@ export function buildLibrarySections(items, { kind = 'all', query = '', layout =
   const order = { cover: 0, inline: 1, body: 2, asset: 3 }
   const articleSections = [...byArticle.entries()].map(([id, list]) => {
     const sorted = [...list].sort((a, b) => order[cardKind(a)] - order[cardKind(b)] || Number(b.inUse) - Number(a.inUse) || newestFirst(a, b))
-    const open = historyOpen.has(id) || kind === 'cover'
+    const open = showAllHistory || historyOpen.has(id) || kind === 'cover'
     const visible = open ? sorted : sorted.filter(card => cardKind(card) !== 'cover' || card.inUse)
+    const hiddenCards = open ? [] : sorted.filter(card => cardKind(card) === 'cover' && !card.inUse)
     return {
       id, title: list[0].articleTitle, cards: visible,
-      hiddenCovers: open ? 0 : sorted.length - visible.length,
+      hiddenCovers: hiddenCards.length,
+      hiddenCards,
       updatedAt: list.reduce((max, card) => (card.articleUpdatedAt > max ? card.articleUpdatedAt : max), ''),
     }
   }).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))

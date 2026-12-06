@@ -1,9 +1,99 @@
 // client/library.jsx
+// 图库：暗房印样（contact sheet）布局，按文章分组、等高成行、版本叠放。
 import React from 'react'
-import { buildLibrarySections, cardKind, KIND_LABELS, LIBRARY_FILTERS } from './library-model.js'
+import { buildLibrarySections, cardKind, groupByChain, KIND_LABELS, LIBRARY_FILTERS } from './library-model.js'
 import { openArticleInPaper } from './prep-shared.jsx'
 import { apiUrl } from './runtime.js'
 import { copyText, loadLibrary, setState, useStudio } from './state.js'
+
+const ZH_DIGITS = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九']
+const ZH_DAYS = ['日', '一', '二', '三', '四', '五', '六']
+
+function zhNumber(n) {
+  const value = Math.max(0, Math.floor(Number(n) || 0))
+  if (value < 10) return ZH_DIGITS[value]
+  if (value < 20) return value === 10 ? '十' : `十${ZH_DIGITS[value % 10]}`
+  if (value < 100) return `${ZH_DIGITS[Math.floor(value / 10)]}十${value % 10 ? ZH_DIGITS[value % 10] : ''}`
+  if (value < 1000) {
+    const h = Math.floor(value / 100)
+    const rest = value % 100
+    if (!rest) return `${ZH_DIGITS[h]}百`
+    if (rest < 10) return `${ZH_DIGITS[h]}百零${ZH_DIGITS[rest]}`
+    if (rest < 20) return `${ZH_DIGITS[h]}百一十${rest % 10 ? ZH_DIGITS[rest % 10] : ''}`
+    return `${ZH_DIGITS[h]}百${zhNumber(rest)}`
+  }
+  return String(value)
+}
+
+function chineseDateLabel(date = new Date()) {
+  const m = date.getMonth() + 1
+  const d = date.getDate()
+  const w = ZH_DAYS[date.getDay()]
+  return `${zhNumber(m)}月${zhNumber(d)}日　星期${w}`
+}
+
+function shortDate(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return String(iso).slice(5, 10).replace('-', '/')
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return `${mm}/${dd}`
+}
+
+function shortDateTime(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return shortDate(iso)
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mi = String(d.getMinutes()).padStart(2, '0')
+  return `${mm}/${dd} ${hh}:${mi}`
+}
+
+function initialAspect(card) {
+  const lead = card.lead
+  if (lead.width > 0 && lead.height > 0) {
+    return Math.min(2.45, Math.max(0.65, lead.width / lead.height))
+  }
+  const kind = cardKind(card)
+  if (kind === 'cover') return 2.35
+  if (kind === 'inline') return 1.777
+  if (kind === 'asset') return 1.2
+  return 1.65
+}
+
+function cardTitle(card) {
+  const lead = card.lead
+  const kind = cardKind(card)
+  if (lead.title) return lead.title
+  if (lead.anchorText) return lead.anchorText
+  if (lead.prompt) return lead.prompt.length > 26 ? `${lead.prompt.slice(0, 26)}…` : lead.prompt
+  if (kind === 'cover') return card.articleTitle || '文章封面'
+  if (kind === 'inline') return '正文插图'
+  if (kind === 'body') return '正文图片'
+  return '未命名素材'
+}
+
+function cardDescriptor(card, broken) {
+  const lead = card.lead
+  const kind = cardKind(card)
+  const when = shortDate(lead.createdAt)
+  if (broken) {
+    return lead.url ? '图片无法加载 · 建议去稿面替换' : '本地路径无法解析 · 建议去稿面替换'
+  }
+  const parts = []
+  if (lead.origin === 'refine') parts.push('精修版')
+  else if (lead.origin === 'upload') parts.push('上传')
+  else if (lead.origin === 'generate') parts.push('文生图')
+  else if (kind === 'cover') parts.push(card.inUse ? '在用封面' : '历史候选')
+  else if (kind === 'inline') parts.push(card.inUse ? '已插入正文' : '待插入正文')
+  else if (kind === 'body') parts.push(/^https?:/.test(lead.url) ? '正文外链' : '本地正文图')
+  if (lead.model) parts.push(lead.model)
+  if (when) parts.push(when)
+  return parts.join(' · ')
+}
 
 function usePoll(active, fn, ms) {
   React.useEffect(() => {
@@ -20,127 +110,557 @@ export function LibraryView() {
   const [query, setQuery] = React.useState('')
   const [layout, setLayout] = React.useState('article')
   const [historyOpen, setHistoryOpen] = React.useState(() => new Set())
+  const [showAllHistory, setShowAllHistory] = React.useState(false)
   const [freeOpen, setFreeOpen] = React.useState(true)
+  const [brokenKeys, setBrokenKeys] = React.useState(() => new Set())
+  const [onlyBroken, setOnlyBroken] = React.useState(false)
+  const [lightbox, setLightbox] = React.useState(null)
+  const searchRef = React.useRef(null)
+
   React.useEffect(() => { loadLibrary() }, [])
   usePoll(Boolean(library?.jobs?.some(job => job.status === 'running')), () => loadLibrary({ quiet: true }), 1500)
-  const sections = React.useMemo(
-    () => buildLibrarySections(library?.items ?? [], { kind, query, layout, historyOpen }),
-    [library, kind, query, layout, historyOpen],
-  )
+
+  React.useEffect(() => {
+    const onKeyDown = event => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        searchRef.current?.focus()
+        searchRef.current?.select()
+      } else if (event.key === 'Escape' && lightbox) {
+        setLightbox(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [lightbox])
+
+  const markBroken = React.useCallback(key => {
+    setBrokenKeys(prev => {
+      if (prev.has(key)) return prev
+      const next = new Set(prev)
+      next.add(key)
+      return next
+    })
+  }, [])
+
+  const stats = React.useMemo(() => {
+    const items = library?.items ?? []
+    const allCards = groupByChain(items)
+    const inUseCovers = allCards.filter(card => cardKind(card) === 'cover' && card.inUse).length
+    const hiddenCovers = allCards.filter(card => cardKind(card) === 'cover' && !card.inUse).length
+    const refinedUnused = items.filter(item => item.kind === 'asset' && item.origin === 'refine' && !item.inUse).length
+    const brokenCards = allCards.filter(card => Boolean(card.lead.broken) || brokenKeys.has(card.lead.key)).length
+    const runningJobs = (library?.jobs ?? []).filter(job => job.status === 'running').length
+    const catalogNos = new Map()
+    allCards.forEach((card, index) => {
+      catalogNos.set(card.chainKey, String(allCards.length - index).padStart(4, '0'))
+    })
+    return {
+      totalCards: allCards.length,
+      inUseCovers,
+      hiddenCovers,
+      refinedUnused,
+      brokenCards,
+      runningJobs,
+      catalogNos,
+    }
+  }, [library, brokenKeys])
+
+  const sections = React.useMemo(() => {
+    const raw = buildLibrarySections(library?.items ?? [], {
+      kind,
+      query,
+      layout,
+      historyOpen,
+      showAllHistory,
+    })
+    if (!onlyBroken) return raw
+    return raw
+      .map(section => ({
+        ...section,
+        cards: section.cards.filter(card => Boolean(card.lead.broken) || brokenKeys.has(card.lead.key)),
+        hiddenCovers: 0,
+        hiddenCards: [],
+      }))
+      .filter(section => section.cards.length > 0)
+  }, [library, kind, query, layout, historyOpen, showAllHistory, onlyBroken, brokenKeys])
+
   const toggleHistory = id => setHistoryOpen(prev => {
     const next = new Set(prev)
     if (next.has(id)) next.delete(id)
     else next.add(id)
     return next
   })
+
   if (!library) {
-    return <div className="ws-center">{error ? <p className="ws-muted">图库加载失败：{error}</p> : <span className="ws-shimmer">正在整理图库…</span>}</div>
+    return (
+      <div className="ws-center">
+        {error ? <p className="ws-muted">图库加载失败：{error}</p> : <span className="ws-shimmer">正在整理图库…</span>}
+      </div>
+    )
   }
-  const total = library.items.length
+
+  const totalItems = library.items.length
+  const articleCount = library.articles.length
+  const filterCounts = {
+    all: stats.totalCards,
+    cover: showAllHistory ? (library.counts.cover ?? 0) : stats.inUseCovers,
+    inline: library.counts.inline ?? 0,
+    body: library.counts.body ?? 0,
+    asset: library.counts.asset ?? 0,
+  }
+  const runningJobs = (library.jobs ?? []).filter(job => job.status === 'running')
+  let articleOrdinal = 0
+
   return (
     <section className="ws-lib" aria-label="图库">
-      <header className="ws-lib-head">
-        <div className="ws-lib-title">
-          <h1>图库</h1>
-          <p className="ws-lib-sub">{total ? `${library.articles.length} 篇稿件 · ${total} 张图` : '还没有图'}</p>
+      <div className="ws-lib-col">
+        <header className="ws-lib-mast-row">
+          <div className="ws-lib-mast">
+            <h1>图库</h1>
+            <span className="ws-lib-date">{chineseDateLabel()}</span>
+          </div>
+          <div className="ws-lib-tools">
+            <label className="ws-lib-search">
+              <span className="ws-sr">搜索图库</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <circle cx="11" cy="11" r="6" />
+                <path d="M20 20l-4.5-4.5" />
+              </svg>
+              <input
+                ref={searchRef}
+                type="search"
+                value={query}
+                placeholder="搜标题或提示词"
+                onChange={event => { setQuery(event.target.value); if (onlyBroken) setOnlyBroken(false) }}
+              />
+              {query
+                ? <button type="button" className="ws-lib-search-clear" aria-label="清空搜索" onClick={() => setQuery('')}>×</button>
+                : <kbd>⌘K</kbd>}
+            </label>
+          </div>
+        </header>
+
+        <div className="ws-lib-rule" aria-hidden="true" />
+
+        <div className="ws-lib-proof" role="status">
+          <span className="ws-lib-proof-label">今日印样</span>
+          <div className="ws-lib-proof-items">
+            {stats.brokenCards > 0 ? (
+              <span className="ws-lib-proof-item"><b>{stats.brokenCards}</b>张图片链接失效，等你换图</span>
+            ) : null}
+            {library.failedArticles > 0 ? (
+              <span className="ws-lib-proof-item"><b>{library.failedArticles}</b>篇稿件读取失败，未列出</span>
+            ) : null}
+            {stats.refinedUnused > 0 ? (
+              <span className="ws-lib-proof-item is-calm"><b>{stats.refinedUnused}</b>张精修版还没用到文章</span>
+            ) : null}
+            {stats.runningJobs > 0 ? (
+              <span className="ws-lib-proof-item is-calm"><b>{stats.runningJobs}</b>张正在显影</span>
+            ) : null}
+            {!stats.brokenCards && !library.failedArticles && !stats.refinedUnused && !stats.runningJobs ? (
+              <span className="ws-lib-proof-item is-calm">
+                <b>{stats.totalCards}</b>{totalItems ? '张印样齐备，链接全部正常' : '张印样，写稿配图后会自动收齐'}
+              </span>
+            ) : null}
+          </div>
+          {stats.brokenCards > 0 ? (
+            <button
+              type="button"
+              className="ws-lib-ulink ws-lib-proof-all"
+              onClick={() => setOnlyBroken(prev => !prev)}
+            >
+              {onlyBroken ? '显示全部印样' : `逐张查看 ${stats.brokenCards} 项`}
+            </button>
+          ) : null}
         </div>
-        <div className="ws-lib-tools">
-          <div className="ws-lib-seg" role="tablist" aria-label="图片类型">
+
+        <section className="ws-lib-epigraph" aria-label="图库概览">
+          <h2>
+            {articleCount > 0
+              ? <>{zhNumber(articleCount)}篇稿子里的每一张图，<span>都在这一页，原样按文章收好。</span></>
+              : <>每一篇稿子的封面、插图与配图，<span>都会在这一页按文章原样收好。</span></>}
+          </h2>
+          <div className="ws-lib-ledger">
+            <div><b>{stats.inUseCovers}</b><small>在用封面</small></div>
+            <div><b>{library.counts.inline ?? 0}</b><small>正文插图</small></div>
+            <div><b>{library.counts.body ?? 0}</b><small>正文图片</small></div>
+            <div><b>{library.counts.asset ?? 0}</b><small>素材</small></div>
+          </div>
+        </section>
+
+        <div className="ws-lib-tabs" role="tablist" aria-label="图片类型">
+          <div className="ws-lib-tabs-left">
             {LIBRARY_FILTERS.map(filter => (
-              <button key={filter.id} type="button" role="tab" aria-selected={kind === filter.id} className={kind === filter.id ? 'is-on' : ''} onClick={() => setKind(filter.id)}>
-                {filter.label}{filter.id !== 'all' && library.counts[filter.id] ? <small>{library.counts[filter.id]}</small> : null}
+              <button
+                key={filter.id}
+                type="button"
+                role="tab"
+                aria-selected={kind === filter.id && !onlyBroken}
+                className={`ws-lib-tab${kind === filter.id && !onlyBroken ? ' is-on' : ''}`}
+                onClick={() => { setKind(filter.id); setOnlyBroken(false) }}
+              >
+                {filter.label}
+                {filterCounts[filter.id] ? <sup>{filterCounts[filter.id]}</sup> : null}
               </button>
             ))}
           </div>
-          <label className="ws-lib-search">
-            <span className="ws-sr">搜索图库</span>
-            <input type="search" value={query} placeholder="搜文章标题或提示词" onChange={event => setQuery(event.target.value)} />
-          </label>
-          <div className="ws-lib-seg is-quiet" role="tablist" aria-label="排列方式">
-            <button type="button" role="tab" aria-selected={layout === 'article'} className={layout === 'article' ? 'is-on' : ''} onClick={() => setLayout('article')}>按文章</button>
-            <button type="button" role="tab" aria-selected={layout === 'flat'} className={layout === 'flat' ? 'is-on' : ''} onClick={() => setLayout('flat')}>平铺</button>
+          <div className="ws-lib-tabs-right">
+            <div className="ws-lib-lay" role="tablist" aria-label="排列方式">
+              <button type="button" role="tab" aria-selected={layout === 'article'} className={layout === 'article' ? 'is-on' : ''} onClick={() => setLayout('article')}>按文章</button>
+              <button type="button" role="tab" aria-selected={layout === 'flat'} className={layout === 'flat' ? 'is-on' : ''} onClick={() => setLayout('flat')}>平铺</button>
+            </div>
+            {stats.hiddenCovers > 0 ? (
+              <button
+                type="button"
+                className="ws-lib-toggle"
+                aria-pressed={showAllHistory}
+                onClick={() => setShowAllHistory(prev => !prev)}
+              >
+                <i aria-hidden="true" />
+                <span>显示历史候选 · {stats.hiddenCovers}</span>
+              </button>
+            ) : null}
           </div>
         </div>
-      </header>
-      {library.failedArticles ? <p className="ws-lib-problem">{library.failedArticles} 篇稿件读取失败，它们的图没有列出来。</p> : null}
-      {!sections.length ? (
-        <div className="ws-lib-empty">
-          <p>{total ? '没有符合条件的图。' : '这里会收齐你的封面、插图和正文图片。'}</p>
-        </div>
-      ) : sections.map(section => (
-        <LibrarySection
-          key={section.id}
-          section={section}
-          collapsed={section.id === 'assets' && !freeOpen}
-          onToggleCollapsed={section.id === 'assets' ? () => setFreeOpen(open => !open) : null}
-          historyOpen={historyOpen.has(section.id)}
-          onToggleHistory={() => toggleHistory(section.id)}
+        <div className="ws-lib-tabline" aria-hidden="true" />
+
+        {!sections.length && !runningJobs.length ? (
+          <div className="ws-lib-empty">
+            <p className="ws-lib-empty-title">
+              {onlyBroken
+                ? '目前没有失效链接。'
+                : totalItems
+                  ? '没有符合条件的印样。'
+                  : '这里会收齐你的封面、插图和正文图片。'}
+            </p>
+            {(query || kind !== 'all' || onlyBroken) ? (
+              <button
+                type="button"
+                className="ws-lib-ulink"
+                onClick={() => { setQuery(''); setKind('all'); setOnlyBroken(false) }}
+              >
+                重置筛选
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <>
+            {runningJobs.length > 0 && !sections.some(s => s.id === 'assets') && layout === 'article' && (kind === 'all' || kind === 'asset') ? (
+              <section className="ws-lib-group is-loose" aria-label="散页">
+                <header className="ws-lib-ghead">
+                  <span className="ws-lib-idx">00</span>
+                  <h3>散页</h3>
+                  <div className="ws-lib-gmeta"><span>{runningJobs.length} 张正在显影</span></div>
+                </header>
+                <div className="ws-lib-sheet">
+                  {runningJobs.map(job => <DevelopingCard key={job.id} job={job} />)}
+                </div>
+              </section>
+            ) : null}
+
+            {sections.map(section => {
+              const isLoose = section.id === 'assets'
+              const isFlat = section.id === 'flat'
+              if (!isLoose && !isFlat) articleOrdinal += 1
+              const ordinal = isLoose ? '00' : String(articleOrdinal).padStart(2, '0')
+              return (
+                <LibrarySection
+                  key={section.id}
+                  section={section}
+                  ordinal={ordinal}
+                  isLoose={isLoose}
+                  isFlat={isFlat}
+                  runningJobs={isLoose ? runningJobs : []}
+                  collapsed={isLoose && !freeOpen}
+                  onToggleCollapsed={isLoose ? () => setFreeOpen(open => !open) : null}
+                  onOnlyAssets={isLoose ? () => { setKind('asset'); setOnlyBroken(false) } : null}
+                  historyOpen={showAllHistory || historyOpen.has(section.id)}
+                  onToggleHistory={() => toggleHistory(section.id)}
+                  catalogNos={stats.catalogNos}
+                  brokenKeys={brokenKeys}
+                  onMarkBroken={markBroken}
+                  onPreview={setLightbox}
+                />
+              )
+            })}
+          </>
+        )}
+
+        {stats.totalCards > 0 ? (
+          <footer className="ws-lib-colophon" aria-hidden="true">
+            — 全库共 {stats.totalCards} 张印样 —
+          </footer>
+        ) : null}
+      </div>
+
+      {lightbox ? (
+        <LibraryLightbox
+          card={lightbox}
+          catalogNo={stats.catalogNos.get(lightbox.chainKey)}
+          onClose={() => setLightbox(null)}
         />
-      ))}
+      ) : null}
     </section>
   )
 }
 
-function LibrarySection({ section, collapsed, onToggleCollapsed, historyOpen, onToggleHistory }) {
-  const isArticle = section.id !== 'assets' && section.id !== 'flat'
+function DevelopingCard({ job }) {
   return (
-    <section className="ws-lib-section" aria-label={section.title || '全部图片'}>
-      {section.title ? (
-        <header className="ws-lib-section-head">
-          {isArticle
-            ? <button type="button" className="ws-lib-article" onClick={() => openArticleInPaper(section.id)}>{section.title}</button>
-            : <button type="button" className="ws-lib-article" aria-expanded={!collapsed} onClick={onToggleCollapsed}>{section.title}</button>}
-          <span className="ws-lib-count">{section.cards.length}</span>
-          {isArticle && (section.hiddenCovers || historyOpen) ? (
-            <button type="button" className="ws-lib-history" aria-pressed={historyOpen} onClick={onToggleHistory}>
-              {historyOpen ? '收起历史候选' : `含 ${section.hiddenCovers} 张历史候选`}
-            </button>
+    <figure className="ws-lib-card is-dev" style={{ '--ar': job.aspectRatio || 2.35 }}>
+      <div className="ws-lib-mat">
+        <div className="ws-lib-plate is-developing">
+          <div className="ws-lib-dev-label">
+            <b>显影中</b>
+            <span>{job.progress || '正在生成…'}</span>
+          </div>
+          <div className="ws-lib-dev-bar" />
+        </div>
+      </div>
+      <figcaption className="ws-lib-cap">
+        <span className="ws-lib-cap-k">素材</span>
+        <span className="ws-lib-cap-no">№ —</span>
+        <span className="ws-lib-cap-t">{job.prompt ? `“${job.prompt.slice(0, 22)}”` : '新图生成中'}</span>
+        <span className="ws-lib-cap-d">文生图 · 生成后放进散页</span>
+      </figcaption>
+    </figure>
+  )
+}
+
+function LibrarySection({
+  section, ordinal, isLoose, isFlat, runningJobs,
+  collapsed, onToggleCollapsed, onOnlyAssets,
+  historyOpen, onToggleHistory,
+  catalogNos, brokenKeys, onMarkBroken, onPreview,
+}) {
+  const isArticle = !isLoose && !isFlat
+  const breakdown = React.useMemo(() => {
+    if (!isArticle) return []
+    const counts = { cover: 0, inline: 0, body: 0, asset: 0 }
+    for (const card of section.cards) counts[cardKind(card)] += 1
+    const parts = []
+    if (counts.cover) parts.push(`封面 ${counts.cover}`)
+    if (counts.inline) parts.push(`插图 ${counts.inline}`)
+    if (counts.body) parts.push(`正文图 ${counts.body}`)
+    if (counts.asset) parts.push(`素材 ${counts.asset}`)
+    if (section.hiddenCovers) parts.push(`历史候选 ${section.hiddenCovers}`)
+    return parts
+  }, [isArticle, section.cards, section.hiddenCovers])
+
+  const updatedText = isArticle && section.updatedAt ? `${shortDate(section.updatedAt)} 改过` : ''
+
+  return (
+    <section className={`ws-lib-group${isLoose ? ' is-loose' : ''}`} aria-label={section.title || '全部印样'}>
+      {!isFlat ? (
+        <header className="ws-lib-ghead">
+          <span className="ws-lib-idx">{ordinal}</span>
+          <h3>
+            {isArticle ? (
+              <button type="button" onClick={() => openArticleInPaper(section.id)}>{section.title}</button>
+            ) : (
+              <button type="button" aria-expanded={!collapsed} onClick={onToggleCollapsed}>{section.title}</button>
+            )}
+          </h3>
+          <div className="ws-lib-gmeta">
+            {isLoose ? (
+              <>
+                <span>还没用到文章的素材 · {section.cards.length} 张</span>
+                {onOnlyAssets ? <button type="button" className="ws-lib-ulink" onClick={onOnlyAssets}>只看素材</button> : null}
+              </>
+            ) : (
+              <>
+                {updatedText ? <span>{updatedText}</span> : null}
+                <button type="button" className="ws-lib-ulink" onClick={() => openArticleInPaper(section.id)}>去稿面</button>
+              </>
+            )}
+          </div>
+          {breakdown.length > 0 ? (
+            <div className="ws-lib-gsub">
+              {breakdown.map(text => <span key={text}>{text}</span>)}
+            </div>
           ) : null}
         </header>
       ) : null}
+
       {collapsed ? null : (
-        <ul className="ws-lib-grid">
-          {section.cards.map(card => <LibraryCard key={card.chainKey} card={card} />)}
-        </ul>
+        <div className="ws-lib-sheet">
+          {runningJobs.map(job => <DevelopingCard key={job.id} job={job} />)}
+          {section.cards.map(card => (
+            <LibraryCard
+              key={card.chainKey}
+              card={card}
+              catalogNo={catalogNos.get(card.chainKey) ?? '0000'}
+              broken={Boolean(card.lead.broken) || brokenKeys.has(card.lead.key)}
+              onMarkBroken={onMarkBroken}
+              onPreview={onPreview}
+              showArticleTitle={isFlat}
+            />
+          ))}
+        </div>
       )}
+
+      {isArticle && !collapsed && (section.hiddenCovers > 0 || historyOpen) && (section.hiddenCovers > 0 || section.cards.filter(c => cardKind(c) === 'cover' && !c.inUse).length > 0) ? (
+        <button
+          type="button"
+          className="ws-lib-fold"
+          aria-pressed={historyOpen}
+          onClick={onToggleHistory}
+        >
+          {section.hiddenCards?.length > 0 ? (
+            <span className="ws-lib-fold-strip" aria-hidden="true">
+              {section.hiddenCards.slice(0, 4).map(card => (
+                <img key={card.chainKey} src={apiUrl(card.lead.url)} alt="" loading="lazy" decoding="async" />
+              ))}
+            </span>
+          ) : null}
+          <span>
+            {section.hiddenCovers > 0
+              ? `另有 ${section.hiddenCovers} 张历史封面候选　展开 ↓`
+              : '收起历史封面候选 ↑'}
+          </span>
+        </button>
+      ) : null}
     </section>
   )
 }
 
-function LibraryCard({ card }) {
-  const [broken, setBroken] = React.useState(Boolean(card.lead.broken))
+function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, showArticleTitle }) {
+  const [ar, setAr] = React.useState(() => initialAspect(card))
   const kind = cardKind(card)
   const lead = card.lead
   const isRemoteBody = kind === 'body' && /^https?:/.test(lead.url)
+  const versionCount = card.versions.length
+  const stackClass = versionCount >= 3 ? ' is-stack is-deep' : versionCount >= 2 ? ' is-stack' : ''
+
   const jump = async () => {
     if (!card.articleId) return
     const opened = await openArticleInPaper(card.articleId)
     if (opened && lead.anchorBlockId) setState({ paperJump: { articleId: card.articleId, blockId: lead.anchorBlockId } })
   }
+
+  const handleLoad = event => {
+    const img = event.currentTarget
+    if (img.naturalWidth > 0 && img.naturalHeight > 0 && kind !== 'cover') {
+      const next = Math.min(2.45, Math.max(0.65, img.naturalWidth / img.naturalHeight))
+      if (Math.abs(next - ar) > 0.08) setAr(next)
+    }
+  }
+
+  const title = cardTitle(card)
+  const descriptor = showArticleTitle && card.articleTitle
+    ? [card.articleTitle, cardDescriptor(card, broken)].filter(Boolean).join(' · ')
+    : cardDescriptor(card, broken)
+
   return (
-    <li className={`ws-lib-card is-${kind}${broken ? ' is-broken' : ''}`}>
-      <figure className="ws-lib-thumb">
-        {broken
-          ? <div className="ws-lib-broken" role="img" aria-label="图片链接失效">链接失效</div>
-          : <img src={apiUrl(lead.url)} alt={lead.title || lead.anchorText || KIND_LABELS[kind]} loading="lazy" decoding="async" onError={() => setBroken(true)} />}
-        <figcaption className="ws-lib-tags">
-          <span className="ws-lib-kind">{KIND_LABELS[kind]}</span>
-          {card.inUse ? <span className="ws-lib-inuse" title="文章正在使用">在用</span> : null}
-          {card.versionLabel ? <span className="ws-lib-version">{card.versionLabel}</span> : null}
-        </figcaption>
-      </figure>
-      <div className="ws-lib-meta">
-        {card.articleId
-          ? <button type="button" className="ws-lib-link" onClick={jump}>{card.articleTitle}</button>
-          : <span className="ws-lib-free">{lead.prompt ? lead.prompt.slice(0, 24) : '未绑定'}</span>}
-        {lead.anchorText ? <span className="ws-lib-anchor">「{lead.anchorText}」</span> : null}
+    <figure className={`ws-lib-card is-${kind}${stackClass}${broken ? ' is-broken' : ''}`} style={{ '--ar': ar }}>
+      <div className="ws-lib-mat">
+        {broken ? (
+          <div className="ws-lib-plate is-broken" role="img" aria-label="图片链接失效">
+            <div className="ws-lib-broken-in">
+              <span className="ws-lib-broken-seal">链接失效</span>
+              {lead.url ? <span className="ws-lib-broken-url">{lead.url}</span> : null}
+              {card.articleId ? (
+                <div className="ws-lib-broken-acts">
+                  <button type="button" className="ws-lib-ulink" onClick={jump}>去稿面查看</button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <div
+            className="ws-lib-plate"
+            role="button"
+            tabIndex={0}
+            aria-label={`查看${KIND_LABELS[kind]}：${title}`}
+            onClick={() => onPreview(card)}
+            onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onPreview(card) } }}
+          >
+            <img
+              src={apiUrl(lead.url)}
+              alt={title}
+              loading="lazy"
+              decoding="async"
+              onLoad={handleLoad}
+              onError={() => onMarkBroken(lead.key)}
+            />
+            {card.inUse ? <span className="ws-lib-chip is-live" title="文章正在使用">在用</span> : null}
+            {versionCount > 1 ? <span className="ws-lib-chip is-ver">v{versionCount}<em>/{versionCount}</em></span> : null}
+            <div className="ws-lib-ops" onClick={event => event.stopPropagation()}>
+              {card.articleId ? (
+                <button type="button" className="is-pri" onClick={jump}>去稿面</button>
+              ) : null}
+              {!isRemoteBody ? (
+                <a className="ws-lib-op-link" href={apiUrl(`${lead.url}${lead.url.includes('?') ? '&' : '?'}download=1`)} download>下载</a>
+              ) : null}
+              {lead.prompt ? (
+                <button type="button" onClick={() => copyText(lead.prompt, '已复制提示词')}>复制提示词</button>
+              ) : null}
+            </div>
+          </div>
+        )}
       </div>
-      <div className="ws-lib-actions">
-        {!isRemoteBody ? (
-          <a className="ws-lib-act" href={apiUrl(`${lead.url}${lead.url.includes('?') ? '&' : '?'}download=1`)} download>下载</a>
-        ) : null}
-        {lead.prompt ? <button type="button" className="ws-lib-act" onClick={() => copyText(lead.prompt, '已复制提示词')}>复制提示词</button> : null}
+
+      <figcaption className="ws-lib-cap">
+        <span className="ws-lib-cap-k">{KIND_LABELS[kind]}</span>
+        <span className="ws-lib-cap-no">№ {catalogNo}</span>
+        {card.articleId ? (
+          <button type="button" className="ws-lib-cap-t" onClick={jump} title={title}>{title}</button>
+        ) : (
+          <span className="ws-lib-cap-t" title={title}>{title}</span>
+        )}
+        {descriptor ? <span className="ws-lib-cap-d" title={descriptor}>{descriptor}</span> : null}
+      </figcaption>
+    </figure>
+  )
+}
+
+function LibraryLightbox({ card, catalogNo, onClose }) {
+  const kind = cardKind(card)
+  const lead = card.lead
+  const isRemoteBody = kind === 'body' && /^https?:/.test(lead.url)
+  const title = cardTitle(card)
+
+  const jump = async () => {
+    if (!card.articleId) return
+    onClose()
+    const opened = await openArticleInPaper(card.articleId)
+    if (opened && lead.anchorBlockId) setState({ paperJump: { articleId: card.articleId, blockId: lead.anchorBlockId } })
+  }
+
+  return (
+    <div className="ws-lib-lightbox" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
+      <div className="ws-lib-lb-inner" onClick={event => event.stopPropagation()}>
+        <header className="ws-lib-lb-head">
+          <div className="ws-lib-lb-title">
+            <span className="ws-lib-cap-k">{KIND_LABELS[kind]}</span>
+            <b>{title}</b>
+            {catalogNo ? <span className="ws-lib-cap-no">№ {catalogNo}</span> : null}
+          </div>
+          <div className="ws-lib-lb-actions">
+            {card.articleId ? <button type="button" className="ws-lib-btn is-line" onClick={jump}>去稿面</button> : null}
+            {!isRemoteBody ? (
+              <a className="ws-lib-btn is-line" href={apiUrl(`${lead.url}${lead.url.includes('?') ? '&' : '?'}download=1`)} download>下载原图</a>
+            ) : null}
+            {lead.prompt ? (
+              <button type="button" className="ws-lib-btn is-dark" onClick={() => copyText(lead.prompt, '已复制提示词')}>复制提示词</button>
+            ) : null}
+            <button type="button" className="ws-lib-lb-close" aria-label="关闭预览" onClick={onClose}>×</button>
+          </div>
+        </header>
+        <div className="ws-lib-lb-stage">
+          <div className="ws-lib-lb-board">
+            <img src={apiUrl(lead.url)} alt={title} />
+          </div>
+        </div>
+        <footer className="ws-lib-lb-foot">
+          <span>
+            {card.articleTitle ? `所属稿件：${card.articleTitle}` : '未绑定到文章'}
+            {lead.createdAt ? ` · ${shortDateTime(lead.createdAt)}` : ''}
+            {lead.model ? ` · ${lead.model}` : ''}
+          </span>
+          {lead.prompt ? <p className="ws-lib-lb-prompt">{lead.prompt}</p> : null}
+        </footer>
       </div>
-    </li>
+    </div>
   )
 }
