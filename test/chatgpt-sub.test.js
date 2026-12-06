@@ -489,3 +489,92 @@ test('审查回归 3：并发 beginChatGPTSubLogin 串行不竞态，畸形回�
   })
   assert.equal(malformedStatus, 400)
 })
+
+test('KIMI 回归 2：未过期令牌遭遇生图 401 时强制刷新并重试一次，重试仍 401 则停止并提示重新登录', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ws-chatgpt-sub-401-retry-'))
+  await saveChatGPTSubBlob(root, {
+    accessToken: 'revoked-early-tok',
+    refreshToken: 'valid-refresh-tok',
+    expiresAt: Date.now() + 3600_000,
+    email: 'retry@example.com',
+    label: 'retry@example.com',
+    accountId: 'acct-retry',
+  })
+
+  const png = makePng(94, 40)
+  const calls = []
+  const retryFetch = async (url, init) => {
+    calls.push({ url, auth: init.headers?.authorization })
+    if (url === CODEX_IMAGE_URL && calls.length === 1) {
+      return Response.json({ error: { message: 'token invalidated early' } }, { status: 401 })
+    }
+    if (url === CODEX_TOKEN) {
+      return Response.json({
+        access_token: 'reissued-access-tok',
+        refresh_token: 'rotated-refresh-tok',
+        expires_in: 3600,
+      })
+    }
+    if (url === CODEX_IMAGE_URL) {
+      return Response.json({ data: [{ b64_json: png.toString('base64') }] })
+    }
+    throw new Error(`unexpected url ${url}`)
+  }
+
+  const out = await generateChatGPTSubCover('刷新重试测试', { storeRoot: root, format: 'png' }, retryFetch)
+  assert.equal(out.toString('hex', 0, 8), '89504e470d0a1a0a')
+  assert.equal(calls.length, 3)
+  assert.equal(calls[0].auth, 'Bearer revoked-early-tok')
+  assert.equal(calls[1].url, CODEX_TOKEN)
+  assert.equal(calls[2].auth, 'Bearer reissued-access-tok')
+  const saved = await readChatGPTSubBlob(root)
+  assert.equal(saved.accessToken, 'reissued-access-tok')
+  assert.equal(saved.refreshToken, 'rotated-refresh-tok')
+
+  // 刷新后重试依然返回 401：不再循环，直接抛 nonRetryable 重新登录错误
+  let secondCalls = 0
+  await assert.rejects(
+    generateChatGPTSubCover('持续 401', { storeRoot: root, format: 'png' }, async url => {
+      secondCalls++
+      if (url === CODEX_TOKEN) {
+        return Response.json({ access_token: 'still-bad-tok', refresh_token: 'still-ref', expires_in: 3600 })
+      }
+      return Response.json({ error: { message: 'unauthorized' } }, { status: 401 })
+    }),
+    err => err.nonRetryable === true && /ChatGPT 订阅授权已失效.*重新登录/.test(err.message),
+  )
+  assert.equal(secondCalls, 3)
+})
+
+test('KIMI 回归 3：429 限流、审核拒绝、地区受限与超时均标记 nonRetryable', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ws-chatgpt-sub-nonretry-'))
+  await saveChatGPTSubBlob(root, {
+    accessToken: 'tok-nr',
+    refreshToken: 'ref-nr',
+    expiresAt: Date.now() + 3600_000,
+    email: 'nr@example.com',
+    label: 'nr@example.com',
+    accountId: 'acct-nr',
+  })
+
+  await assert.rejects(
+    generateChatGPTSubCover('p', { storeRoot: root }, async () => Response.json({ error: { code: 'rate_limit_exceeded' } }, { status: 429 })),
+    err => err.nonRetryable === true && /频率|限流|额度/.test(err.message),
+  )
+  await assert.rejects(
+    generateChatGPTSubCover('p', { storeRoot: root }, async () => Response.json({ error: { code: 'content_policy_violation' } }, { status: 400 })),
+    err => err.nonRetryable === true && /内容安全审核/.test(err.message),
+  )
+  await assert.rejects(
+    generateChatGPTSubCover('p', { storeRoot: root }, async () => Response.json({ error: { message: 'unsupported_country' } }, { status: 400 })),
+    err => err.nonRetryable === true && /地区/.test(err.message),
+  )
+  await assert.rejects(
+    generateChatGPTSubCover('p', { storeRoot: root }, async () => {
+      const e = new Error('The operation was aborted due to timeout')
+      e.name = 'TimeoutError'
+      throw e
+    }),
+    err => err.nonRetryable === true && /超时/.test(err.message),
+  )
+})

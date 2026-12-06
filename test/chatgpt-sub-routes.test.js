@@ -255,3 +255,40 @@ test('CLI settings get 展示 ChatGPT 订阅登录状态（不新增登录子命
   assert.match(stdout, /ChatGPT 订阅 已登录（cli@example\.com）/)
   assert.ok(!stdout.includes('cli-tok'))
 })
+
+test('KIMI 回归 3 路由端到端：批量生成 4 张封面遇到 429 限流立刻中止剩余批次', async () => {
+  let imageCalls = 0
+  const llm = await makeClassicCoverLlm()
+  const { store, article, request, dispose } = await setupHost({
+    llm,
+    fetchImpl: async () => {
+      imageCalls++
+      return Response.json({ error: { code: 'rate_limit_exceeded' } }, { status: 429 })
+    },
+  })
+  try {
+    await saveChatGPTSubBlob(store.root, {
+      accessToken: 'tok-batch',
+      refreshToken: 'ref-batch',
+      expiresAt: Date.now() + 3600_000,
+      email: 'batch@example.com',
+      label: 'batch@example.com',
+      accountId: 'acct-batch',
+    })
+
+    const res = await request('cover/generate', { id: article.id, style: 'classic', resolution: '2K', count: 4, format: 'png' })
+    assert.equal(res.status, 200)
+    let current
+    for (let i = 0; i < 200; i++) {
+      current = (await request('state')).body.current
+      if (!current.coverJob) break
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.equal(imageCalls, 1, '遇到 429 限流应立刻中止，不应继续发完 4 次请求')
+    assert.equal(current.coverRuns[0].status, 'failed')
+    assert.equal(current.coverRuns[0].errors.length, 1)
+    assert.match(current.coverRuns[0].errors[0], /频率|限流|额度/)
+  } finally {
+    dispose()
+  }
+})

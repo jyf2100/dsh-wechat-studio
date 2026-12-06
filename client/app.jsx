@@ -2735,7 +2735,10 @@ function CoverStyleDialog({ article }) {
           </fieldset>
           <div className="ws-cover-options">
             <CoverOptionGroup label="选择分辨率" name="cover-resolution" options={COVER_RESOLUTIONS}
-              value={resolution} onChange={setResolution} disabled={busy} />
+              value={resolution} onChange={setResolution} disabled={busy || provider === 'chatgpt-sub'} />
+            {provider === 'chatgpt-sub'
+              ? <p className="ws-muted ws-small">ChatGPT 订阅通道的输出尺寸由服务端决定，不支持手动切换分辨率。</p>
+              : null}
             <CoverOptionGroup label="生成张数" name="cover-count" options={Array.from({ length: MAX_COVER_COUNT }, (_, i) => i + 1)}
               value={count} onChange={setCount} disabled={busy} />
             {provider ? <>

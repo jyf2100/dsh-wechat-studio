@@ -21,6 +21,7 @@ import {
   getState,
   loadCoverStyles,
   loadCustomCoverStyle,
+  loadSettings,
   openCustomCoverStyleWizard,
   saveCustomCoverStyle,
   startCustomCoverStyleTest,
@@ -158,6 +159,8 @@ export function CustomCoverStyleWizard() {
   const wizard = useStudio(s => s.customCoverWizard)
   const coverStyles = useStudio(s => s.coverStyles)
   const currentArticle = useStudio(s => s.data?.current)
+  const settings = useStudio(s => s.settings)
+  const fixedResolution = settings?.coverProvider === 'chatgpt-sub'
 
   const mode = wizard?.mode ?? 'create'
   const styleId = wizard?.styleId ?? null
@@ -180,6 +183,7 @@ export function CustomCoverStyleWizard() {
 
   React.useEffect(() => {
     void loadCoverStyles()
+    void loadSettings()
   }, [])
 
   // 编辑模式且无挂起草稿会话时从服务端加载完整风格详情
@@ -690,7 +694,7 @@ export function CustomCoverStyleWizard() {
                             name="custom-cover-res"
                             value={res}
                             checked={resolution === res}
-                            disabled={testRunning || Boolean(busy)}
+                            disabled={testRunning || Boolean(busy) || fixedResolution}
                             onChange={() => setResolution(res)}
                           />
                           <span>{res}</span>
@@ -706,6 +710,9 @@ export function CustomCoverStyleWizard() {
                       {busy === 'test-start' ? '正在提交…' : testRunning ? '正在试生成…' : draft.previewDraftToken ? '重新试生成样图' : '试生成样图'}
                     </button>
                   </div>
+                  {fixedResolution ? (
+                    <p className="ws-ccw-stage-note">ChatGPT 订阅通道的输出尺寸由服务端决定，不支持手动切换分辨率。</p>
+                  ) : null}
                 </div>
 
                 <p className="ws-ccw-stage-note">{saveThumbNote}</p>

@@ -549,12 +549,26 @@ function chatgptSubErrorMessage({ status, body, auth, subject = '封面' }) {
   return `ChatGPT 订阅${subject}生成失败（HTTP ${status}）${details ? `：${details}` : '，请重试。'}`
 }
 
+function chatgptSubError(status, body, auth, subject = '封面') {
+  const code = redactChatGPTSubSecrets(body?.error?.code, auth).slice(0, 120)
+  const message = redactChatGPTSubSecrets(body?.error?.message ?? body?.detail, auth).slice(0, 300)
+  const nonRetryable = status === 401
+    || status === 403
+    || status === 429
+    || code === 'rate_limit_exceeded'
+    || OPENAI_MODERATION_CODES.has(code)
+    || (status === 400 && /country|region|territory|unsupported_country/i.test(message))
+  const err = new Error(chatgptSubErrorMessage({ status, body, auth, subject }))
+  if (nonRetryable) err.nonRetryable = true
+  return err
+}
+
 export async function generateChatGPTSubCover(
   prompt,
   { storeRoot = '', session = null, format = 'png', referenceImage = null, size = null, aspectRatio = null, subject = '封面' } = {},
   fetchImpl = fetch,
 ) {
-  const auth = session ?? await ensureFreshChatGPTSubAuth(storeRoot, { fetchImpl })
+  let auth = session ?? await ensureFreshChatGPTSubAuth(storeRoot, { fetchImpl })
   const hasRef = Boolean(referenceImage)
   const endpoint = hasRef ? CODEX_IMAGE_EDIT_URL : CODEX_IMAGE_URL
   const payload = {
@@ -566,19 +580,37 @@ export async function generateChatGPTSubCover(
     const ref = await loadReferenceImage(referenceImage, fetchImpl)
     payload.images = [{ image_url: `data:${ref.mimeType};base64,${ref.data}` }]
   }
+  const serializedBody = JSON.stringify(payload)
 
-  const res = await fetchImpl(endpoint, {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(CHATGPT_SUB_TIMEOUT_MS),
-    headers: codexIdentityHeaders(auth),
-    body: JSON.stringify(payload),
-  })
+  const postOnce = async currentAuth => {
+    try {
+      return await fetchImpl(endpoint, {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(CHATGPT_SUB_TIMEOUT_MS),
+        headers: codexIdentityHeaders(currentAuth),
+        body: serializedBody,
+      })
+    } catch (err) {
+      if (err?.name === 'TimeoutError') {
+        throw Object.assign(
+          new Error(`ChatGPT 订阅${subject}生成超时，请稍后重试。`),
+          { nonRetryable: true, cause: err },
+        )
+      }
+      throw err
+    }
+  }
+
+  let res = await postOnce(auth)
+  if (!res.ok && res.status === 401 && !session && storeRoot && auth.refreshToken) {
+    await res.body?.cancel?.().catch(() => {})
+    auth = await ensureFreshChatGPTSubAuth(storeRoot, { forceRefresh: true, fetchImpl })
+    res = await postOnce(auth)
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => null)
-    const err = new Error(chatgptSubErrorMessage({ status: res.status, body, auth, subject }))
-    if (res.status === 401 || res.status === 403) err.nonRetryable = true
-    throw err
+    throw chatgptSubError(res.status, body, auth, subject)
   }
   const body = await res.json().catch(() => null)
   if (!body || typeof body !== 'object') {
