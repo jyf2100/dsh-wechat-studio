@@ -152,7 +152,12 @@ export async function bindAsset(deps, body, guards) {
   if (!binder) throw Object.assign(new Error('绑定目标无效。'), { status: 400 })
   const result = await binder(deps, body, guards)
   await libraryStoreFor(deps.store).update(state => addBinding(state, body.assetId, {
-    target: body.target, articleId: result.articleId ?? null, blockId: result.blockId ?? null, bagId: result.bagId ?? null,
+    target: body.target,
+    articleId: result.articleId ?? null,
+    blockId: result.blockId ?? null,
+    bagId: result.bagId ?? null,
+    ...(result.imageId ? { imageId: result.imageId } : {}),
+    ...(result.diagramId ? { diagramId: result.diagramId } : {}),
     at: new Date().toISOString(),
   }))
   return result

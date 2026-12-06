@@ -101,6 +101,7 @@ export function assetItem(asset, articleTitles) {
     prompt: asset.prompt ?? '', provider: asset.provider ?? '', model: asset.model ?? '',
     createdAt: asset.createdAt ?? '', title: '', anchorBlockId: null, anchorText: '',
     annotations: Array.isArray(asset.annotations) ? asset.annotations : null,
+    baseAssetId: asset.baseAssetId ?? null,
     parentRef: asset.parentRef ?? null,
     bindings: (asset.bindings ?? []).map(binding => ({ ...binding, articleTitle: binding.articleId ? articleTitles.get(binding.articleId) ?? '' : '' })),
   }

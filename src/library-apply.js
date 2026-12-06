@@ -42,14 +42,18 @@ export async function applyAsset(deps, { assetId }, guards) {
   const asset = findAsset(await libraryStore.read(), assetId)
   const root = parseChainRoot(asset.chainKey)
   if (!root) throw Object.assign(new Error('这张素材还没有绑定到文章，请先绑定。'), { status: 400 })
+  let appliedMeta = {}
   if (root.kind === 'cover') {
-    await bindCover(deps, { assetId, articleId: root.articleId, select: true }, guards)
+    const res = await bindCover(deps, { assetId, articleId: root.articleId, select: true }, guards)
+    appliedMeta = { appliedImageId: res.imageId }
   } else if (root.kind === 'inline') {
-    await applyInline(deps, asset, root, guards)
+    appliedMeta = await applyInline(deps, asset, root, guards)
   } else {
-    await applyBody(deps, asset, root)
+    appliedMeta = await applyBody(deps, asset, root)
   }
-  await libraryStore.update(state => addBinding(state, assetId, { target: 'apply', articleId: root.articleId, at: new Date().toISOString() }))
+  await libraryStore.update(state => addBinding(state, assetId, {
+    target: 'apply', articleId: root.articleId, ...appliedMeta, at: new Date().toISOString(),
+  }))
 }
 
 async function applyInline(deps, asset, root, guards) {
@@ -59,6 +63,8 @@ async function applyInline(deps, asset, root, guards) {
   const article = state.articles.find(item => item.id === root.articleId && !item.archivedAt)
   const diagram = article?.inlineDiagrams?.find(item => item.id === root.diagramId)
   if (!diagram) throw conflict('这条插图已经不在了。')
+  const expectedAssetId = diagram.assetId ?? null
+  const expectedPublicUrl = diagram.publicUrl ?? null
   const block = diagram.publicUrl ? article.blocks.find(item => item.id === diagram.insertedBlockId && item.text.includes(diagram.publicUrl)) : null
   const expectedText = block?.text ?? null
   const cloudinary = block ? await requireCloudinary(deps.store.root) : null
@@ -71,6 +77,9 @@ async function applyInline(deps, asset, root, guards) {
       const current = next.articles.find(item => item.id === root.articleId)
       const target = current?.inlineDiagrams?.find(item => item.id === root.diagramId)
       if (!target) throw conflict('这条插图已经不在了。')
+      if ((target.assetId ?? null) !== expectedAssetId || (target.publicUrl ?? null) !== expectedPublicUrl) {
+        throw conflict('插图在替换期间已被其他操作更新，请刷新后再试。')
+      }
       if (block) {
         const live = current.blocks.find(item => item.id === block.id)
         if (live?.text !== expectedText) throw conflict('段落在替换期间被改动，请刷新后再试。')
@@ -83,6 +92,7 @@ async function applyInline(deps, asset, root, guards) {
       Object.assign(target, { assetId: newAssetId, format: 'png', generatedAt: new Date().toISOString() })
       touch(current)
     })
+    return { appliedAssetId: newAssetId, appliedUrl: newUrl }
   } catch (err) {
     await removeInlineImages(deps.store.root, [{ assetId: newAssetId, format: 'png' }]).catch(() => {})
     throw err
@@ -106,4 +116,5 @@ async function applyBody(deps, asset, root) {
     live.text = replaceImageSources(live.text, new Map([[src, newUrl]]))
     touch(current)
   })
+  return { appliedUrl: newUrl }
 }

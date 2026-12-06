@@ -111,3 +111,21 @@ test('library/import 把正文远程图复制成 snapshot 素材并复用', asyn
   assert.equal(snapshot.origin, 'snapshot')
   assert.equal(snapshot.chainKey, `body:${article.id}:${ref.blockId}:0`)
 })
+
+test('library/annotate 通过 JSON body 保存最多 200 个标注与 baseAssetId', async () => {
+  const { PNG } = await import('pngjs')
+  const png = PNG.sync.write({ width: 2, height: 2, data: Buffer.alloc(16, 1) })
+  const { request } = await setupLibrary()
+  const base = await request('library/upload?origin=upload', png)
+  const refined = await request(`library/upload?origin=refine&parent=${encodeURIComponent(JSON.stringify({ kind: 'asset', assetId: base.body.uploadedAssetId }))}`, png)
+  const layers = Array.from({ length: 200 }, (_, i) => ({ id: `l_${i}`, type: 'rect', x: i, y: i, w: 10, h: 10, color: '#C9643E', stroke: 3 }))
+  const res = await request('library/annotate', {
+    assetId: refined.body.uploadedAssetId,
+    baseAssetId: base.body.uploadedAssetId,
+    annotations: layers,
+  })
+  assert.equal(res.status, 200, res.body.error)
+  const item = res.body.items.find(x => x.ref.assetId === refined.body.uploadedAssetId)
+  assert.equal(item.annotations.length, 200)
+  assert.equal(item.baseAssetId, base.body.uploadedAssetId)
+})

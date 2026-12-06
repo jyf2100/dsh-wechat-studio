@@ -2,7 +2,7 @@
 // /wechat-studio/library/* 接口。host.js 在 route() 开头分流到这里，避免继续膨胀 host.js。
 import { blockKind } from './article.js'
 import { buildLibraryView, refKey } from './library-aggregate.js'
-import { addAssetRecord, assertAssetId, findAsset, LIBRARY_LIMITS, LIBRARY_MIME, libraryStoreFor, readLibraryFile, removeAssetRecord, removeLibraryFile, saveLibraryFile } from './image-library.js'
+import { addAssetRecord, assertAssetId, findAsset, LIBRARY_LIMITS, LIBRARY_MIME, libraryStoreFor, readLibraryFile, removeAssetRecord, removeLibraryFile, saveLibraryFile, setAssetAnnotations } from './image-library.js'
 import { applyAsset } from './library-apply.js'
 import { bindAsset, preflightBindTarget } from './library-bind.js'
 import { listLibraryJobs as jobsOf, startLibraryGeneration, validateGenerateInput } from './library-jobs.js'
@@ -130,6 +130,13 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
     }
     case 'library/bind': {
       await bindAsset(deps, body, helpers.guards)
+      return helpers.json(res, 200, await libraryView(deps))
+    }
+    case 'library/annotate': {
+      await libraryStoreFor(store).update(state => setAssetAnnotations(state, body.assetId, {
+        annotations: body.annotations,
+        baseAssetId: body.baseAssetId ?? null,
+      }))
       return helpers.json(res, 200, await libraryView(deps))
     }
     case 'library/apply': {

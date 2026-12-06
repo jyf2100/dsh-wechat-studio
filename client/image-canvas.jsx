@@ -1,5 +1,5 @@
 // client/image-canvas.jsx
-// 全屏暗房画布：Phase 3 实现标注（框选 / 箭头 / 编号 / 文字）、版本链与保存新版本；Phase 4 追加局部重绘与整图改写。
+// 全屏暗房画布：Phase 3 实现标注（框选 / 箭头 / 编号 / 文字）、版本链、保存新版本与「用到文章」；Phase 4 追加局部重绘与整图改写。
 import React from 'react'
 import { ANNOTATION_COLORS, canvasReducer, createCanvasState, hitTest } from './canvas-model.js'
 import { drawLayers, drawSelection, flattenToPng } from './canvas-render.js'
@@ -25,11 +25,46 @@ const ORIGIN_LABELS = {
   rewrite: '整图改写',
 }
 
+const MAX_ANNOTATIONS = 200
+
+function bindingMatchesLead(binding, lead) {
+  if (!lead) return false
+  if (lead.kind === 'body') return Boolean(binding.appliedUrl && binding.appliedUrl === lead.url)
+  if (lead.kind === 'inline') return Boolean(binding.appliedAssetId && binding.appliedAssetId === lead.ref?.assetId)
+  if (lead.kind === 'cover') {
+    const boundId = binding.appliedImageId || binding.imageId
+    return Boolean(boundId && boundId === lead.ref?.imageId)
+  }
+  return false
+}
+
+function resolveInitialAsset(card) {
+  if (card.lead?.kind === 'asset') return card.lead
+  const targets = card.lead?.kind === 'cover' ? ['apply', 'cover'] : ['apply']
+  let best = null
+  let bestAt = ''
+  for (const item of card.versions ?? []) {
+    if (item.kind !== 'asset') continue
+    for (const binding of item.bindings ?? []) {
+      if (!targets.includes(binding.target)) continue
+      if (!bindingMatchesLead(binding, card.lead)) continue
+      const at = String(binding.at ?? item.createdAt ?? '')
+      if (!best || at >= bestAt) {
+        best = item
+        bestAt = at
+      }
+    }
+  }
+  return best
+}
+
 export function ImageCanvas({ card, onClose }) {
   const library = useStudio(s => s.library)
   const cloudinaryReady = Boolean(useStudio(s => s.data?.cloudinaryReady))
   const confirmOpen = Boolean(useStudio(s => s.confirmDialog))
-  const [assetId, setAssetId] = React.useState(card.lead.kind === 'asset' ? card.lead.ref.assetId : null)
+  const initialAsset = React.useMemo(() => resolveInitialAsset(card), [card])
+  const [assetId, setAssetId] = React.useState(initialAsset ? initialAsset.ref.assetId : null)
+  const [baseAssetId, setBaseAssetId] = React.useState(initialAsset ? (initialAsset.baseAssetId || initialAsset.ref.assetId) : null)
   const [image, setImage] = React.useState(null)
   const [loading, setLoading] = React.useState(true)
   const [tool, setTool] = React.useState('rect')
@@ -63,11 +98,11 @@ export function ImageCanvas({ card, onClose }) {
     }
   }, [])
 
-  const loadAssetImage = React.useCallback(async (id, initialLayers = []) => {
+  const loadAssetImage = React.useCallback(async (displayBaseId, initialLayers = []) => {
     setLoading(true)
     const img = new Image()
     img.decoding = 'async'
-    img.src = apiUrl(`wechat-studio/library/file?id=${id}`)
+    img.src = apiUrl(`wechat-studio/library/file?id=${displayBaseId}`)
     await img.decode()
     setImage(img)
     dispatch({
@@ -81,15 +116,20 @@ export function ImageCanvas({ card, onClose }) {
     let alive = true
     const open = async () => {
       let id = assetId
+      let baseId = baseAssetId
+      let layers = initialAsset?.annotations ?? []
       if (!id) {
         const res = await postJson('library/import', { ref: card.lead.ref })
         if (!alive) return
         setState({ library: res.library })
         id = res.assetId
+        baseId = res.assetId
+        layers = []
         setAssetId(id)
+        setBaseAssetId(baseId)
       }
       if (!alive) return
-      await loadAssetImage(id, card.lead.annotations ?? [])
+      await loadAssetImage(baseId || id, layers)
     }
     open().catch(err => {
       if (!alive) return
@@ -242,19 +282,29 @@ export function ImageCanvas({ card, onClose }) {
 
   const saveAnnotations = async () => {
     if (!state?.layers.length || !image || !assetId) return
+    if (state.layers.length > MAX_ANNOTATIONS) {
+      toast(`标注最多 ${MAX_ANNOTATIONS} 个，请先删减后再保存。`, true)
+      return
+    }
     setSaving(true)
     try {
+      const cleanBaseId = baseAssetId || assetId
       const blob = await flattenToPng(image, state.layers)
       const parent = JSON.stringify({ kind: 'asset', assetId })
-      const res = await uploadLibraryImage(blob, {
-        origin: 'refine',
-        parent,
-        annotations: JSON.stringify(state.layers),
-      })
+      const res = await uploadLibraryImage(blob, { origin: 'refine', parent })
       if (res?.uploadedAssetId) {
-        setAssetId(res.uploadedAssetId)
-        await loadAssetImage(res.uploadedAssetId, [])
-        toast('已存为新版本')
+        const saved = await libraryPost('library/annotate', {
+          assetId: res.uploadedAssetId,
+          baseAssetId: cleanBaseId,
+          annotations: state.layers,
+        })
+        if (saved) {
+          setAssetId(res.uploadedAssetId)
+          setBaseAssetId(cleanBaseId)
+          toast('已存为新版本')
+        } else {
+          await libraryPost('library/delete', { assetId: res.uploadedAssetId })
+        }
       }
     } catch (err) {
       toast(err.message, true)
@@ -267,16 +317,19 @@ export function ImageCanvas({ card, onClose }) {
     if (item.kind !== 'asset') return
     const id = item.ref.assetId
     if (id === assetId) return
+    const nextBaseId = item.baseAssetId || id
     setAssetId(id)
+    setBaseAssetId(nextBaseId)
     setTextDraft(null)
     try {
-      await loadAssetImage(id, [])
+      await loadAssetImage(nextBaseId, item.annotations ?? [])
     } catch (err) {
       toast(err.message, true)
     }
   }
 
   const applyVersion = async id => {
+    if (applyingId) return
     setApplyingId(id)
     try {
       const done = await libraryPost('library/apply', { assetId: id })
@@ -429,7 +482,7 @@ export function ImageCanvas({ card, onClose }) {
                     <button
                       type="button"
                       className="ws-lib-ulink ws-canvas-apply"
-                      disabled={applyingId === item.ref.assetId}
+                      disabled={Boolean(applyingId)}
                       onClick={() => applyVersion(item.ref.assetId)}
                     >
                       {applyingId === item.ref.assetId ? '应用中…' : '用到文章'}

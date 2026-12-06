@@ -102,3 +102,33 @@ test('绑定插图或选题袋失败时不会留下孤儿文件', async () => {
   const prepFiles = await readdir(join(store.root, 'prep-assets')).catch(() => [])
   assert.equal(prepFiles.length, 0)
 })
+
+test('未插入插图并发 library/apply：后者返回 409 且不留孤儿文件', async () => {
+  const { saveInlineImage } = await import('../src/inline-assets.js')
+  const { request, store, article } = await setupLibrary()
+  const oldId = await saveInlineImage(store.root, png)
+  await store.update(state => {
+    state.articles[0].inlineDiagrams = [{
+      id: 'd1', anchorId: article.blocks[0].id, status: 'generated',
+      assetId: oldId, format: 'png', title: '概念图',
+    }]
+  })
+  const ref = { kind: 'inline', articleId: article.id, diagramId: 'd1' }
+  const { body: imp } = await request('library/import', { ref })
+  const parent = encodeURIComponent(JSON.stringify({ kind: 'asset', assetId: imp.assetId }))
+  const { body: v2 } = await request(`library/upload?origin=refine&parent=${parent}`, png)
+  const { body: v3 } = await request(`library/upload?origin=refine&parent=${parent}`, png)
+  const [r1, r2] = await Promise.all([
+    request('library/apply', { assetId: v2.uploadedAssetId }),
+    request('library/apply', { assetId: v3.uploadedAssetId }),
+  ])
+  const statuses = [r1.status, r2.status].sort()
+  assert.deepEqual(statuses, [200, 409])
+  const winner = r1.status === 200 ? { res: r1, id: v2.uploadedAssetId } : { res: r2, id: v3.uploadedAssetId }
+  const savedInline = (await store.read()).articles[0].inlineDiagrams[0]
+  const winnerAsset = winner.res.body.items.find(item => item.ref.assetId === winner.id)
+  assert.equal(winnerAsset.bindings.find(b => b.target === 'apply')?.appliedAssetId, savedInline.assetId)
+  const inlineFiles = await readdir(join(store.root, 'inline-images'))
+  // 原文件 oldId + 成功写入的 1 个新文件 = 2 个，绝不多留孤儿文件
+  assert.equal(inlineFiles.length, 2)
+})

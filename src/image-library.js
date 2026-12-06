@@ -74,7 +74,7 @@ function cleanText(value, max, label) {
   return text
 }
 
-export function addAssetRecord(state, { file, origin, prompt = '', provider = '', model = '', parentRef = null, annotations = null, now = new Date().toISOString() }) {
+export function addAssetRecord(state, { file, origin, prompt = '', provider = '', model = '', parentRef = null, annotations = null, baseAssetId = null, now = new Date().toISOString() }) {
   state.assets ??= []
   if (state.assets.length >= LIBRARY_LIMITS.maxAssets) throw Object.assign(new Error(`素材库已满（${LIBRARY_LIMITS.maxAssets} 张），请先删除不用的素材。`), { status: 400 })
   if (!ASSET_ORIGINS.includes(origin)) throw Object.assign(new Error('素材来源无效。'), { status: 400 })
@@ -82,6 +82,7 @@ export function addAssetRecord(state, { file, origin, prompt = '', provider = ''
   if (annotations != null && (!Array.isArray(annotations) || annotations.length > LIBRARY_LIMITS.maxAnnotations)) {
     throw Object.assign(new Error(`标注最多 ${LIBRARY_LIMITS.maxAnnotations} 个。`), { status: 400 })
   }
+  if (baseAssetId != null) findAsset(state, baseAssetId)
   let chainKey = `asset:${file.id}`
   if (parentRef?.kind === 'asset') chainKey = findAsset(state, parentRef.assetId).chainKey
   else if (parentRef) chainKey = refKey(parentRef)
@@ -90,10 +91,22 @@ export function addAssetRecord(state, { file, origin, prompt = '', provider = ''
     origin, prompt: cleanText(prompt, LIBRARY_LIMITS.maxPrompt, '提示词'),
     provider: String(provider ?? ''), model: String(model ?? ''),
     parentRef: parentRef ?? null, chainKey, annotations: annotations ?? null,
+    baseAssetId: baseAssetId ?? null,
     bindings: [], createdAt: now,
   }
   state.assets.push(record)
   return record
+}
+
+export function setAssetAnnotations(state, id, { annotations, baseAssetId = null }) {
+  const asset = findAsset(state, id)
+  if (annotations != null && (!Array.isArray(annotations) || annotations.length > LIBRARY_LIMITS.maxAnnotations)) {
+    throw Object.assign(new Error(`标注最多 ${LIBRARY_LIMITS.maxAnnotations} 个。`), { status: 400 })
+  }
+  if (baseAssetId != null) findAsset(state, baseAssetId)
+  asset.annotations = annotations ?? null
+  if (baseAssetId !== undefined) asset.baseAssetId = baseAssetId ?? null
+  return asset
 }
 
 export function removeAssetRecord(state, id) {
