@@ -53,6 +53,7 @@ export async function generateInlineImage(diagram, { style, provider, model, api
   const options = {
     apiKey, model, referenceImage, format: 'png', resolution: INLINE_IMAGE_SIZES[provider],
     size: INLINE_IMAGE_SIZES[provider], subject: '插图',
+    ...(storeRoot ? { storeRoot } : {}),
     ...(baseUrl ? { baseUrl } : {}),
     ...(provider === 'gemini' ? { aspectRatio: '16:9' } : {}),
   }

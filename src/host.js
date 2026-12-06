@@ -80,7 +80,8 @@ import {
 import { pdfToText } from './report.js'
 import { extractH2Sections, summarizeH2Subtitles } from './section-subtitles.js'
 import { MAX_BRIEF_FILE_BYTES, readBriefFile } from './brief-file.js'
-import { cacheMpHeadImg, publicSettings, readSettings, updateSettings } from './settings.js'
+import { beginChatGPTSubLogin, disposeChatGPTSubLogin, logoutChatGPTSub, readChatGPTSubStatus, testChatGPTSubConnection } from './chatgpt-sub.js'
+import { cacheMpHeadImg, hasImageProviderAuth, readPublicSettings, readSettings, updateSettings } from './settings.js'
 import { scheduleTime as parseScheduleTime } from './schedule-time.js'
 import { JsonStore, Store } from './store.js'
 import { createVersionChecker } from './version.js'
@@ -661,7 +662,7 @@ function startCover(deps, article, apiKey, options) {
         Object.assign(job, { stage: 'generating', index })
         let id
         try {
-          const image = await generateCoverImage(persisted.provider, prompt, { ...persisted, baseUrl, referenceImage: effectiveReferenceImage, apiKey }, fetchImpl)
+          const image = await generateCoverImage(persisted.provider, prompt, { ...persisted, baseUrl, referenceImage: effectiveReferenceImage, apiKey, storeRoot: store.root }, fetchImpl)
           job.stage = 'saving'
           id = await saveCover(store.root, image, persisted.format)
         } catch (err) {
@@ -805,7 +806,7 @@ function startInlineGeneration(deps, articleId, diagramId, style, styleName, set
   const provider = settings.coverProvider
   const meta = providerMeta(provider)
   const model = settings[meta.modelField]
-  const apiKey = settings[meta.keyField]
+  const apiKey = meta.keyField ? settings[meta.keyField] : ''
   const baseUrl = meta.baseUrlField ? settings[meta.baseUrlField] : ''
   startInlineJob(deps, articleId, { kind: 'generate', stage: 'generating', diagramId, provider, style }, async () => {
     const diagram = await deps.store.update(state => {
@@ -1161,7 +1162,8 @@ export async function route(deps, req, res) {
       }
     }
     if (path === 'version') return json(res, 200, await deps.versionChecker.check())
-    if (path === 'settings') return json(res, 200, { ...publicSettings(await readSettings(store.root)), version: VERSION })
+    if (path === 'settings') return json(res, 200, { ...(await readPublicSettings(store.root)), version: VERSION })
+    if (path === 'chatgpt-sub/status') return json(res, 200, await readChatGPTSubStatus(store.root))
     if (path === 'models') return json(res, 200, { providers: await listModels(ctx), default: defaultSelection(ctx), current: modelOverride(), slots: modelSlotOverrides() })
     if (path === 'skills') {
       const dir = join(store.root, 'skills')
@@ -1485,8 +1487,7 @@ export async function route(deps, req, res) {
       if (sourceHash(anchor.text) !== diagram.sourceHash) return json(res, 409, { error: '段落已改动；如需按新内容重画，请删除这条记录后用「指定段落」重新分析；插入旧图则需明确确认。' })
       const settings = await readSettings(store.root)
       const meta = providerMeta(settings.coverProvider)
-      const apiKey = settings[meta.keyField]
-      if (!apiKey) return json(res, 400, { error: meta.missingKeyError })
+      if (!(await hasImageProviderAuth(store.root, settings, settings.coverProvider))) return json(res, 400, { error: meta.missingKeyError })
       startInlineGeneration(deps, article.id, diagram.id, body.style, selectedStyle.name, settings)
       return ok()
     }
@@ -1693,10 +1694,10 @@ export async function route(deps, req, res) {
       const provider = settings.coverProvider
       if (!providerFormats(provider).includes(format)) return json(res, 400, { error: '当前封面提供方只支持 png 格式。' })
       const meta = providerMeta(provider)
-      const apiKey = settings[meta.keyField]
+      const apiKey = meta.keyField ? settings[meta.keyField] : ''
       const model = settings[meta.modelField]
       const baseUrl = meta.baseUrlField ? settings[meta.baseUrlField] : ''
-      if (!apiKey) return json(res, 400, { error: meta.missingKeyError })
+      if (!(await hasImageProviderAuth(store.root, settings, provider))) return json(res, 400, { error: meta.missingKeyError })
       const { referenceImage: resolvedRef, referenceKind } = await resolveCoverReferenceImage(store.root, resolved, settings)
       const prebuiltPrompt = hostLabel === 'antigravity' && typeof body.prompt === 'string' && body.prompt.trim()
         ? body.prompt.trim()
@@ -1763,7 +1764,7 @@ export async function route(deps, req, res) {
       const provider = settings.coverProvider
       const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
       if (!meta) return json(res, 400, { error: '请选择有效的生图提供方。' })
-      if (!settings[meta.keyField]) return json(res, 400, { error: meta.missingKeyError })
+      if (!(await hasImageProviderAuth(store.root, settings, provider))) return json(res, 400, { error: meta.missingKeyError })
 
       // 异步校验完成后同步复查单活锁，消除 TOCTOU 并发双生图竞态
       const runningNow = findRunningTestJob(store)
@@ -1853,7 +1854,7 @@ export async function route(deps, req, res) {
       const provider = settings.coverProvider
       const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
       if (!meta) return json(res, 400, { error: '请选择有效的生图提供方。' })
-      if (!settings[meta.keyField]) return json(res, 400, { error: meta.missingKeyError })
+      if (!(await hasImageProviderAuth(store.root, settings, provider))) return json(res, 400, { error: meta.missingKeyError })
       const runningNow = findRunningInlineTestJob(store)
       if (runningNow) {
         return json(res, 409, { error: '当前已有插图样图正在试生成，请等待完成后再试。', activeJobId: runningNow.jobId })
@@ -2368,7 +2369,19 @@ export async function route(deps, req, res) {
         setModelOverride(next.model)
         setModelSlotOverrides(next.modelSlots)
       }
-      return json(res, 200, { ...publicSettings(next), version: VERSION })
+      return json(res, 200, { ...(await readPublicSettings(store.root, next)), version: VERSION })
+    }
+    case 'chatgpt-sub/login': {
+      const started = await beginChatGPTSubLogin(store.root, { fetchImpl: deps.fetchImpl })
+      return json(res, 200, { ok: true, url: started.url })
+    }
+    case 'chatgpt-sub/logout': {
+      await logoutChatGPTSub(store.root)
+      return json(res, 200, { ok: true, loggedIn: false, email: '' })
+    }
+    case 'chatgpt-sub/test': {
+      const result = await testChatGPTSubConnection(store.root)
+      return json(res, 200, result)
     }
     case 'zhuque/test': {
       // 用一句固定的话试一次，确认密钥和接口地址能用。填了新密钥就试新的，没填就试已保存的。
@@ -3047,7 +3060,10 @@ export function createHandler(ctx, {
       json(res, err.status || 500, { error: err.message, ...(err.code ? { code: err.code } : {}) })
     }
   }
-  handler.dispose = () => disposeJobOwner(ownerId)
+  handler.dispose = () => {
+    disposeJobOwner(ownerId)
+    void disposeChatGPTSubLogin().catch(() => {})
+  }
   return handler
 }
 

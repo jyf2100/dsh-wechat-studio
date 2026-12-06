@@ -34,7 +34,7 @@ import {
   savePrepAsset,
   transferPromotedArticleImages,
 } from './prep.js'
-import { publicSettings, readSettings, updateSettings } from './settings.js'
+import { hasImageProviderAuth, readPublicSettings, readSettings, updateSettings } from './settings.js'
 import { dshHome, JsonStore, Store } from './store.js'
 import { pushWechatDraft, verifyCredentials } from './wechat.js'
 import { analyzeWritingStyle, applyWritingStyle, buildAnalyzePrompt, buildPreviewPrompt, previewWritingStyle, readStyleState, restoreDefaultStyle } from './writing-style.js'
@@ -775,17 +775,19 @@ async function handleCover(argv, io, secrets) {
   }
 
   const meta = providerMeta(provider)
-  const apiKey = String(io.env[meta.envKey] ?? settings[meta.keyField] ?? '').trim()
+  const apiKey = meta.keyField ? String((meta.envKey ? io.env[meta.envKey] : undefined) ?? settings[meta.keyField] ?? '').trim() : ''
   if (apiKey) secrets.push(apiKey)
-  if (!apiKey) {
-    throw new UsageError(`缺少 ${provider} 生图 API Key，请设置环境变量 ${meta.envKey} 或在工作区设置中保存。`)
+  if (!(await hasImageProviderAuth(dataDir, settings, provider, io.env))) {
+    throw new UsageError(meta.authMode === 'subscription'
+      ? meta.missingKeyError
+      : `缺少 ${provider} 生图 API Key，请设置环境变量 ${meta.envKey} 或在工作区设置中保存。`)
   }
   const model = settings[meta.modelField]
   const baseUrl = meta.baseUrlField
     ? String((meta.baseUrlEnvKey ? io.env[meta.baseUrlEnvKey] : undefined) ?? settings[meta.baseUrlField] ?? '').trim()
     : ''
   const rawImage = await generateCoverImage(provider, prompt, {
-    apiKey, model, resolution: values.resolution, format: values.format, referenceImage, baseUrl,
+    apiKey, model, resolution: values.resolution, format: values.format, referenceImage, baseUrl, storeRoot: dataDir,
   }, io.fetchImpl)
   const id = await saveCover(dataDir, rawImage, values.format)
   const savedPath = join(dataDir, 'covers', `${id}.${values.format}`)
@@ -908,11 +910,11 @@ function formatSettingsSummary(pub) {
     `标语：${pub.brand.slogan}`,
     `草稿作者：${pub.mp.author || '(留空)'}`,
     `默认排版：${pub.style ?? 'std（默认）'} · ${pub.theme ?? 'orange（默认）'}`,
-    `封面提供方：${pub.coverProvider}（ark=${pub.arkModel}，bailian=${pub.bailianModel}，minimax=${pub.minimaxModel}，gemini=${pub.geminiModel}，openai=${pub.openaiModel}）`,
+    `封面提供方：${pub.coverProvider}（ark=${pub.arkModel}，bailian=${pub.bailianModel}，minimax=${pub.minimaxModel}，gemini=${pub.geminiModel}，openai=${pub.openaiModel}，chatgpt-sub=${pub.chatgptSubModel}）`,
     `参考图：${pub.portraitUrl || '(未设置)'}`,
     `朱雀质检：${pub.zhuqueKeySet ? `已配置（****${pub.zhuqueKeyTail}）` : '未配置'}`,
     `体检自定义词：${pub.preflightWords?.length ? `${pub.preflightWords.length} 个（${pub.preflightWords.slice(0, 5).join('、')}）` : '未配置'}`,
-    `生图密钥：火山方舟 ${pub.arkKeySet ? '已配置' : '未配置'} / 百炼 ${pub.bailianKeySet ? '已配置' : '未配置'} / MiniMax ${pub.minimaxKeySet ? '已配置' : '未配置'} / Gemini ${pub.geminiKeySet ? '已配置' : '未配置'} / OpenAI ${pub.openaiKeySet ? '已配置' : '未配置'}`,
+    `生图密钥：火山方舟 ${pub.arkKeySet ? '已配置' : '未配置'} / 百炼 ${pub.bailianKeySet ? '已配置' : '未配置'} / MiniMax ${pub.minimaxKeySet ? '已配置' : '未配置'} / Gemini ${pub.geminiKeySet ? '已配置' : '未配置'} / OpenAI ${pub.openaiKeySet ? '已配置' : '未配置'} / ChatGPT 订阅 ${pub.chatgptSubLoggedIn ? `已登录（${pub.chatgptSubEmail || '已授权'}）` : '未登录'}`,
     `公众号草稿箱：${pub.mp.appId ? `${pub.mp.name ? `${pub.mp.name} · ` : ''}${pub.mp.appId}（AppSecret ${pub.mp.appSecretSet ? '已配置' : '未配置'}）` : '未配置'}`,
   ].join('\n')
 }
@@ -927,8 +929,8 @@ async function handleSettings(argv, io, secrets) {
     const { values, positionals } = parseSubcommandArgs(rest)
     if (values.help) return emitSuccess(io, values.json, { help: SUB_HELP.settings }, SUB_HELP.settings)
     assertPositionals(positionals, 0, '用法：wechat-studio settings get [--data-dir <path>] [--json]')
-    const settings = await readSettings(resolveDataDir(values, io.env))
-    const pub = publicSettings(settings)
+    const dataDir = resolveDataDir(values, io.env)
+    const pub = await readPublicSettings(dataDir)
     return emitSuccess(io, values.json, { settings: pub }, formatSettingsSummary(pub))
   }
   if (action === 'set') {
@@ -1015,14 +1017,15 @@ async function handleSettings(argv, io, secrets) {
     if (!Object.keys(patch).length) {
       throw new UsageError('请至少提供一个要更新的配置项（运行 wechat-studio settings --help 查看选项）。')
     }
+    const dataDir = resolveDataDir(values, io.env)
     let next
     try {
-      next = await updateSettings(resolveDataDir(values, io.env), patch)
+      next = await updateSettings(dataDir, patch)
     } catch (err) {
       if (err?.status === 400) throw new UsageError(err.message)
       throw err
     }
-    const pub = publicSettings(next)
+    const pub = await readPublicSettings(dataDir, next)
     return emitSuccess(io, values.json, { settings: pub }, `已更新工作区配置：\n${formatSettingsSummary(pub)}`)
   }
   throw new UsageError(`未知的 settings 子命令：${action}（支持 get、set）`)

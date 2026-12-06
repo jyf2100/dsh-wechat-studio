@@ -8,6 +8,7 @@ import { COVER_PROVIDER_META, COVER_RESOLUTIONS, providerFormats } from './cover
 import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, extractTemplateSlots, hasPortraitMarkers, isCustomStyleId } from './cover-styles.js'
 import { coverPrompt, findBlocked, loadCoverBlocklist } from './cover-prompt.js'
 import { parseDataImageUri } from './derive-shared.js'
+import { hasImageProviderAuth } from './settings.js'
 import { withFileLock } from './store.js'
 
 export const CUSTOM_STYLE_PREVIEW_FILES = new Set(['preview.png', 'preview.jpg', 'preview.jpeg'])
@@ -1034,11 +1035,11 @@ export async function previewCustomCoverStyle(ctx, root, settings, { draft, test
   const provider = settings?.coverProvider || 'ark'
   const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
   if (!meta) throw httpError(400, '请选择有效的生图提供方。')
-  const apiKey = settings?.[meta.keyField]
+  const apiKey = meta.keyField ? settings?.[meta.keyField] : ''
   const model = settings?.[meta.modelField]
   const baseUrl = meta.baseUrlField ? settings?.[meta.baseUrlField] : ''
   const format = providerFormats(provider)[0] || 'png'
-  if (!apiKey) throw httpError(400, meta.missingKeyError)
+  if (!(await hasImageProviderAuth(root, settings, provider))) throw httpError(400, meta.missingKeyError)
 
   const usePortrait = Boolean(draft?.usePortrait)
   const useStyleReference = !usePortrait && Boolean(draft?.useStyleReference)
@@ -1081,7 +1082,7 @@ export async function previewCustomCoverStyle(ctx, root, settings, { draft, test
 
   onStage?.('generating')
   const rawImage = await generateCoverImage(provider, prompt, {
-    apiKey, model, resolution, format, referenceImage, baseUrl, subject: '样例封面',
+    apiKey, model, resolution, format, referenceImage, baseUrl, storeRoot: root, subject: '样例封面',
   }, fetchImpl)
 
   onStage?.('saving')

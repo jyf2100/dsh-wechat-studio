@@ -4,6 +4,7 @@ import { generateCoverImage } from './cover.js'
 import { COVER_PROVIDER_META, INLINE_IMAGE_SIZES } from './cover-options.js'
 import { buildInlineDiagramPrompt } from './inline-assets.js'
 import { DIAGRAM_KINDS } from './inline-diagrams.js'
+import { hasImageProviderAuth } from './settings.js'
 import {
   CUSTOM_INLINE_STYLE_LIMITS,
   isCustomInlineStyleId,
@@ -149,10 +150,10 @@ export async function previewCustomInlineStyle(ctx, root, settings, {
   const provider = settings?.coverProvider || 'ark'
   const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
   if (!meta || !Object.hasOwn(INLINE_IMAGE_SIZES, provider)) throw httpError(400, '请选择有效的生图提供方。')
-  const apiKey = settings?.[meta.keyField]
+  const apiKey = meta.keyField ? settings?.[meta.keyField] : ''
   const model = settings?.[meta.modelField]
   const baseUrl = meta.baseUrlField ? settings[meta.baseUrlField] : ''
-  if (!apiKey) throw httpError(400, meta.missingKeyError)
+  if (!(await hasImageProviderAuth(root, settings, provider))) throw httpError(400, meta.missingKeyError)
 
   let referenceImage = null
   if (validated.useStyleReference) {
@@ -172,6 +173,7 @@ export async function previewCustomInlineStyle(ctx, root, settings, {
     format: 'png',
     resolution: INLINE_IMAGE_SIZES[provider],
     size: INLINE_IMAGE_SIZES[provider],
+    storeRoot: root,
     subject: '样图',
     ...(baseUrl ? { baseUrl } : {}),
     ...(provider === 'gemini' ? { aspectRatio: '16:9' } : {}),

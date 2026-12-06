@@ -75,7 +75,7 @@ import {
   extractSubtitleMap,
   SECTION_SUBTITLE_RULES,
 } from '../src/section-subtitles.js'
-import { readSettings } from '../src/settings.js'
+import { hasImageProviderAuth, readSettings } from '../src/settings.js'
 import { MAX_DIGEST, sliceUtf16Safe } from '../src/wechat-meta.js'
 import { normalizeStyleProfile } from '../src/writing-style-shared.js'
 import {
@@ -383,7 +383,7 @@ export async function validateCollabStyleTestRequest(root, kind, payload = {}) {
       throw fail(`测试正文不能超过 ${CUSTOM_INLINE_STYLE_LIMITS.maxTestMarkdown} 字。`, 400)
     }
     if (!meta || !Object.hasOwn(INLINE_IMAGE_SIZES, provider)) throw fail('请选择有效的生图提供方。', 400)
-    if (!settings[meta.keyField]) throw fail(meta.missingKeyError, 400)
+    if (!(await hasImageProviderAuth(root, settings, provider))) throw fail(meta.missingKeyError, 400)
     return
   }
   const resolution = payload.resolution ?? '1K'
@@ -409,7 +409,7 @@ export async function validateCollabStyleTestRequest(root, kind, payload = {}) {
     prepareStyleReferenceImage(payload.styleReferenceImage)
   }
   if (!meta) throw fail('请选择有效的生图提供方。', 400)
-  if (!settings[meta.keyField]) throw fail(meta.missingKeyError, 400)
+  if (!(await hasImageProviderAuth(root, settings, provider))) throw fail(meta.missingKeyError, 400)
 }
 
 export function stageCollabStyleRequest(root, { kind, payload = {} } = {}) {
@@ -941,7 +941,7 @@ export async function getCollabPrompt({ store, prepStore = null, root, skillsDir
     const settings = await readSettings(resolvedRoot)
     const provider = settings.coverProvider
     const meta = providerMeta(provider)
-    const hasImageKey = Boolean(settings[meta.keyField])
+    const hasImageKey = await hasImageProviderAuth(resolvedRoot, settings, provider)
     const { style: styleId, resolution, count, format } = normalizeCoverParams(params, provider)
     const resolved = await resolveCoverStyle(resolvedRoot, styleId)
     if (!resolved) throw fail(`找不到封面风格：${styleId}。`, 400)
@@ -1870,8 +1870,7 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
       }
     }
 
-    const apiKey = settings[meta.keyField]
-    if (!apiKey) {
+    if (!(await hasImageProviderAuth(resolvedRoot, settings, provider))) {
       throw fail(
         `${meta.missingKeyError} 提示词已通过校验，你也可以用生图工具按该提示词出图后调用 studio_apply_result({ task: "cover_image" }) 导入封面。`,
         400,
