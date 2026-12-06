@@ -34,8 +34,11 @@ export function groupByChain(items) {
 }
 
 export function cardKind(card) {
+  if (card.lead?.kind && card.lead.kind !== 'asset') return card.lead.kind
   const prefix = String(card.chainKey).split(':')[0]
-  return ['cover', 'inline', 'body'].includes(prefix) ? prefix : 'asset'
+  if (['cover', 'inline', 'body'].includes(prefix)) return prefix
+  const bound = card.versions?.find(item => item.kind && item.kind !== 'asset')
+  return bound ? bound.kind : 'asset'
 }
 
 export function matchesQuery(card, query) {

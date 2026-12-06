@@ -174,7 +174,7 @@ export function LibraryView() {
     if (!assetId) return
     const ok = await confirmAction('删除这张素材？已经绑定到文章的副本不受影响。', {
       title: '删除素材',
-      confirmLabel: '删除',
+      confirmText: '删除',
       danger: true,
     })
     if (!ok) return
@@ -255,8 +255,20 @@ export function LibraryView() {
     asset: stats.cardCounts.asset,
   }
   const runningJobs = (library.jobs ?? []).filter(job => job.status === 'running')
-  const failedJobs = (library.jobs ?? []).filter(job => job.status === 'failed' || (job.status === 'partial' && job.errors?.length))
+  const failedJobs = (library.jobs ?? []).filter(job => job.status === 'failed' || (job.status === 'partial' && (job.errors?.length || job.bindErrors?.length)))
   const globalHistoryOpen = showAllHistory || kind === 'cover'
+  const findRefItem = ref => {
+    if (!ref) return null
+    return library.items.find(item => {
+      const r = item.ref
+      if (!r || r.kind !== ref.kind) return false
+      if (r.kind === 'asset') return r.assetId === ref.assetId
+      if (r.kind === 'cover') return r.articleId === ref.articleId && r.imageId === ref.imageId
+      if (r.kind === 'inline') return r.articleId === ref.articleId && r.diagramId === ref.diagramId
+      if (r.kind === 'body') return r.articleId === ref.articleId && r.blockId === ref.blockId && r.index === ref.index
+      return false
+    }) ?? null
+  }
   let articleOrdinal = 0
 
   return (
@@ -372,23 +384,30 @@ export function LibraryView() {
 
         {failedJobs.length > 0 ? (
           <div className="ws-lib-failed-jobs" role="alert">
-            {failedJobs.map(job => (
-              <div key={job.id} className="ws-lib-failed-row">
-                <span>生图未完成：{job.errors?.[0] || '请重试'}</span>
-                <button
-                  type="button"
-                  className="ws-lib-ulink"
-                  onClick={() => setDrawer({
-                    reference: null,
-                    initialPrompt: job.prompt || '',
-                    initialAspect: job.aspect || 'inline',
-                    initialCount: job.count || 1,
-                  })}
-                >
-                  重试
-                </button>
-              </div>
-            ))}
+            {failedJobs.map(job => {
+              const bindOnly = Boolean(job.bindErrors?.length) && !job.errors?.length
+              return (
+                <div key={job.id} className="ws-lib-failed-row">
+                  <span>{bindOnly ? `生图已入库，但绑定失败：${job.bindErrors[0]}` : `生图未完成：${job.errors?.[0] || job.bindErrors?.[0] || '请重试'}`}</span>
+                  {!bindOnly ? (
+                    <button
+                      type="button"
+                      className="ws-lib-ulink"
+                      onClick={() => setDrawer({
+                        reference: findRefItem(job.referenceRef),
+                        initialPrompt: job.prompt || '',
+                        initialAspect: job.aspect || 'inline',
+                        initialCount: job.count || 1,
+                        initialStyleId: job.styleId || '',
+                        initialBindTo: job.bindTo || null,
+                      })}
+                    >
+                      重试
+                    </button>
+                  ) : null}
+                </div>
+              )
+            })}
           </div>
         ) : null}
 
@@ -532,6 +551,8 @@ export function LibraryView() {
           initialPrompt={drawer.initialPrompt ?? ''}
           initialAspect={drawer.initialAspect ?? null}
           initialCount={drawer.initialCount ?? 1}
+          initialStyleId={drawer.initialStyleId ?? ''}
+          initialBindTo={drawer.initialBindTo ?? null}
           styles={inlineStyles}
           onClose={() => setDrawer(null)}
         />
@@ -772,6 +793,7 @@ function LibraryLightbox({ card, catalogNo, onClose, onImg2Img, onBind, onDelete
   const isAsset = lead.kind === 'asset'
   const isRemoteBody = kind === 'body' && /^https?:/.test(lead.url)
   const title = cardTitle(card)
+  const confirmOpen = Boolean(useStudio(s => s.confirmDialog))
   const dialogRef = React.useRef(null)
 
   React.useEffect(() => {
@@ -786,7 +808,7 @@ function LibraryLightbox({ card, catalogNo, onClose, onImg2Img, onBind, onDelete
 
   React.useEffect(() => {
     const onKeyDown = event => {
-      if (event.isComposing || event.keyCode === 229) return
+      if (confirmOpen || event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
@@ -824,7 +846,7 @@ function LibraryLightbox({ card, catalogNo, onClose, onImg2Img, onBind, onDelete
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [onClose])
+  }, [onClose, confirmOpen])
 
   const jump = async () => {
     if (!card.articleId) return

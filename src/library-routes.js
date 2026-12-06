@@ -3,7 +3,7 @@
 import { blockKind } from './article.js'
 import { buildLibraryView, refKey } from './library-aggregate.js'
 import { addAssetRecord, assertAssetId, findAsset, LIBRARY_LIMITS, LIBRARY_MIME, libraryStoreFor, readLibraryFile, removeAssetRecord, removeLibraryFile, saveLibraryFile } from './image-library.js'
-import { bindAsset } from './library-bind.js'
+import { bindAsset, preflightBindTarget } from './library-bind.js'
 import { listLibraryJobs as jobsOf, startLibraryGeneration, validateGenerateInput } from './library-jobs.js'
 
 export function isLibraryPath(path) {
@@ -84,13 +84,14 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
     if (!['upload', 'refine'].includes(origin)) return helpers.json(res, 400, { error: '素材来源无效。' })
     const parentRef = parseParentParam(url.searchParams.get('parent'))
     const file = await saveLibraryFile(store.root, buffer)
-    await libraryStoreFor(store).update(state => addAssetRecord(state, { file, origin, parentRef }))
-    return helpers.json(res, 200, await libraryView(deps))
+    const record = await libraryStoreFor(store).update(state => addAssetRecord(state, { file, origin, parentRef }))
+    return helpers.json(res, 200, { ...(await libraryView(deps)), uploadedAssetId: record.id })
   }
   const body = await helpers.readJson(req)
   switch (path) {
     case 'library/generate': {
       const input = await validateGenerateInput(deps, body)
+      if (input.bindTo) await preflightBindTarget(deps, input.bindTo, helpers.guards)
       const bindAfter = input.bindTo
         ? record => bindAsset(deps, { ...input.bindTo, assetId: record.id }, helpers.guards)
         : null

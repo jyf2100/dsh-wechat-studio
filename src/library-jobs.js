@@ -72,13 +72,27 @@ export async function validateGenerateInput(deps, body) {
   let bindTo = null
   if (body.bindTo != null) {
     const target = body.bindTo?.target
-    if (target !== 'cover' && target !== 'bag') throw Object.assign(new Error('生成后仅支持绑定到封面候选或选题袋。'), { status: 400 })
-    if (target === 'cover' && !body.bindTo.articleId) throw Object.assign(new Error('请选择要绑定封面的文章。'), { status: 400 })
+    if (target !== 'cover' && target !== 'inline' && target !== 'bag') {
+      throw Object.assign(new Error('生成后仅支持绑定到封面候选、正文插图或选题袋。'), { status: 400 })
+    }
+    if ((target === 'cover' || target === 'inline') && !body.bindTo.articleId) {
+      throw Object.assign(new Error('请选择要绑定的文章。'), { status: 400 })
+    }
+    if (target === 'inline') {
+      if (!body.bindTo.blockId) throw Object.assign(new Error('请选择要挂插图的段落。'), { status: 400 })
+      if (count > 1) throw Object.assign(new Error('预选绑定到插图段落时，每次只能生成 1 张。'), { status: 400 })
+    }
     if (target === 'bag' && !body.bindTo.bagId) throw Object.assign(new Error('请选择要绑定的选题袋。'), { status: 400 })
-    bindTo = { target, articleId: body.bindTo.articleId ?? null, bagId: body.bindTo.bagId ?? null }
+    bindTo = {
+      target,
+      articleId: body.bindTo.articleId ?? null,
+      blockId: body.bindTo.blockId ?? null,
+      bagId: body.bindTo.bagId ?? null,
+    }
   }
-  const style = body.styleId ? await loadInlineStyle(body.styleId, join(deps.store.root, 'skills'), { storeRoot: deps.store.root }) : null
-  return { prompt, aspect: body.aspect, count, style, referenceRef: body.referenceRef ?? null, bindTo }
+  const styleId = body.styleId || null
+  const style = styleId ? await loadInlineStyle(styleId, join(deps.store.root, 'skills'), { storeRoot: deps.store.root }) : null
+  return { prompt, aspect: body.aspect, count, styleId, style, referenceRef: body.referenceRef ?? null, bindTo }
 }
 
 /** 启动文生图或图生图；立即返回任务对象，结果异步写入素材库。 */
@@ -93,7 +107,11 @@ export async function startLibraryGeneration(deps, input, { bindAfter = null } =
   }
   const job = {
     id: randomUUID(), kind: input.referenceRef ? 'img2img' : 'generate', status: 'running',
-    prompt: input.prompt, aspect: input.aspect, count: input.count, done: 0, assetIds: [], errors: [],
+    prompt: input.prompt, aspect: input.aspect, count: input.count,
+    styleId: input.styleId ?? null,
+    referenceRef: input.referenceRef ?? null,
+    bindTo: input.bindTo ?? null,
+    done: 0, assetIds: [], errors: [], bindErrors: [],
     createdAt: new Date().toISOString(),
   }
   const lease = acquireJobLeaseSync(store.root, 'library', `gen-${job.id.slice(0, 8)}`, { ownerId, host: hostLabel, label: '图库生图', kind: 'library', jobId: job.id })
@@ -103,25 +121,36 @@ export async function startLibraryGeneration(deps, input, { bindAfter = null } =
   const run = async () => {
     const { toRatio } = await import('../dist/image-ops.mjs')
     for (let index = 1; index <= input.count; index++) {
+      let record = null
       try {
         const raw = await generateCoverImage(provider.provider, prompt, options, fetchImpl)
         const file = await saveLibraryFile(store.root, toRatio(raw, LIBRARY_ASPECTS[input.aspect].ratio))
-        const record = await libraryStore.update(state => addAssetRecord(state, {
+        record = await libraryStore.update(state => addAssetRecord(state, {
           file, origin: job.kind, prompt: input.prompt, provider: provider.provider, model: provider.model,
           parentRef: input.referenceRef ?? null,
         }))
         job.assetIds.push(record.id)
-        if (bindAfter) await bindAfter(record)
       } catch (err) {
         job.errors.push(`第 ${index} 张：${err.name === 'TimeoutError' ? '生成超时，请重试。' : err.message}`)
-        if (err.nonRetryable) break
-      } finally {
+        if (err.nonRetryable) {
+          job.done = index
+          break
+        }
         job.done = index
+        continue
       }
+      if (bindAfter && record) {
+        try {
+          await bindAfter(record)
+        } catch (err) {
+          job.bindErrors.push(`第 ${index} 张绑定失败：${err.message}`)
+        }
+      }
+      job.done = index
     }
   }
   run().finally(() => {
-    job.status = !job.assetIds.length ? 'failed' : job.errors.length ? 'partial' : 'succeeded'
+    job.status = !job.assetIds.length ? 'failed' : (job.errors.length || job.bindErrors.length) ? 'partial' : 'succeeded'
     job.finishedAt = Date.now()
     lease.release()
   })

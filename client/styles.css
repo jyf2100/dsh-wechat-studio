@@ -15553,7 +15553,9 @@ body[data-ds-dark-theme] .ws-lib-plate.is-broken {
   cursor: pointer;
   transition: border-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
-.ws-lib-drop:hover { border-color: var(--ink3); color: var(--ink2); }
+.ws-lib-drop:hover,
+.ws-lib-drop.is-active { border-color: var(--ink); color: var(--ink); background: var(--bg); }
+.ws-lib-drop.is-uploading { opacity: .65; cursor: progress; }
 .ws-lib-drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 
 /* 绑定对话框 */

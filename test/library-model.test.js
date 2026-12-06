@@ -25,10 +25,19 @@ test('groupByChain 折叠版本链，代表图优先取在用', () => {
   assert.equal(c2.versionLabel, 'v2')
 })
 
-test('cardKind 让精修版跟随链根类型', () => {
+test('cardKind 让精修版跟随链根类型，散页素材绑定成封面后归类为封面', () => {
   const cards = groupByChain(items)
   assert.equal(cardKind(cards.find(card => card.chainKey === 'cover:a1:c2')), 'cover')
   assert.equal(cardKind(cards.find(card => card.chainKey === 'asset:free')), 'asset')
+  const boundItems = [
+    { key: 'asset:u1', chainKey: 'asset:u1', kind: 'asset', origin: 'upload', inUse: false, createdAt: '2026-12-01', articleId: null, articleTitle: '', articleUpdatedAt: '', prompt: '', title: '', anchorText: '' },
+    { key: 'cover:a1:img1', chainKey: 'asset:u1', kind: 'cover', inUse: true, createdAt: '2026-12-02', articleId: 'a1', articleTitle: '剪辑提示词', articleUpdatedAt: '2026-12-05', prompt: '', title: '', anchorText: '' },
+  ]
+  const [boundCard] = groupByChain(boundItems)
+  assert.equal(cardKind(boundCard), 'cover')
+  const coverOnly = buildLibrarySections(boundItems, { kind: 'cover', query: '', layout: 'article' })
+  assert.equal(coverOnly.length, 1)
+  assert.equal(coverOnly[0].cards[0].chainKey, 'asset:u1')
 })
 
 test('matchesQuery 搜标题、提示词、锚点', () => {

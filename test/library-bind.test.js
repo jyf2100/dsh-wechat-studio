@@ -89,3 +89,16 @@ test('生图预选 bindTo: cover 完成后自动绑定为封面候选', async ()
   const saved = (await store.read()).articles.find(item => item.id === article.id)
   assert.ok(saved.coverRuns?.some(run => run.style === 'library'))
 })
+
+test('绑定插图或选题袋失败时不会留下孤儿文件', async () => {
+  const { request, store, article, assetId } = await withAsset()
+  const badInline = await request('library/bind', { assetId, target: 'inline', articleId: article.id, blockId: 'non-existent-block' })
+  assert.equal(badInline.status, 409)
+  const inlineFiles = await readdir(join(store.root, 'inline-images')).catch(() => [])
+  assert.equal(inlineFiles.length, 0)
+
+  const badBag = await request('library/bind', { assetId, target: 'bag', bagId: 'non-existent-bag' })
+  assert.equal(badBag.status, 404)
+  const prepFiles = await readdir(join(store.root, 'prep-assets')).catch(() => [])
+  assert.equal(prepFiles.length, 0)
+})
