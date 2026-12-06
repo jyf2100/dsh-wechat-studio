@@ -8293,6 +8293,36 @@ body[data-ds-dark-theme] .ws-root .ws-st-provider.is-on {
   max-width: 180px;
 }
 
+/* ChatGPT 订阅生图面板 */
+.ws-st-sub-panel {
+  gap: 14px;
+}
+.ws-st-sub-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ws-st-sub-warn {
+  margin-top: 4px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--warn, #b45309) 28%, var(--line));
+  background: color-mix(in srgb, var(--warn, #b45309) 7%, var(--card));
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink);
+}
+.ws-st-sub-warn strong {
+  font-weight: 600;
+}
+.ws-st-sub-model[disabled] {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  color: var(--ink2);
+  opacity: .85;
+  cursor: default;
+}
+
 /* 按钮、回执、折叠与说明卡 */
 .ws-st-action-bar {
   display: flex;

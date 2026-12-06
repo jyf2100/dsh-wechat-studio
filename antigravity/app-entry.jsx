@@ -205,6 +205,7 @@ function AntigravityShell({ app }) {
           getAgyModel: () => agyState.model,
           downloadBlob: (blob, filename) => downloader.downloadBlob(blob, filename),
           downloadUrl: (url, filename) => downloader.downloadUrl(url, filename),
+          openExternalUrl: url => app.openLink({ url }),
           async sendMessage(text, { target = 'current', images = [] } = {}) {
             const content = String(text ?? '').trim()
             if (!content) return { sent: false, copied: false }

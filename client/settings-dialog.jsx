@@ -3,6 +3,7 @@ import { COVER_PROVIDERS, modelsFor, providerMeta } from '../src/cover-options.j
 import { UI_SKINS } from '../src/ui-skin-shared.js'
 import { DialogIcon, RadioMark } from './model-dialog.jsx'
 import { SlidingTabs, useDialogClose, useSlidingIndicator } from './motion.jsx'
+import { getHostBridge } from './runtime.js'
 import {
   buildSettingsPatch,
   computeDirtyPages,
@@ -12,7 +13,21 @@ import {
   parsePreflightTerms,
   resolveBrandPreview,
 } from './settings-dialog-model.js'
-import { copyText, loadSettings, saveSettings, setState, testWechat, testZhuque, toast, uploadPortrait, useStudio } from './state.js'
+import {
+  beginChatGPTSubLogin,
+  copyText,
+  getChatGPTSubStatus,
+  loadSettings,
+  logoutChatGPTSub,
+  saveSettings,
+  setState,
+  testChatGPTSub,
+  testWechat,
+  testZhuque,
+  toast,
+  uploadPortrait,
+  useStudio,
+} from './state.js'
 
 function SecretInput({ value, placeholder, onChange, disabled }) {
   const [revealed, setRevealed] = React.useState(false)
@@ -70,6 +85,10 @@ export function SettingsDialog({ onOpenPlugin }) {
   const [test, setTest] = React.useState(null)
   const [mp, setMp] = React.useState(null)
   const [mpTest, setMpTest] = React.useState(null)
+  const [subBusy, setSubBusy] = React.useState(null)
+  const [subWaitingSince, setSubWaitingSince] = React.useState(0)
+  const [subNotice, setSubNotice] = React.useState(null)
+  const [subTest, setSubTest] = React.useState(null)
   const [busy, setBusy] = React.useState(false)
   const [copiedContact, setCopiedContact] = React.useState(null)
 
@@ -89,6 +108,33 @@ export function SettingsDialog({ onOpenPlugin }) {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
     }
   }, [])
+
+  // 订阅登录中每 2 秒轮询一次登录态，并在窗口重新获得焦点时立即复查（上限 10.5 分钟，对齐回环窗口）。
+  React.useEffect(() => {
+    if (page !== 'cover' && !subWaitingSince) return undefined
+    let active = true
+    const probe = async () => {
+      const status = await getChatGPTSubStatus()
+      if (!active || !mountedRef.current || !status) return
+      if (status.loggedIn && subWaitingSince) {
+        setSubWaitingSince(0)
+        setSubTest(null)
+        setSubNotice({ ok: true, text: `已登录 ChatGPT 订阅账号${status.email ? `（${status.email}）` : ''}。` })
+      } else if (subWaitingSince && Date.now() - subWaitingSince > 10.5 * 60 * 1000) {
+        setSubWaitingSince(0)
+        setSubNotice({ ok: false, text: '登录等待已超时，请重新点击「登录 ChatGPT 账号」。' })
+      }
+    }
+    if (subWaitingSince) void probe()
+    const timer = subWaitingSince ? setInterval(() => { void probe() }, 2000) : null
+    const onFocus = () => { void probe() }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      active = false
+      if (timer) clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [page, subWaitingSince])
 
   const { closing, requestClose: close } = useDialogClose(() => setState({ dialog: null, settingsPage: null }))
   const { containerRef: navRef, hasThumb: navHasThumb, thumbProps: navThumb } = useSlidingIndicator(settings ? page : '', { selector: 'button[aria-current="page"]' })
@@ -122,6 +168,8 @@ export function SettingsDialog({ onOpenPlugin }) {
     setTest(null)
     setMp(null)
     setMpTest(null)
+    setSubTest(null)
+    setSubNotice(null)
   }, [])
 
   const draft = React.useMemo(() => ({
@@ -264,7 +312,19 @@ export function SettingsDialog({ onOpenPlugin }) {
   const pages = [
     { id: 'brand', group: '账号与形象', title: '公众号品牌', icon: 'doc', description: '定制文章开头横幅与文末关注卡呈现的品牌标识。' },
     { id: 'persona', group: '账号与形象', title: 'IP 人物形象', icon: 'user', description: '设定封面出镜人物的参考照、性别、穿搭与外貌特征。', statusBadge: { ok: portraitConfigured, label: portraitConfigured ? '已设参考图' : '随机人物' } },
-    { id: 'cover', group: '视觉与媒体', title: '生图模型', icon: 'spark', description: pMeta.description, ready: readiness.byPage.cover, link: pMeta.link, linkLabel: pMeta.linkLabel },
+    {
+      id: 'cover',
+      group: '视觉与媒体',
+      title: '生图模型',
+      icon: 'spark',
+      description: pMeta.description,
+      ready: readiness.byPage.cover,
+      statusBadge: pMeta.authMode === 'subscription'
+        ? { ok: readiness.byPage.cover, label: readiness.byPage.cover ? '已登录' : '未登录' }
+        : null,
+      link: pMeta.link,
+      linkLabel: pMeta.linkLabel,
+    },
     { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: '接入 Cloudinary，自动转存飞书插图与本地上传的参考照片。', ready: readiness.byPage.storage, link: 'https://console.cloudinary.com/settings/api-keys', linkLabel: 'Cloudinary 控制台' },
     { id: 'quality', group: '质检与发布', title: '朱雀质检', icon: 'scan', description: '管理腾讯云 EdgeOne 检测密钥，以及检测前自动排除的固定文案。', ready: readiness.byPage.quality, link: 'https://console.cloud.tencent.com/edgeone', linkLabel: 'EdgeOne 控制台' },
     { id: 'preflight', group: '质检与发布', title: '发布体检', icon: 'shield', description: '配置本地发布体检的自定义提醒词，仅做人工复核提示，不阻断发布。' },
@@ -323,6 +383,52 @@ export function SettingsDialog({ onOpenPlugin }) {
   }
   const clearKey = async () => {
     if (await saveSettings({ zhuqueKey: '' })) { setKey(''); setTest(null) }
+  }
+
+  const startSubLogin = async () => {
+    setSubBusy('login')
+    setSubTest(null)
+    setSubNotice(null)
+    const res = await beginChatGPTSubLogin()
+    if (!mountedRef.current) return
+    setSubBusy(null)
+    if (!res?.ok || !res.url) {
+      setSubNotice({ ok: false, text: res?.error || '发起 ChatGPT 订阅登录失败，请重试。' })
+      return
+    }
+    setSubWaitingSince(Date.now())
+    setSubNotice({ ok: true, text: '已在浏览器中打开 ChatGPT 授权页，请完成登录后返回此窗口…' })
+    const bridge = getHostBridge()
+    if (typeof bridge?.openExternalUrl === 'function') {
+      void Promise.resolve(bridge.openExternalUrl(res.url)).catch(() => {
+        window.open(res.url, '_blank', 'noopener')
+      })
+    } else {
+      window.open(res.url, '_blank', 'noopener')
+    }
+  }
+
+  const doSubLogout = async () => {
+    setSubBusy('logout')
+    setSubTest(null)
+    setSubNotice(null)
+    const res = await logoutChatGPTSub()
+    if (!mountedRef.current) return
+    setSubBusy(null)
+    setSubWaitingSince(0)
+    if (res?.ok === false) {
+      setSubNotice({ ok: false, text: res.error || '退出登录失败，请重试。' })
+      return
+    }
+    setSubNotice({ ok: true, text: '已退出 ChatGPT 订阅账号。' })
+  }
+
+  const runSubTest = async () => {
+    setSubTest({ running: true })
+    setSubNotice(null)
+    const res = await testChatGPTSub()
+    if (!mountedRef.current) return
+    setSubTest(res)
   }
 
   const activeCoverModels = modelsFor(providerValue)
@@ -693,7 +799,13 @@ export function SettingsDialog({ onOpenPlugin }) {
                       >
                         <span className="ws-st-provider-top">
                           <strong>{item.name}</strong>
-                          {ready ? <span className="ws-st-provider-dot" title="已配置 API Key" aria-label="已配置" /> : null}
+                          {ready ? (
+                            <span
+                              className="ws-st-provider-dot"
+                              title={meta.authMode === 'subscription' ? '已登录订阅账号' : '已配置 API Key'}
+                              aria-label={meta.authMode === 'subscription' ? '已登录' : '已配置'}
+                            />
+                          ) : null}
                         </span>
                         {meta.subtitle ? <small>{meta.subtitle}</small> : null}
                       </button>
@@ -702,71 +814,156 @@ export function SettingsDialog({ onOpenPlugin }) {
                 </div>
               </div>
 
-              <div className="ws-st-field">
-                <span className="ws-st-label">
-                  <span>图片模型</span>
-                  <span className="ws-st-counter">{activeCoverModels.length} 款可选</span>
-                </span>
-                <div className="ws-st-ledger" role="radiogroup" aria-label="图片模型">
-                  {activeCoverModels.map(model => {
-                    const on = currentCoverModel === model.id
-                    return (
-                      <button
-                        key={model.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={on}
-                        className={`ws-st-ledger-row${on ? ' is-on' : ''}`}
-                        onClick={() => setCoverModels(prev => ({ ...prev, [providerValue]: model.id }))}
-                      >
-                        <RadioMark selected={on} saving={false} />
-                        <span className="ws-st-ledger-main">
-                          <span className="ws-st-ledger-name">{model.name}</span>
-                          <code className="ws-st-ledger-id">{model.id}</code>
-                        </span>
-                        {on ? (
-                          <span className="ws-md-state is-on">当前选用</span>
-                        ) : (
-                          <span className="ws-md-state is-hover" aria-hidden="true">选用</span>
-                        )}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
+              {pMeta.authMode === 'subscription' ? (
+                <div className="ws-st-section ws-st-sub-panel">
+                  <div className="ws-st-sub-intro">
+                    <span className="ws-st-label"><span>订阅生图</span></span>
+                    <p className="ws-st-note">通过已登录的 ChatGPT 订阅账号生图，无需 API Key。登录在你的授权下进行，不会修改任何 API Key 或默认提供方。</p>
+                    <p className="ws-st-note">需要代理时，请在登录前开启代理软件的 TUN（虚拟网卡）模式。普通系统代理可能无法覆盖后端请求，导致网页授权后登录失败。</p>
+                    <div className="ws-st-sub-warn" role="note">
+                      <strong>风险提示：</strong>该模式复用订阅登录通道，仅供个人低频交互使用，存在接口变更或账号风控风险；如需 100% 官方合规稳定，请使用「OpenAI」API Key。
+                    </div>
+                  </div>
 
-              <div className="ws-st-section">
-                <label className="ws-st-field">
-                  <span className="ws-st-label">
-                    <span>API Key</span>
-                    {settings[pMeta.keySetField] ? <span className="ws-st-saved-tag">已保存密钥</span> : null}
-                  </span>
-                  <SecretInput
-                    value={coverKeys[providerValue] ?? ''}
-                    disabled={busy}
-                    placeholder={settings[pMeta.keySetField] ? '已保存，留空保持不变' : pMeta.keyPlaceholder}
-                    onChange={e => setCoverKeys(prev => ({ ...prev, [providerValue]: e.target.value }))}
-                  />
-                </label>
+                  <div className="ws-st-divider" />
 
-                {pMeta.baseUrlField ? (
-                  <label className="ws-st-field">
+                  <div className="ws-st-field">
                     <span className="ws-st-label">
-                      <span>API 地址（选填）</span>
-                      <span className="ws-st-counter">默认官方接口</span>
+                      <span>账号</span>
+                      <span className={`ws-st-pill ${settings.chatgptSubLoggedIn ? 'is-ok' : 'is-muted'}`}>
+                        <i className={`ws-md-dot ${settings.chatgptSubLoggedIn ? 'is-ok' : 'is-muted'}`} aria-hidden="true" />
+                        <span>{settings.chatgptSubLoggedIn ? '已登录' : '未登录'}</span>
+                      </span>
                     </span>
-                    <input
-                      type="url"
-                      spellCheck={false}
-                      value={coverBaseUrls[providerValue] ?? settings[pMeta.baseUrlField] ?? ''}
-                      placeholder={`${pMeta.defaultBaseUrl}，留空使用官方地址`}
-                      onChange={e => setCoverBaseUrls(prev => ({ ...prev, [providerValue]: e.target.value }))}
-                    />
-                  </label>
-                ) : null}
+                    <p className="ws-st-note">
+                      {settings.chatgptSubLoggedIn
+                        ? `已登录：${settings.chatgptSubEmail || 'ChatGPT 订阅账号'}`
+                        : '尚未登录 ChatGPT 订阅账号。'}
+                    </p>
+                    <div className="ws-st-action-bar">
+                      {settings.chatgptSubLoggedIn ? (
+                        <button
+                          type="button"
+                          className="ws-btn ws-st-btn"
+                          disabled={busy || Boolean(subBusy)}
+                          onClick={doSubLogout}
+                        >
+                          {subBusy === 'logout' ? '正在退出…' : '退出登录'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ws-btn is-primary ws-st-btn"
+                          disabled={busy || Boolean(subBusy)}
+                          onClick={startSubLogin}
+                        >
+                          {subBusy === 'login' ? '正在打开授权页…' : subWaitingSince ? '重新打开授权页' : '登录 ChatGPT 账号'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="ws-btn ws-st-btn"
+                        disabled={busy || Boolean(subBusy) || subTest?.running}
+                        onClick={runSubTest}
+                      >
+                        {subTest?.running ? '正在测试…' : '测试连接'}
+                      </button>
+                      {subTest?.ok ? (
+                        <span className="ws-st-receipt is-ok">
+                          <DialogIcon name="check" size={13} />
+                          <span>连接就绪{subTest.email ? ` · ${subTest.email}` : ''}</span>
+                        </span>
+                      ) : null}
+                    </div>
+                    {subTest?.error ? <p className="ws-st-text-bad">{subTest.error}</p> : null}
+                    {subNotice ? (
+                      <p className={subNotice.ok ? 'ws-st-note' : 'ws-st-text-bad'} role="status">{subNotice.text}</p>
+                    ) : null}
+                  </div>
 
-                {pMeta.hint ? <p className="ws-st-note">{pMeta.hint}</p> : null}
-              </div>
+                  <div className="ws-st-divider" />
+
+                  <label className="ws-st-field">
+                    <span className="ws-st-label"><span>订阅模型</span></span>
+                    <input
+                      className="ws-st-sub-model"
+                      type="text"
+                      value={currentCoverModel || 'gpt-image-2.6-flare'}
+                      readOnly
+                      disabled
+                    />
+                    <span className="ws-st-note">由订阅通道固定，不可更改。支持图生图：封面人物参考图、自定义封面与插图风格参考图均可直接使用。</span>
+                  </label>
+                </div>
+              ) : (
+                <>
+                  <div className="ws-st-field">
+                    <span className="ws-st-label">
+                      <span>图片模型</span>
+                      <span className="ws-st-counter">{activeCoverModels.length} 款可选</span>
+                    </span>
+                    <div className="ws-st-ledger" role="radiogroup" aria-label="图片模型">
+                      {activeCoverModels.map(model => {
+                        const on = currentCoverModel === model.id
+                        return (
+                          <button
+                            key={model.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={on}
+                            className={`ws-st-ledger-row${on ? ' is-on' : ''}`}
+                            onClick={() => setCoverModels(prev => ({ ...prev, [providerValue]: model.id }))}
+                          >
+                            <RadioMark selected={on} saving={false} />
+                            <span className="ws-st-ledger-main">
+                              <span className="ws-st-ledger-name">{model.name}</span>
+                              <code className="ws-st-ledger-id">{model.id}</code>
+                            </span>
+                            {on ? (
+                              <span className="ws-md-state is-on">当前选用</span>
+                            ) : (
+                              <span className="ws-md-state is-hover" aria-hidden="true">选用</span>
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="ws-st-section">
+                    <label className="ws-st-field">
+                      <span className="ws-st-label">
+                        <span>API Key</span>
+                        {settings[pMeta.keySetField] ? <span className="ws-st-saved-tag">已保存密钥</span> : null}
+                      </span>
+                      <SecretInput
+                        value={coverKeys[providerValue] ?? ''}
+                        disabled={busy}
+                        placeholder={settings[pMeta.keySetField] ? '已保存，留空保持不变' : pMeta.keyPlaceholder}
+                        onChange={e => setCoverKeys(prev => ({ ...prev, [providerValue]: e.target.value }))}
+                      />
+                    </label>
+
+                    {pMeta.baseUrlField ? (
+                      <label className="ws-st-field">
+                        <span className="ws-st-label">
+                          <span>API 地址（选填）</span>
+                          <span className="ws-st-counter">默认官方接口</span>
+                        </span>
+                        <input
+                          type="url"
+                          spellCheck={false}
+                          value={coverBaseUrls[providerValue] ?? settings[pMeta.baseUrlField] ?? ''}
+                          placeholder={`${pMeta.defaultBaseUrl}，留空使用官方地址`}
+                          onChange={e => setCoverBaseUrls(prev => ({ ...prev, [providerValue]: e.target.value }))}
+                        />
+                      </label>
+                    ) : null}
+
+                    {pMeta.hint ? <p className="ws-st-note">{pMeta.hint}</p> : null}
+                  </div>
+                </>
+              )}
             </fieldset>
 
             {/* 4. 图片图床 */}

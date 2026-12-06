@@ -1144,6 +1144,70 @@ export async function testWechat(patch) {
   }
 }
 
+function patchChatGPTSubSettings(status) {
+  if (!snap.settings || !status) return
+  const loggedIn = Boolean(status.loggedIn)
+  const email = typeof status.email === 'string' ? status.email : ''
+  if (snap.settings.chatgptSubLoggedIn === loggedIn && (snap.settings.chatgptSubEmail ?? '') === email) return
+  setState({
+    settings: {
+      ...snap.settings,
+      chatgptSubLoggedIn: loggedIn,
+      chatgptSubEmail: email,
+    },
+  })
+}
+
+export async function getChatGPTSubStatus() {
+  try {
+    const status = await request('chatgpt-sub/status')
+    patchChatGPTSubSettings(status)
+    return status
+  } catch {
+    return null
+  }
+}
+
+export async function beginChatGPTSubLogin() {
+  try {
+    return await request('chatgpt-sub/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    })
+  } catch (err) {
+    return { ok: false, error: err.message }
+  }
+}
+
+export async function logoutChatGPTSub() {
+  try {
+    const result = await request('chatgpt-sub/logout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    })
+    patchChatGPTSubSettings({ loggedIn: false, email: '' })
+    return result
+  } catch (err) {
+    return { ok: false, error: err.message }
+  }
+}
+
+export async function testChatGPTSub() {
+  try {
+    const result = await request('chatgpt-sub/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    })
+    if (result?.ok) patchChatGPTSubSettings({ loggedIn: true, email: result.email ?? '' })
+    return result
+  } catch (err) {
+    return { error: err.message }
+  }
+}
+
 export async function loadModels() {
   return request('models')
 }

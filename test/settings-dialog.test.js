@@ -165,3 +165,45 @@ test('buildSettingsPatch: produces exact backend payload preserving untouched se
   assert.equal(patch.persona.gender, 'male')
   assert.equal(patch.persona.outfit, 'photo')
 })
+
+test('chatgpt-sub: readiness, dirty tracking, and settings patch handle keyField=null and fixedModel cleanly', () => {
+  const loggedOut = {
+    ...BASE_SETTINGS,
+    coverProvider: 'chatgpt-sub',
+    chatgptSubModel: 'gpt-image-2.6-flare',
+    chatgptSubLoggedIn: false,
+    chatgptSubEmail: '',
+  }
+  assert.equal(computeReadinessSummary(loggedOut, { coverProvider: 'chatgpt-sub' }).byPage.cover, false)
+
+  const loggedIn = { ...loggedOut, chatgptSubLoggedIn: true, chatgptSubEmail: 'sub@example.com' }
+  assert.equal(computeReadinessSummary(loggedIn, { coverProvider: 'chatgpt-sub' }).byPage.cover, true)
+
+  const emptyDraft = {
+    brand: {},
+    coverProvider: null,
+    coverModels: {},
+    coverKeys: {},
+    coverBaseUrls: {},
+    portraitUrl: null,
+    persona: {},
+    cloudinary: {},
+    key: '',
+    endpoint: null,
+    fixed: null,
+    preflightWords: null,
+    mp: null,
+  }
+  assert.deepEqual(computeDirtyPages(loggedIn, emptyDraft), [])
+  assert.deepEqual(computeDirtyPages(BASE_SETTINGS, { ...emptyDraft, coverProvider: 'chatgpt-sub' }), ['cover'])
+
+  const patch = buildSettingsPatch(BASE_SETTINGS, {
+    ...emptyDraft,
+    coverProvider: 'chatgpt-sub',
+    coverKeys: { 'chatgpt-sub': 'should-ignore' },
+  })
+  assert.equal(patch.coverProvider, 'chatgpt-sub')
+  assert.equal(Object.hasOwn(patch, 'null'), false)
+  assert.equal(Object.hasOwn(patch, 'undefined'), false)
+  assert.equal(Object.hasOwn(patch, 'chatgptSubModel'), false)
+})

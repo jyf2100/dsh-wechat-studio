@@ -79,11 +79,11 @@ export function computeDirtyPages(settings, draft) {
   if (!coverChanged) {
     for (const item of COVER_PROVIDERS) {
       const meta = providerMeta(item.id)
-      if ((draft.coverModels?.[item.id] ?? settings[meta.modelField]) !== settings[meta.modelField]) {
+      if (!meta.fixedModel && (draft.coverModels?.[item.id] ?? settings[meta.modelField]) !== settings[meta.modelField]) {
         coverChanged = true
         break
       }
-      if ((draft.coverKeys?.[item.id] ?? '').trim()) {
+      if (meta.keyField && (draft.coverKeys?.[item.id] ?? '').trim()) {
         coverChanged = true
         break
       }
@@ -138,9 +138,13 @@ export function buildSettingsPatch(settings, draft) {
   out.coverProvider = providerValue
   for (const item of COVER_PROVIDERS) {
     const meta = providerMeta(item.id)
-    out[meta.modelField] = draft.coverModels?.[item.id] ?? settings[meta.modelField]
-    const trimmedKey = (draft.coverKeys?.[item.id] ?? '').trim()
-    if (trimmedKey) out[meta.keyField] = trimmedKey
+    if (!meta.fixedModel) {
+      out[meta.modelField] = draft.coverModels?.[item.id] ?? settings[meta.modelField]
+    }
+    if (meta.keyField) {
+      const trimmedKey = (draft.coverKeys?.[item.id] ?? '').trim()
+      if (trimmedKey) out[meta.keyField] = trimmedKey
+    }
     if (meta.baseUrlField && draft.coverBaseUrls?.[item.id] !== undefined) {
       out[meta.baseUrlField] = draft.coverBaseUrls[item.id].trim()
     }
