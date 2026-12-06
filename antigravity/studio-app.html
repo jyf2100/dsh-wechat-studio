@@ -17164,30 +17164,32 @@ body[data-ds-dark-theme] .ws-lib {
 /* \u520A\u5934 */
 .ws-lib-mast-row {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 10px 14px;
   flex-wrap: wrap;
   padding-bottom: 14px;
 }
 .ws-lib-mast {
   display: flex;
   align-items: baseline;
-  gap: 18px;
+  flex-wrap: wrap;
+  gap: 4px 14px;
 }
 .ws-lib-mast h1 {
-  font-family: var(--dh-serif, 'Songti SC', serif);
-  font-size: 30px;
-  line-height: 1.15;
+  font-size: 24px;
+  line-height: 1.25;
   font-weight: 700;
-  letter-spacing: .08em;
+  letter-spacing: .04em;
   color: var(--ink);
 }
-.ws-lib-date {
+.ws-root[data-ui-skin="editorial"] .ws-lib-mast h1 {
   font-family: var(--dh-serif, 'Songti SC', serif);
-  font-size: 14px;
-  color: var(--ink2);
-  letter-spacing: .12em;
+}
+.ws-lib-date {
+  font-size: 13px;
+  color: var(--ink3);
+  letter-spacing: .04em;
 }
 .ws-lib-tools {
   display: flex;
