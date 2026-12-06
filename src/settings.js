@@ -1,4 +1,4 @@
-import { COVER_PROVIDERS, modelsFor } from './cover-options.js'
+import { CHATGPT_SUB_MODEL, COVER_PROVIDERS, modelsFor } from './cover-options.js'
 import { normalizeGeminiBaseUrl, normalizeOpenAIBaseUrl } from './cover.js'
 import { DEFAULT_PERSONA, normalizePersona, PERSONA_GENDERS, PERSONA_OUTFITS } from './cover-persona.js'
 import { findBlocked, loadCoverBlocklist } from './cover-prompt.js'
@@ -52,6 +52,7 @@ function flattenSettings(raw) {
 function groupedSettings(settings) {
   const grouped = {}
   for (const [key, value] of Object.entries(settings)) {
+    if (key === 'chatgptSubModel') continue
     const group = LEGACY_FIELDS.get(key)
     if (key === 'coverProvider' || (group && group.id !== 'zhuque')) {
       if (Object.hasOwn(grouped, 'image')) continue
@@ -144,6 +145,7 @@ function normalizeSettings(raw) {
       if (typeof saved.openaiBaseUrl !== 'string' || !saved.openaiBaseUrl.trim()) return ''
       try { return normalizeOpenAIBaseUrl(saved.openaiBaseUrl) } catch { return '' }
     })(),
+    chatgptSubModel: CHATGPT_SUB_MODEL,
     portraitUrl: typeof saved.portraitUrl === 'string' ? saved.portraitUrl : '',
     persona: normalizePersona(saved.persona),
     cloudinary: {
@@ -388,7 +390,7 @@ export async function cacheMpHeadImg(root, expectedAppId, headImg) {
 }
 
 /** 给页面看的设置：不含密钥明文。 */
-export function publicSettings(settings) {
+export function publicSettings(settings, chatgptSub = null) {
   const key = settings.zhuqueKey
   return {
     style: settings.style ?? null,
@@ -410,6 +412,9 @@ export function publicSettings(settings) {
     openaiModel: settings.openaiModel,
     openaiKeySet: Boolean(settings.openaiKey),
     openaiBaseUrl: settings.openaiBaseUrl,
+    chatgptSubModel: settings.chatgptSubModel ?? CHATGPT_SUB_MODEL,
+    chatgptSubLoggedIn: Boolean(chatgptSub?.loggedIn),
+    chatgptSubEmail: typeof chatgptSub?.email === 'string' ? chatgptSub.email : '',
     portraitUrl: settings.portraitUrl,
     persona: settings.persona ?? DEFAULT_PERSONA,
     portraitIsAuthorSample: settings.portraitUrl === AUTHOR_SAMPLE_PORTRAIT,

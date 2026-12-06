@@ -1,5 +1,6 @@
 export const GEMINI_DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com'
 export const OPENAI_DEFAULT_BASE_URL = 'https://api.openai.com/v1'
+export const CHATGPT_SUB_MODEL = 'gpt-image-2.6-flare'
 
 export const COVER_PROVIDERS = [
   { id: 'ark', name: '火山方舟' },
@@ -7,6 +8,7 @@ export const COVER_PROVIDERS = [
   { id: 'minimax', name: 'MiniMax' },
   { id: 'gemini', name: 'Google Gemini' },
   { id: 'openai', name: 'OpenAI' },
+  { id: 'chatgpt-sub', name: 'ChatGPT 订阅' },
 ]
 
 export const COVER_MODELS = [
@@ -26,6 +28,7 @@ export const COVER_MODELS = [
   { id: 'gpt-image-2.5-flare', name: 'GPT Image 2.5 Flare', provider: 'openai' },
   { id: 'gpt-image-2', name: 'GPT Image 2', provider: 'openai' },
   { id: 'gpt-image-1.5', name: 'GPT Image 1.5', provider: 'openai' },
+  { id: CHATGPT_SUB_MODEL, name: 'GPT Image 2.6 Flare', provider: 'chatgpt-sub' },
 ]
 
 export const COVER_PROVIDER_META = {
@@ -110,6 +113,23 @@ export const COVER_PROVIDER_META = {
     missingKeyError: '请先在设置中填写 OpenAI API Key。',
     hint: '使用官方 OpenAI Platform API Key（不依赖 ChatGPT 订阅登录），支持 PNG 和 JPEG；如国内网络直连受限或使用兼容中转，可填写自定义 API 地址。',
   },
+  'chatgpt-sub': {
+    id: 'chatgpt-sub',
+    name: 'ChatGPT 订阅',
+    subtitle: 'GPT Image · 订阅登录',
+    authMode: 'subscription',
+    fixedModel: true,
+    modelField: 'chatgptSubModel',
+    keyField: null,
+    keySetField: 'chatgptSubLoggedIn',
+    emailField: 'chatgptSubEmail',
+    description: '通过已登录的 ChatGPT 订阅账号生图，无需 API Key。',
+    link: '',
+    linkLabel: '',
+    keyPlaceholder: '',
+    missingKeyError: '请先在设置中登录 ChatGPT 订阅账号。',
+    hint: '',
+  },
 }
 
 export const providerMeta = provider => COVER_PROVIDER_META[provider] ?? COVER_PROVIDER_META.ark
@@ -129,5 +149,5 @@ export const MINIMAX_SIZES = { '1K': '1504x640', '1.5K': '2256x960', '2K': '3008
 // gpt-image-1.5 仅支持固定尺寸，请求时自动回退至横版 1536x1024 并由 saveCover 中心裁切至 47:20。
 export const OPENAI_SIZES = { '1K': '1504x640', '1.5K': '2256x960', '2K': '3008x1280' }
 export const OPENAI_LEGACY_LANDSCAPE_SIZE = '1536x1024'
-export const INLINE_IMAGE_SIZES = { ark: '2048x1152', bailian: '2048*1152', minimax: '2048x1152', gemini: '2K', openai: '2048x1152' }
+export const INLINE_IMAGE_SIZES = { ark: '2048x1152', bailian: '2048*1152', minimax: '2048x1152', gemini: '2K', openai: '2048x1152', 'chatgpt-sub': '2048x1152' }
 export const providerFormats = provider => (provider === 'bailian' ? ['png'] : COVER_FORMATS)

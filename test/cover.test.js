@@ -1170,3 +1170,40 @@ test('内置封面风格：7 套 buildCoverPromptRequest 保持 SKILL.md 与模�
     assert.ok(req.slots.length > 0)
   }
 })
+
+test('ChatGPT 订阅：提供方元数据与设置结构隔离', async () => {
+  assert.ok(COVER_PROVIDERS.some(p => p.id === 'chatgpt-sub' && p.name === 'ChatGPT 订阅'))
+  const meta = providerMeta('chatgpt-sub')
+  assert.equal(meta.id, 'chatgpt-sub')
+  assert.equal(meta.authMode, 'subscription')
+  assert.equal(meta.fixedModel, true)
+  assert.equal(meta.modelField, 'chatgptSubModel')
+  assert.equal(meta.keyField, null)
+  assert.equal(meta.keySetField, 'chatgptSubLoggedIn')
+  assert.equal(meta.emailField, 'chatgptSubEmail')
+  assert.equal(meta.missingKeyError, '请先在设置中登录 ChatGPT 订阅账号。')
+  assert.deepEqual(modelsFor('chatgpt-sub'), [
+    { id: 'gpt-image-2.6-flare', name: 'GPT Image 2.6 Flare', provider: 'chatgpt-sub' },
+  ])
+  assert.deepEqual(providerFormats('chatgpt-sub'), ['png', 'jpeg'])
+  assert.equal(INLINE_IMAGE_SIZES['chatgpt-sub'], '2048x1152')
+
+  const root = mkdtempSync(join(tmpdir(), 'ws-chatgpt-sub-settings-'))
+  const updated = await updateSettings(root, { coverProvider: 'chatgpt-sub' })
+  assert.equal(updated.coverProvider, 'chatgpt-sub')
+  assert.equal(updated.chatgptSubModel, 'gpt-image-2.6-flare')
+
+  const rawSettings = JSON.parse(await readFile(join(root, 'settings.json'), 'utf8'))
+  assert.equal(rawSettings.image.provider, 'chatgpt-sub')
+  assert.equal(Object.hasOwn(rawSettings.image, 'chatgpt-sub'), false, 'settings.json 不应保存订阅凭证字段')
+
+  const pubOut = publicSettings(updated)
+  assert.equal(pubOut.coverProvider, 'chatgpt-sub')
+  assert.equal(pubOut.chatgptSubModel, 'gpt-image-2.6-flare')
+  assert.equal(pubOut.chatgptSubLoggedIn, false)
+  assert.equal(pubOut.chatgptSubEmail, '')
+
+  const pubIn = publicSettings(updated, { loggedIn: true, email: 'user@example.com' })
+  assert.equal(pubIn.chatgptSubLoggedIn, true)
+  assert.equal(pubIn.chatgptSubEmail, 'user@example.com')
+})
