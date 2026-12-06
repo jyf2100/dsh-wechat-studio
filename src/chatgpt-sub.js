@@ -20,6 +20,8 @@ export const CODEX_IMAGE_MODEL = CHATGPT_SUB_MODEL
 export const CHATGPT_SUB_AUTH_FILE = 'chatgpt-sub-auth.json'
 
 const TOKEN_TIMEOUT_MS = 25_000
+const REFRESH_LOCK_TIMEOUT_MS = 30_000
+const REFRESH_LOCK_STALE_MS = 35_000
 const REFRESH_SKEW_MS = 60_000
 const DEFAULT_LOGIN_TIMEOUT_MS = 10 * 60 * 1000
 const LOOPBACK_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
@@ -29,6 +31,13 @@ const ERR_HTML = '<!doctype html><meta charset="utf-8"><title>公众号成稿台
 
 const refreshLocks = new Map()
 let activeLoopback = null
+let loopbackOp = Promise.resolve()
+
+function serializeLoopback(fn) {
+  const run = loopbackOp.then(fn, fn)
+  loopbackOp = run.then(() => {}, () => {})
+  return run
+}
 
 function asString(value) {
   return value === null || value === undefined ? '' : String(value)
@@ -184,7 +193,7 @@ export async function logoutChatGPTSub(root) {
   })
 }
 
-async function formTokenRequest(url, params, fetchImpl = fetch) {
+async function formTokenRequest(url, params, fetchImpl = fetch, redactBlob = null) {
   const res = await fetchImpl(url, {
     method: 'POST',
     redirect: 'error',
@@ -196,7 +205,7 @@ async function formTokenRequest(url, params, fetchImpl = fetch) {
     const text = await res.text().catch(() => '')
     const secrets = Object.entries(params).flatMap(([key, value]) =>
       (['access_token', 'refresh_token', 'id_token', 'code', 'code_verifier', 'client_secret'].includes(key) ? [value] : []))
-    const detail = redactChatGPTSubSecrets(text, null, secrets).slice(0, 200)
+    const detail = redactChatGPTSubSecrets(text, redactBlob, secrets).slice(0, 200)
     throw Object.assign(
       new Error(`ChatGPT 订阅令牌请求失败（HTTP ${res.status}）${detail ? `：${detail}` : ''}`),
       { status: res.status === 401 || res.status === 400 ? 401 : 502 },
@@ -238,10 +247,11 @@ async function refreshCodexBlob(blob, fetchImpl = fetch) {
     grant_type: 'refresh_token',
     client_id: CODEX_CLIENT_ID,
     refresh_token: blob.refreshToken,
-  }, fetchImpl)
+  }, fetchImpl, blob)
   const next = tokenBlobFromOAuth(json)
+  if (!next.accessToken) return null
   return normalizeBlob({
-    accessToken: next.accessToken || blob.accessToken,
+    accessToken: next.accessToken,
     refreshToken: next.refreshToken || blob.refreshToken,
     expiresAt: next.expiresAt,
     email: blob.email || next.email,
@@ -250,11 +260,15 @@ async function refreshCodexBlob(blob, fetchImpl = fetch) {
   })
 }
 
-export async function disposeChatGPTSubLogin() {
+async function closeActiveLoopback() {
   const current = activeLoopback
   activeLoopback = null
   if (!current) return
   await current.close()
+}
+
+export async function disposeChatGPTSubLogin() {
+  return serializeLoopback(() => closeActiveLoopback())
 }
 
 export async function beginChatGPTSubLogin(root, {
@@ -262,131 +276,140 @@ export async function beginChatGPTSubLogin(root, {
   redirectUri = CODEX_REDIRECT_URI,
   timeoutMs = DEFAULT_LOGIN_TIMEOUT_MS,
 } = {}) {
-  const parsed = new URL(redirectUri)
-  if (parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') {
-    throw Object.assign(new Error('回环回调地址必须使用 localhost 或 127.0.0.1。'), { status: 400 })
-  }
-  const requestedPort = parsed.port === '' ? 80 : Number(parsed.port)
-  const callbackPath = parsed.pathname || '/auth/callback'
-
-  // 同进程重复点击登录时先关闭旧监听，避免自触发 EADDRINUSE。
-  await disposeChatGPTSubLogin()
-
-  const pkce = createPkce()
-  let settled = false
-  let resolveDone
-  const done = new Promise(resolve => { resolveDone = resolve })
-  let timer = null
-  let effectiveRedirectUri = redirectUri
-
-  const closeServer = server => new Promise(resolve => {
-    if (timer) {
-      clearTimeout(timer)
-      timer = null
+  return serializeLoopback(async () => {
+    const parsed = new URL(redirectUri)
+    if (parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') {
+      throw Object.assign(new Error('回环回调地址必须使用 localhost 或 127.0.0.1。'), { status: 400 })
     }
-    try {
-      server.close(() => resolve())
-      server.closeAllConnections?.()
-    } catch {
-      resolve()
-    }
-  })
+    const requestedPort = parsed.port === '' ? 80 : Number(parsed.port)
+    const callbackPath = parsed.pathname || '/auth/callback'
 
-  const server = http.createServer((req, res) => {
-    const remote = req.socket?.remoteAddress ?? ''
-    if (!LOOPBACK_ADDRESSES.has(remote)) {
-      res.writeHead(403)
-      res.end()
-      return
-    }
-    const reqUrl = new URL(req.url ?? '/', `http://127.0.0.1:${server.address()?.port ?? requestedPort}`)
-    if (!reqUrl.pathname.startsWith(callbackPath)) {
-      res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' })
-      res.end(ERR_HTML)
-      return
-    }
-    if (settled) {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-      res.end(ERR_HTML)
-      return
-    }
-    settled = true
-    const code = reqUrl.searchParams.get('code') ?? ''
-    const state = reqUrl.searchParams.get('state') ?? ''
+    // 同进程重复点击登录时先串行关闭旧监听，避免并发竞态或自触发 EADDRINUSE。
+    await closeActiveLoopback()
 
-    ;(async () => {
-      if (!code || state !== pkce.state) {
-        throw new Error('invalid state or missing code')
+    const pkce = createPkce()
+    let settled = false
+    let resolveDone
+    const done = new Promise(resolve => { resolveDone = resolve })
+    let timer = null
+    let effectiveRedirectUri = redirectUri
+
+    const closeServer = server => new Promise(resolve => {
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
       }
-      const blob = await exchangeCodexCode(pkce, code, effectiveRedirectUri, fetchImpl)
-      if (!blob) throw new Error('empty token response')
-      await saveChatGPTSubBlob(root, blob)
-      const emailPart = blob.email ? `（${escapeHtml(blob.email)}）` : ''
-      const enEmailPart = blob.email ? ` (${escapeHtml(blob.email)})` : ''
-      return `<!doctype html><meta charset="utf-8"><title>公众号成稿台</title><p lang="zh-CN">ChatGPT 订阅登录成功${emailPart}，可以关闭此页返回设置。</p><p lang="en">ChatGPT Subscription sign-in successful${enEmailPart}. You can close this page and return to settings.</p>`
-    })()
-      .then(html => {
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-        res.end(html || OK_HTML)
-      })
-      .catch(() => {
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-        res.end(ERR_HTML)
-      })
-      .finally(async () => {
-        if (activeLoopback?.server === server) activeLoopback = null
-        await closeServer(server)
-        resolveDone()
-      })
-  })
+      try {
+        server.close(() => resolve())
+        server.closeAllConnections?.()
+      } catch {
+        resolve()
+      }
+    })
 
-  await new Promise((resolveListen, rejectListen) => {
-    const onError = err => {
-      server.off('listening', onListening)
-      if (err?.code === 'EADDRINUSE') {
-        rejectListen(Object.assign(
-          new Error(`端口 ${requestedPort} 已被其他登录流程占用，请关闭正在进行的授权窗口或稍后重试。`),
-          { status: 409, code: 'OAUTH_PORT_BUSY' },
-        ))
+    const server = http.createServer((req, res) => {
+      const remote = req.socket?.remoteAddress ?? ''
+      if (!LOOPBACK_ADDRESSES.has(remote)) {
+        res.writeHead(403)
+        res.end()
         return
       }
-      rejectListen(Object.assign(new Error(`启动本地授权回调服务失败：${err?.message || '未知错误'}`), { status: 502 }))
+      let reqUrl
+      try {
+        reqUrl = new URL(req.url ?? '/', `http://127.0.0.1:${server.address()?.port ?? requestedPort}`)
+      } catch {
+        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('Bad Request')
+        return
+      }
+      if (!reqUrl.pathname.startsWith(callbackPath)) {
+        res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' })
+        res.end(ERR_HTML)
+        return
+      }
+      if (settled) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        res.end(ERR_HTML)
+        return
+      }
+      settled = true
+      const code = reqUrl.searchParams.get('code') ?? ''
+      const state = reqUrl.searchParams.get('state') ?? ''
+
+      ;(async () => {
+        if (!code || state !== pkce.state) {
+          throw new Error('invalid state or missing code')
+        }
+        const blob = await exchangeCodexCode(pkce, code, effectiveRedirectUri, fetchImpl)
+        if (!blob) throw new Error('empty token response')
+        await saveChatGPTSubBlob(root, blob)
+        const emailPart = blob.email ? `（${escapeHtml(blob.email)}）` : ''
+        const enEmailPart = blob.email ? ` (${escapeHtml(blob.email)})` : ''
+        return `<!doctype html><meta charset="utf-8"><title>公众号成稿台</title><p lang="zh-CN">ChatGPT 订阅登录成功${emailPart}，可以关闭此页返回设置。</p><p lang="en">ChatGPT Subscription sign-in successful${enEmailPart}. You can close this page and return to settings.</p>`
+      })()
+        .then(html => {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+          res.end(html || OK_HTML)
+        })
+        .catch(() => {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+          res.end(ERR_HTML)
+        })
+        .finally(async () => {
+          if (activeLoopback?.server === server) activeLoopback = null
+          await closeServer(server)
+          resolveDone()
+        })
+    })
+
+    await new Promise((resolveListen, rejectListen) => {
+      const onError = err => {
+        server.off('listening', onListening)
+        if (err?.code === 'EADDRINUSE') {
+          rejectListen(Object.assign(
+            new Error(`端口 ${requestedPort} 已被其他登录流程占用，请关闭正在进行的授权窗口或稍后重试。`),
+            { status: 409, code: 'OAUTH_PORT_BUSY' },
+          ))
+          return
+        }
+        rejectListen(Object.assign(new Error(`启动本地授权回调服务失败：${err?.message || '未知错误'}`), { status: 502 }))
+      }
+      const onListening = () => {
+        server.off('error', onError)
+        resolveListen()
+      }
+      server.once('error', onError)
+      server.once('listening', onListening)
+      server.listen(requestedPort)
+    })
+
+    const boundPort = server.address().port
+    if (requestedPort === 0) {
+      const updated = new URL(redirectUri)
+      updated.port = String(boundPort)
+      effectiveRedirectUri = updated.toString()
     }
-    const onListening = () => {
-      server.off('error', onError)
-      resolveListen()
+
+    timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      if (activeLoopback?.server === server) activeLoopback = null
+      void closeServer(server).then(() => resolveDone())
+    }, timeoutMs)
+    timer.unref?.()
+
+    activeLoopback = {
+      server,
+      close: async () => {
+        if (!settled) settled = true
+        await closeServer(server)
+        resolveDone()
+      },
     }
-    server.once('error', onError)
-    server.once('listening', onListening)
-    server.listen(requestedPort)
+
+    const url = buildCodexAuthorizeUrl(pkce, { redirectUri: effectiveRedirectUri })
+    return { url, port: boundPort, done }
   })
-
-  const boundPort = server.address().port
-  if (requestedPort === 0) {
-    const updated = new URL(redirectUri)
-    updated.port = String(boundPort)
-    effectiveRedirectUri = updated.toString()
-  }
-
-  timer = setTimeout(() => {
-    if (settled) return
-    settled = true
-    if (activeLoopback?.server === server) activeLoopback = null
-    void closeServer(server).then(() => resolveDone())
-  }, timeoutMs)
-  timer.unref?.()
-
-  activeLoopback = {
-    server,
-    close: async () => {
-      if (!settled) settled = true
-      await closeServer(server)
-      resolveDone()
-    },
-  }
-
-  const url = buildCodexAuthorizeUrl(pkce, { redirectUri: effectiveRedirectUri })
-  return { url, port: boundPort, done }
 }
 
 export async function ensureFreshChatGPTSubAuth(root, {
@@ -399,7 +422,7 @@ export async function ensureFreshChatGPTSubAuth(root, {
     throw Object.assign(new Error('请先在设置中登录 ChatGPT 订阅账号。'), { status: 400 })
   }
   if (!initial.refreshToken) return initial
-  if (!forceRefresh && initial.expiresAt !== 0 && initial.expiresAt - REFRESH_SKEW_MS > now()) {
+  if (!forceRefresh && initial.accessToken && initial.expiresAt !== 0 && initial.expiresAt - REFRESH_SKEW_MS > now()) {
     return initial
   }
 
@@ -416,14 +439,30 @@ export async function ensureFreshChatGPTSubAuth(root, {
         throw Object.assign(new Error('请先在设置中登录 ChatGPT 订阅账号。'), { status: 400 })
       }
       if (!latest.refreshToken) return latest
-      if (!forceRefresh && latest.expiresAt !== 0 && latest.expiresAt - REFRESH_SKEW_MS > now()) {
+      if (!forceRefresh && latest.accessToken && latest.expiresAt !== 0 && latest.expiresAt - REFRESH_SKEW_MS > now()) {
         return latest
       }
-      const next = await refreshCodexBlob(latest, fetchImpl)
-      if (!next) throw Object.assign(new Error('ChatGPT 订阅授权刷新失败，请重新登录。'), { status: 401 })
+      let next
+      try {
+        next = await refreshCodexBlob(latest, fetchImpl)
+      } catch (err) {
+        if (err?.status === 401) {
+          throw Object.assign(
+            new Error('ChatGPT 订阅授权已失效，请在「设置 → 生图模型」重新登录 ChatGPT 账号。'),
+            { status: 401, nonRetryable: true, cause: err },
+          )
+        }
+        throw err
+      }
+      if (!next) {
+        throw Object.assign(
+          new Error('ChatGPT 订阅授权已失效，请在「设置 → 生图模型」重新登录 ChatGPT 账号。'),
+          { status: 401, nonRetryable: true },
+        )
+      }
       await writeJsonAtomic(file, next)
       return next
-    })
+    }, { timeoutMs: REFRESH_LOCK_TIMEOUT_MS, staleMs: REFRESH_LOCK_STALE_MS })
   })().finally(() => {
     if (refreshLocks.get(key) === task) refreshLocks.delete(key)
   })

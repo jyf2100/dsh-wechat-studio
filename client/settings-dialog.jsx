@@ -87,6 +87,7 @@ export function SettingsDialog({ onOpenPlugin }) {
   const [mpTest, setMpTest] = React.useState(null)
   const [subBusy, setSubBusy] = React.useState(null)
   const [subWaitingSince, setSubWaitingSince] = React.useState(0)
+  const [subAuthUrl, setSubAuthUrl] = React.useState('')
   const [subNotice, setSubNotice] = React.useState(null)
   const [subTest, setSubTest] = React.useState(null)
   const [busy, setBusy] = React.useState(false)
@@ -118,10 +119,12 @@ export function SettingsDialog({ onOpenPlugin }) {
       if (!active || !mountedRef.current || !status) return
       if (status.loggedIn && subWaitingSince) {
         setSubWaitingSince(0)
+        setSubAuthUrl('')
         setSubTest(null)
         setSubNotice({ ok: true, text: `已登录 ChatGPT 订阅账号${status.email ? `（${status.email}）` : ''}。` })
       } else if (subWaitingSince && Date.now() - subWaitingSince > 10.5 * 60 * 1000) {
         setSubWaitingSince(0)
+        setSubAuthUrl('')
         setSubNotice({ ok: false, text: '登录等待已超时，请重新点击「登录 ChatGPT 账号」。' })
       }
     }
@@ -170,6 +173,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     setMpTest(null)
     setSubTest(null)
     setSubNotice(null)
+    setSubAuthUrl('')
   }, [])
 
   const draft = React.useMemo(() => ({
@@ -397,15 +401,26 @@ export function SettingsDialog({ onOpenPlugin }) {
       return
     }
     setSubWaitingSince(Date.now())
-    setSubNotice({ ok: true, text: '已在浏览器中打开 ChatGPT 授权页，请完成登录后返回此窗口…' })
+    setSubAuthUrl(res.url)
     const bridge = getHostBridge()
+    let opened = false
     if (typeof bridge?.openExternalUrl === 'function') {
-      void Promise.resolve(bridge.openExternalUrl(res.url)).catch(() => {
-        window.open(res.url, '_blank', 'noopener')
-      })
+      try {
+        await bridge.openExternalUrl(res.url)
+        opened = true
+      } catch {
+        opened = Boolean(window.open(res.url, '_blank', 'noopener'))
+      }
     } else {
-      window.open(res.url, '_blank', 'noopener')
+      opened = Boolean(window.open(res.url, '_blank', 'noopener'))
     }
+    if (!mountedRef.current) return
+    setSubNotice({
+      ok: true,
+      text: opened
+        ? '已在浏览器中打开 ChatGPT 授权页，请完成登录后返回此窗口…'
+        : '浏览器未能自动弹出授权页，请点击下方「打开授权页」或复制链接到浏览器完成登录。',
+    })
   }
 
   const doSubLogout = async () => {
@@ -416,6 +431,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     if (!mountedRef.current) return
     setSubBusy(null)
     setSubWaitingSince(0)
+    setSubAuthUrl('')
     if (res?.ok === false) {
       setSubNotice({ ok: false, text: res.error || '退出登录失败，请重试。' })
       return
@@ -878,6 +894,21 @@ export function SettingsDialog({ onOpenPlugin }) {
                     {subTest?.error ? <p className="ws-st-text-bad">{subTest.error}</p> : null}
                     {subNotice ? (
                       <p className={subNotice.ok ? 'ws-st-note' : 'ws-st-text-bad'} role="status">{subNotice.text}</p>
+                    ) : null}
+                    {subAuthUrl && !settings.chatgptSubLoggedIn ? (
+                      <div className="ws-st-action-bar">
+                        <a className="ws-st-ext-link" href={subAuthUrl} target="_blank" rel="noreferrer">
+                          <span>打开授权页</span>
+                          <DialogIcon name="arrowUpRight" size={12} />
+                        </a>
+                        <button
+                          type="button"
+                          className="ws-st-ghost-btn"
+                          onClick={() => void copyText(subAuthUrl, '已复制 ChatGPT 授权链接')}
+                        >
+                          复制授权链接
+                        </button>
+                      </div>
                     ) : null}
                   </div>
 

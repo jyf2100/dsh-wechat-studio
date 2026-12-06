@@ -576,7 +576,9 @@ export async function generateChatGPTSubCover(
   })
   if (!res.ok) {
     const body = await res.json().catch(() => null)
-    throw new Error(chatgptSubErrorMessage({ status: res.status, body, auth, subject }))
+    const err = new Error(chatgptSubErrorMessage({ status: res.status, body, auth, subject }))
+    if (res.status === 401 || res.status === 403) err.nonRetryable = true
+    throw err
   }
   const body = await res.json().catch(() => null)
   if (!body || typeof body !== 'object') {

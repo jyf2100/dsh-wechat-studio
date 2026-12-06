@@ -31,6 +31,7 @@ import {
 } from '../src/chatgpt-sub.js'
 import { generateChatGPTSubCover, generateCoverImage } from '../src/cover.js'
 import { hasImageProviderAuth, readPublicSettings, updateSettings } from '../src/settings.js'
+import { withFileLock } from '../src/store.js'
 import { PNG } from 'pngjs'
 
 function fakeJwt(payload) {
@@ -390,4 +391,101 @@ test('ChatGPT 订阅生图：文生图、16:9 插图、参考图 edits（data UR
       && !err.message.includes('acct-secret-333')
       && !err.message.includes('creator@example.com'),
   )
+})
+
+test('审查回归 1：refresh 失效（400/401）返回中文重新登录且脱敏，200 缺 access_token 拒绝沿用过期令牌，空 accessToken 强制刷新', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ws-chatgpt-sub-fix1-'))
+  await saveChatGPTSubBlob(root, {
+    accessToken: 'expired-tok-999',
+    refreshToken: 'revoked-ref-888',
+    expiresAt: Date.now() - 5000,
+    email: 'leak@example.com',
+    label: 'leak@example.com',
+    accountId: 'acct-leak-777',
+  })
+
+  // 400 invalid_grant 映射到中文重新登录且标记 nonRetryable
+  await assert.rejects(
+    ensureFreshChatGPTSubAuth(root, {
+      fetchImpl: async () => new Response('{"error":"invalid_grant","detail":"expired-tok-999 acct-leak-777 leak@example.com"}', { status: 400 }),
+    }),
+    err => err.status === 401
+      && err.nonRetryable === true
+      && /ChatGPT 订阅授权已失效.*重新登录/.test(err.message)
+      && !err.message.includes('expired-tok-999')
+      && !err.message.includes('acct-leak-777')
+      && !err.message.includes('leak@example.com'),
+  )
+
+  // 502 时也脱敏旧 blob 中的 accessToken/accountId/email
+  await assert.rejects(
+    ensureFreshChatGPTSubAuth(root, {
+      fetchImpl: async () => new Response('proxy boom expired-tok-999 acct-leak-777 leak@example.com', { status: 502 }),
+    }),
+    err => /HTTP 502/.test(err.message)
+      && !err.message.includes('expired-tok-999')
+      && !err.message.includes('acct-leak-777')
+      && !err.message.includes('leak@example.com'),
+  )
+
+  // HTTP 200 但缺 access_token：绝不把旧 expired accessToken 续命成未来 expiresAt
+  await assert.rejects(
+    ensureFreshChatGPTSubAuth(root, {
+      fetchImpl: async () => Response.json({ expires_in: 7200 }),
+    }),
+    err => err.status === 401 && /重新登录/.test(err.message),
+  )
+
+  // accessToken 为空但 expiresAt 在未来时仍必须触发刷新
+  await saveChatGPTSubBlob(root, {
+    accessToken: '',
+    refreshToken: 'valid-ref-111',
+    expiresAt: Date.now() + 3600_000,
+    email: 'empty@example.com',
+    label: 'empty@example.com',
+    accountId: 'acct-empty',
+  })
+  const refreshed = await ensureFreshChatGPTSubAuth(root, {
+    fetchImpl: async () => Response.json({ access_token: 'fresh-access-111', expires_in: 3600 }),
+  })
+  assert.equal(refreshed.accessToken, 'fresh-access-111')
+})
+
+test('审查回归 2：withFileLock 支持自定义超时/过期阈值，供长耗时刷新安全持锁', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ws-chatgpt-sub-fix2-'))
+  const lockFile = join(root, 'custom.lock')
+  // 自定义较短 timeoutMs 应按调用方参数生效，而非硬编码 10s
+  await withFileLock(lockFile, async () => {
+    const start = Date.now()
+    await assert.rejects(
+      withFileLock(lockFile, async () => {}, { timeoutMs: 80, staleMs: 5_000 }),
+      err => err.status === 409,
+    )
+    assert.ok(Date.now() - start < 2000, '自定义 timeoutMs 应在 80ms 左右触发超时')
+  }, { timeoutMs: 5_000, staleMs: 5_000 })
+})
+
+test('审查回归 3：并发 beginChatGPTSubLogin 串行不竞态，畸形回环请求返回 400 不崩溃进程', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ws-chatgpt-sub-fix3-'))
+  const first = await beginChatGPTSubLogin(root, { redirectUri: 'http://127.0.0.1:0/auth/callback' })
+  const port = first.port
+
+  // 并发两次发起同一端口登录：串行化后均不抛出 EADDRINUSE，最终只有一个有效监听
+  const [a, b] = await Promise.all([
+    beginChatGPTSubLogin(root, { redirectUri: `http://127.0.0.1:${port}/auth/callback` }),
+    beginChatGPTSubLogin(root, { redirectUri: `http://127.0.0.1:${port}/auth/callback` }),
+  ])
+  assert.equal(a.port, port)
+  assert.equal(b.port, port)
+
+  // 发送畸形路径（含无效主机形式 //）应返回 400 而非未捕获异常崩溃进程
+  const malformedStatus = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: '//[bad', method: 'GET' }, res => {
+      res.resume()
+      resolve(res.statusCode)
+    })
+    req.on('error', reject)
+    req.end()
+  })
+  assert.equal(malformedStatus, 400)
 })

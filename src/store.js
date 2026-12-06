@@ -27,9 +27,9 @@ async function fileSig(file) {
   }
 }
 
-export async function withFileLock(lockFile, fn) {
+export async function withFileLock(lockFile, fn, { timeoutMs = LOCK_TIMEOUT_MS, staleMs = LOCK_STALE_MS } = {}) {
   await mkdir(dirname(lockFile), { recursive: true })
-  const deadline = Date.now() + LOCK_TIMEOUT_MS
+  const deadline = Date.now() + timeoutMs
   let handle = null
   while (!handle) {
     try {
@@ -38,7 +38,7 @@ export async function withFileLock(lockFile, fn) {
     } catch (err) {
       if (err.code !== 'EEXIST') throw err
       const st = await stat(lockFile).catch(() => null)
-      if (st && Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+      if (st && Date.now() - st.mtimeMs > staleMs) {
         await unlink(lockFile).catch(() => {})
         continue
       }

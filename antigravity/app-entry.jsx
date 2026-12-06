@@ -205,7 +205,11 @@ function AntigravityShell({ app }) {
           getAgyModel: () => agyState.model,
           downloadBlob: (blob, filename) => downloader.downloadBlob(blob, filename),
           downloadUrl: (url, filename) => downloader.downloadUrl(url, filename),
-          openExternalUrl: url => app.openLink({ url }),
+          async openExternalUrl(url) {
+            if (!hostCaps?.openLinks) throw new Error('当前宿主不支持直接打开外部浏览器链接。')
+            const result = await app.openLink({ url })
+            if (result?.isError) throw new Error('宿主拒绝或未能打开外部浏览器链接。')
+          },
           async sendMessage(text, { target = 'current', images = [] } = {}) {
             const content = String(text ?? '').trim()
             if (!content) return { sent: false, copied: false }
