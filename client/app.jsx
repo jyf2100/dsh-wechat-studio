@@ -2776,78 +2776,372 @@ function CoverHistoryDialog({ article }) {
   }, [])
   const runs = article.coverRuns ?? []
   const historyAvailable = Array.isArray(article.coverRuns)
+  const orderedRuns = React.useMemo(() => [...runs].reverse(), [runs])
   const [selectedId, setSelectedId] = React.useState(null)
-  const scrimRef = React.useRef(null)
-  const [zoom, setZoom] = React.useState(null)
+  const [activeImageId, setActiveImageId] = React.useState(null)
+  const [showCropGuide, setShowCropGuide] = React.useState(false)
+  const [promptExpanded, setPromptExpanded] = React.useState(false)
+  const [copiedPrompt, setCopiedPrompt] = React.useState(false)
+  const [lightboxImage, setLightboxImage] = React.useState(null)
+  const copyTimerRef = React.useRef(null)
+
+  React.useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+  }, [])
+
   const run = runs.find(item => item.id === selectedId) ?? runs.at(-1)
+  const runIndex = run ? runs.findIndex(item => item.id === run.id) : -1
+  const runNumber = runIndex >= 0 ? runIndex + 1 : 0
+  const images = run?.images ?? []
+  const activeImage = images.find(img => img.id === activeImageId)
+    ?? images.find(img => img.id === article.cover?.id)
+    ?? images[0]
+    ?? null
+  const activeImageIndex = activeImage ? images.findIndex(img => img.id === activeImage.id) : -1
+
+  React.useEffect(() => {
+    setPromptExpanded(false)
+    setCopiedPrompt(false)
+    setLightboxImage(null)
+    if (!run) { setActiveImageId(null); return }
+    const preferred = run.images.find(img => img.id === article.cover?.id) ?? run.images[0]
+    setActiveImageId(preferred?.id ?? null)
+  }, [run?.id])
+
   const styleName = item => resolveCoverStyleName(item.style, coverStyles?.styles, item.styleName)
-  const dateLabel = value => new Date(value).toLocaleString('zh-CN', {
-    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
-  })
+  const pad2 = n => String(n).padStart(2, '0')
+  const shortDate = value => {
+    const d = new Date(value)
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('zh-CN', {
+      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+    })
+  }
+  const fullDate = value => {
+    const d = new Date(value)
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('zh-CN', {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    })
+  }
+  const totalImages = React.useMemo(() => runs.reduce((sum, item) => sum + (item.images?.length ?? 0), 0), [runs])
   const { closing, requestClose: close } = useDialogClose(() => setState({ dialog: null }))
   const imageUrl = id => apiUrl(`cover/image?${new URLSearchParams({ id: article.id, asset: id })}`)
+
+  React.useEffect(() => {
+    const onKeyDown = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        if (lightboxImage) { setLightboxImage(null); return }
+        close()
+        return
+      }
+      const tag = event.target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'PRE') return
+      if (!orderedRuns.length || !run) return
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (lightboxImage) return
+        const pos = orderedRuns.findIndex(item => item.id === run.id)
+        if (pos < 0) return
+        const nextPos = event.key === 'ArrowDown'
+          ? Math.min(orderedRuns.length - 1, pos + 1)
+          : Math.max(0, pos - 1)
+        if (nextPos !== pos) {
+          event.preventDefault()
+          setSelectedId(orderedRuns[nextPos].id)
+        }
+      } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && images.length > 1 && activeImageIndex >= 0) {
+        const nextIdx = event.key === 'ArrowRight'
+          ? Math.min(images.length - 1, activeImageIndex + 1)
+          : Math.max(0, activeImageIndex - 1)
+        if (nextIdx !== activeImageIndex) {
+          event.preventDefault()
+          const nextImg = images[nextIdx]
+          setActiveImageId(nextImg.id)
+          if (lightboxImage) setLightboxImage(nextImg)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [orderedRuns, run, images, activeImageIndex, lightboxImage, close])
+
+  const copyPrompt = async () => {
+    if (!run?.prompt) return
+    const ok = await copyText(run.prompt, '已复制提示词')
+    if (!ok) return
+    setCopiedPrompt(true)
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopiedPrompt(false), 1600)
+  }
+
+  const specs = run
+    ? [
+      run.model,
+      run.provider === 'chatgpt-sub' ? '服务端尺寸' : run.resolution,
+      run.format?.toUpperCase(),
+    ].filter(Boolean)
+    : []
+
+  const isCurrentActive = Boolean(activeImage && article.cover?.id === activeImage.id)
+  const selectBusy = Boolean(article.coverJob) || pending === 'cover/select'
+
   return (
-    <div className={`ws-scrim${closing ? ' is-closing' : ''}`} ref={scrimRef} onMouseDown={event => { if (event.target === event.currentTarget) close() }}
-      onKeyDown={event => { if (event.key === 'Escape') close() }}>
-      <section className="ws-dialog ws-cover-history" role="dialog" aria-modal="true" aria-label="封面生成记录">
-        <div className="ws-dialog-head">
-          <h2 className="ws-dialog-title">封面生成记录{historyAvailable ? `（${runs.length} 次）` : ''}</h2>
-          <button type="button" className="ws-icon-btn" aria-label="关闭" onClick={close}><Icon name="close" /></button>
-        </div>
-        {!run ? <p className="ws-history-empty ws-muted">{historyAvailable ? '还没有生成记录。' : '请完全退出 DSH（⌘Q）后重新打开，以加载封面记录。'}</p> : (
-          <div className="ws-history-body">
-            <nav className="ws-history-list" aria-label="生成批次">
-              {[...runs].reverse().map((item, index) => (
-                <button type="button" className={`ws-history-run ${run.id === item.id ? 'is-on' : ''}`}
-                  key={item.id} aria-pressed={run.id === item.id} onClick={() => { setZoom(null); setSelectedId(item.id) }}>
-                  <strong>第 {runs.length - index} 次 · {styleName(item)}</strong>
-                  <small>{dateLabel(item.createdAt)} · {item.images.length}/{item.count} 张</small>
-                </button>
-              ))}
-            </nav>
-            <div className="ws-history-detail ws-view-enter" key={run.id}>
-              <div className="ws-history-heading">
-                <h3>{styleName(run)}</h3>
-                <span className={`ws-history-status is-${run.status}`}>{coverRunStatus[run.status]}</span>
-              </div>
-              <p className="ws-history-meta">{[new Date(run.createdAt).toLocaleString('zh-CN'), run.model, run.provider === 'chatgpt-sub' ? '服务端决定' : run.resolution, run.format?.toUpperCase()].filter(Boolean).join(' · ')}</p>
-              <CoverJobProgress job={article.coverJob?.id === run.id ? article.coverJob : null} />
-              <div className={`ws-history-images ${run.images.length > 1 ? 'is-grid' : ''}`}>
-                {run.images.map((image, index) => (
-                  <figure key={image.id}>
-                    <img src={imageUrl(image.id)} alt={`封面 ${index + 1}`} loading="lazy"
-                      onMouseEnter={event => setZoom({ el: event.currentTarget, src: imageUrl(image.id) })} onMouseLeave={() => setZoom(null)} />
-                    <figcaption>
-                      <span>封面 {index + 1}</span>
-                      <div className="ws-history-image-actions">
-                        {article.cover?.id === image.id ? <span className="ws-ok"><Icon name="check" size={13} />当前封面</span> : (
-                          <button type="button" className="ws-link" disabled={Boolean(article.coverJob) || pending === 'cover/select'}
-                            onClick={async () => {
-                              setSelectedId(run.id)
-                              if (await act('cover/select', { id: article.id, asset: image.id })) toast('已设为当前封面')
-                            }}>设为当前封面</button>
-                        )}
-                        <a className="ws-link" href={imageUrl(image.id) + '&download=1'} download>下载</a>
+    <div
+      className={`ws-scrim${closing ? ' is-closing' : ''}`}
+      onMouseDown={event => { if (event.target === event.currentTarget) close() }}
+    >
+      <section className={`ws-dialog ws-cover-history ws-ch${!run ? ' is-empty' : ''}`} role="dialog" aria-modal="true" aria-label="封面生成记录">
+        <header className="ws-ch-head">
+          <div className="ws-ch-head-left">
+            <h2 className="ws-ch-title">封面印样档案</h2>
+            <span className="ws-ch-kicker" aria-hidden="true">PROOF ARCHIVE</span>
+            {historyAvailable && runs.length > 0 ? (
+              <span className="ws-ch-tally">{runs.length} 批 · {totalImages} 张</span>
+            ) : null}
+          </div>
+          <button type="button" className="ws-icon-btn ws-ch-close" aria-label="关闭" onClick={close}>
+            <Icon name="close" />
+          </button>
+        </header>
+
+        {!run ? (
+          <div className="ws-ch-empty">
+            <span className="ws-ch-kicker">NO PROOFS YET</span>
+            <p>{historyAvailable ? '这篇文章还没有生成过封面印样。' : '请完全退出 DSH（⌘Q）后重新打开，以加载封面记录。'}</p>
+          </div>
+        ) : (
+          <div className="ws-ch-body">
+            <nav className="ws-ch-rail" aria-label="生成批次">
+              {orderedRuns.map((item, idx) => {
+                const num = runs.length - idx
+                const isSelected = run.id === item.id
+                const hasLiveCover = Boolean(article.cover?.id && item.images.some(img => img.id === article.cover.id))
+                const thumbImg = (hasLiveCover ? item.images.find(img => img.id === article.cover.id) : null) ?? item.images[0] ?? null
+                const name = styleName(item)
+                return (
+                  <button
+                    type="button"
+                    key={item.id}
+                    className={`ws-ch-item${isSelected ? ' is-on' : ''}${hasLiveCover ? ' has-live' : ''}`}
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedId(item.id)}
+                  >
+                    <div className="ws-ch-thumb">
+                      {thumbImg ? (
+                        <img src={imageUrl(thumbImg.id)} alt="" loading="lazy" />
+                      ) : (
+                        <span className="ws-ch-thumb-empty">{item.status === 'running' ? '生成中…' : '未出图'}</span>
+                      )}
+                      <span className="ws-ch-neg">{pad2(num)}</span>
+                      {hasLiveCover ? <span className="ws-ch-live-tag">在用</span> : null}
+                      {item.images.length > 1 ? <span className="ws-ch-stack-tag">{item.images.length} 张</span> : null}
+                    </div>
+                    <div className="ws-ch-item-meta">
+                      <strong className="ws-ch-item-name" title={name}>{name}</strong>
+                      <div className="ws-ch-item-sub">
+                        <span>{shortDate(item.createdAt)}</span>
+                        {item.status !== 'succeeded' ? (
+                          <span className={`ws-ch-item-state is-${item.status}`}>{coverRunStatus[item.status]}</span>
+                        ) : null}
                       </div>
-                    </figcaption>
-                  </figure>
-                ))}
-              </div>
-              {run.prompt ? (
-                <section className="ws-history-prompt" aria-label="生成提示词">
-                  <div className="ws-history-heading">
-                    <h4>提示词</h4>
-                    <button type="button" className="ws-btn" onClick={() => copyText(run.prompt, '已复制提示词')}>复制提示词</button>
+                    </div>
+                  </button>
+                )
+              })}
+            </nav>
+
+            <div className="ws-ch-stage ws-view-enter" key={run.id}>
+              <div className="ws-ch-stage-head">
+                <div className="ws-ch-stage-title-group">
+                  <div className="ws-ch-eyebrow">
+                    <span className="ws-ch-no">NO. {pad2(runNumber)}</span>
+                    <span className="ws-ch-date">{fullDate(run.createdAt)}</span>
+                    <span className={`ws-ch-status is-${run.status}`}>
+                      <i aria-hidden="true" />
+                      {coverRunStatus[run.status]}
+                    </span>
                   </div>
-                  <pre tabIndex={0} aria-label="提示词正文">{run.prompt}</pre>
+                  <h3 className="ws-ch-style-title">{styleName(run)}</h3>
+                </div>
+                {specs.length ? (
+                  <div className="ws-ch-specs" aria-label="生成规格">
+                    {specs.map(spec => <span key={spec} className="ws-ch-spec">{spec}</span>)}
+                  </div>
+                ) : null}
+              </div>
+
+              {article.coverJob?.id === run.id ? (
+                <div className="ws-ch-progress">
+                  <CoverJobProgress job={article.coverJob} />
+                </div>
+              ) : null}
+
+              {activeImage ? (
+                <div className="ws-ch-exhibit">
+                  <div className="ws-ch-mat">
+                    <button
+                      type="button"
+                      className="ws-ch-print-btn"
+                      title="点击大图检视"
+                      onClick={() => setLightboxImage(activeImage)}
+                    >
+                      <img src={imageUrl(activeImage.id)} alt={`封面印样 ${activeImageIndex + 1}`} />
+                      {showCropGuide ? (
+                        <span className="ws-ch-crop-guide" aria-hidden="true">
+                          <span className="ws-ch-crop-mask is-left" />
+                          <span className="ws-ch-crop-frame">
+                            <em>1:1 次条裁切区</em>
+                          </span>
+                          <span className="ws-ch-crop-mask is-right" />
+                        </span>
+                      ) : null}
+                    </button>
+                  </div>
+
+                  <div className="ws-ch-plaque">
+                    <div className="ws-ch-plaque-left">
+                      <span className="ws-ch-plate-no">
+                        印样 {pad2(activeImageIndex + 1)}{images.length > 1 ? ` / ${pad2(images.length)}` : ''}
+                      </span>
+                      {isCurrentActive ? (
+                        <span className="ws-ch-current">
+                          <Icon name="check" size={13} />
+                          当前使用封面
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ws-btn is-primary ws-ch-select-btn"
+                          disabled={selectBusy}
+                          onClick={async () => {
+                            setSelectedId(run.id)
+                            if (await act('cover/select', { id: article.id, asset: activeImage.id })) toast('已设为当前封面')
+                          }}
+                        >
+                          设为当前封面
+                        </button>
+                      )}
+                    </div>
+                    <div className="ws-ch-plaque-tools">
+                      <button
+                        type="button"
+                        className={`ws-ch-tool${showCropGuide ? ' is-on' : ''}`}
+                        aria-pressed={showCropGuide}
+                        onClick={() => setShowCropGuide(v => !v)}
+                      >
+                        1:1 裁切线
+                      </button>
+                      <button
+                        type="button"
+                        className="ws-ch-tool"
+                        onClick={() => setLightboxImage(activeImage)}
+                      >
+                        大图检视
+                      </button>
+                      <a className="ws-ch-tool" href={imageUrl(activeImage.id) + '&download=1'} download>
+                        下载原图
+                      </a>
+                    </div>
+                  </div>
+
+                  {images.length > 1 ? (
+                    <div className="ws-ch-strip" role="listbox" aria-label="本批候选印样">
+                      {images.map((img, idx) => {
+                        const isPicked = img.id === activeImage.id
+                        const isLive = article.cover?.id === img.id
+                        return (
+                          <button
+                            key={img.id}
+                            type="button"
+                            role="option"
+                            aria-selected={isPicked}
+                            className={`ws-ch-strip-item${isPicked ? ' is-on' : ''}`}
+                            onClick={() => setActiveImageId(img.id)}
+                          >
+                            <img src={imageUrl(img.id)} alt={`候选封面 ${idx + 1}`} loading="lazy" />
+                            <span className="ws-ch-strip-no">{pad2(idx + 1)}</span>
+                            {isLive ? <i className="ws-ch-strip-live" title="当前封面" /> : null}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="ws-ch-no-image">
+                  <p>{run.status === 'running' ? '正在绘制封面印样，完成后将直接呈现于此…' : '本批次未能生成可用封面。'}</p>
+                </div>
+              )}
+
+              {run.errors?.length ? (
+                <div className="ws-ch-errors" role="alert">
+                  {run.errors.map((error, i) => <p key={i}>{error}</p>)}
+                </div>
+              ) : null}
+
+              {run.prompt ? (
+                <section className={`ws-ch-prompt${promptExpanded ? ' is-open' : ''}`} aria-label="生成提示词">
+                  <div className="ws-ch-prompt-head">
+                    <div className="ws-ch-prompt-label">
+                      <h4>生成提示词</h4>
+                      <span>{run.prompt.length} 字</span>
+                    </div>
+                    <div className="ws-ch-prompt-ops">
+                      <button
+                        type="button"
+                        className="ws-ch-tool"
+                        aria-expanded={promptExpanded}
+                        onClick={() => setPromptExpanded(v => !v)}
+                      >
+                        {promptExpanded ? '收起' : '展开全文'}
+                      </button>
+                      <button
+                        type="button"
+                        className={`ws-ch-tool${copiedPrompt ? ' is-copied' : ''}`}
+                        onClick={copyPrompt}
+                      >
+                        {copiedPrompt ? '已复制 ✓' : '复制提示词'}
+                      </button>
+                    </div>
+                  </div>
+                  {promptExpanded ? (
+                    <pre className="ws-ch-prompt-full" tabIndex={0} aria-label="提示词正文">{run.prompt}</pre>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ws-ch-prompt-preview"
+                      title="点击展开完整提示词"
+                      onClick={() => setPromptExpanded(true)}
+                    >
+                      {run.prompt}
+                    </button>
+                  )}
                 </section>
               ) : null}
-              {run.errors?.map((error, i) => <p className="ws-warn" key={i}>{error}</p>)}
             </div>
           </div>
         )}
       </section>
-      <CoverZoom scrim={scrimRef.current} target={zoom?.el} src={zoom?.src} />
+
+      {lightboxImage ? (
+        <div
+          className="ws-ch-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="封面大图检视"
+          onClick={event => { if (event.target === event.currentTarget) setLightboxImage(null) }}
+        >
+          <div className="ws-ch-lightbox-frame">
+            <img src={imageUrl(lightboxImage.id)} alt={styleName(run)} />
+            <div className="ws-ch-lightbox-bar">
+              <span>{styleName(run)} · 印样 {pad2(activeImageIndex + 1)}</span>
+              <div className="ws-ch-lightbox-ops">
+                <a className="ws-ch-lightbox-btn" href={imageUrl(lightboxImage.id) + '&download=1'} download>下载原图</a>
+                <button type="button" className="ws-ch-lightbox-btn" onClick={() => setLightboxImage(null)}>关闭 (Esc)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
