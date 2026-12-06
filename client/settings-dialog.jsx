@@ -59,6 +59,39 @@ function SecretInput({ value, placeholder, onChange, disabled }) {
   )
 }
 
+// 订阅生图提供方适配器注册表：新增订阅提供方时在此注册状态字段、登录/退出/测试方法与文案即可，
+// 避免订阅详情面板与轮询逻辑硬编码绑定单一提供方。
+const SUBSCRIPTION_ADAPTERS = {
+  'chatgpt-sub': {
+    loggedInField: 'chatgptSubLoggedIn',
+    emailField: 'chatgptSubEmail',
+    defaultModel: 'gpt-image-2.6-flare',
+    sealFallback: 'C',
+    accountFallback: 'ChatGPT 订阅账号',
+    emptyTitle: '尚未登录 ChatGPT 账号',
+    readyDesc: 'ChatGPT 订阅通道 · 独立于已有 API Key 配置',
+    emptyDesc: '授权登录后即可直接生图，不修改任何 API Key',
+    capabilityText: '文生图 · 人物与风格参考图',
+    loginLabel: '登录 ChatGPT 账号',
+    copyLinkToast: '已复制 ChatGPT 授权链接',
+    loginFailText: '发起 ChatGPT 订阅登录失败，请重试。',
+    authOpenedText: '已在浏览器中打开 ChatGPT 授权页，请完成登录后返回此窗口…',
+    authManualText: '浏览器未能自动弹出授权页，请点击下方「打开授权页」或复制链接到浏览器完成登录。',
+    timeoutText: '登录等待已超时，请重新点击「登录 ChatGPT 账号」。',
+    logoutOkText: '已退出 ChatGPT 订阅账号。',
+    formatLoggedInNotice: email => `已登录 ChatGPT 订阅账号${email ? `（${email}）` : ''}。`,
+    riskText: '复用订阅登录通道，仅供个人低频交互使用，存在接口变更或账号风控风险；如需 100% 官方合规稳定，可',
+    fallbackProvider: 'openai',
+    fallbackLabel: '切换至 OpenAI API Key',
+    proxyTitle: '代理环境说明（TUN 虚拟网卡模式）',
+    proxyNote: '需要代理时，请在登录前开启代理软件的 TUN（虚拟网卡）模式。普通系统代理可能无法覆盖后端请求，导致网页授权后登录失败。',
+    beginLogin: beginChatGPTSubLogin,
+    getStatus: getChatGPTSubStatus,
+    logout: logoutChatGPTSub,
+    test: testChatGPTSub,
+  },
+}
+
 export function SettingsDialog({ onOpenPlugin }) {
   const settings = useStudio(s => s.settings)
   const update = useStudio(s => s.update)
@@ -86,7 +119,7 @@ export function SettingsDialog({ onOpenPlugin }) {
   const [mp, setMp] = React.useState(null)
   const [mpTest, setMpTest] = React.useState(null)
   const [subBusy, setSubBusy] = React.useState(null)
-  const [subWaitingSince, setSubWaitingSince] = React.useState(0)
+  const [subWaiting, setSubWaiting] = React.useState(null)
   const [subAuthUrl, setSubAuthUrl] = React.useState('')
   const [subNotice, setSubNotice] = React.useState(null)
   const [subTest, setSubTest] = React.useState(null)
@@ -110,26 +143,30 @@ export function SettingsDialog({ onOpenPlugin }) {
     }
   }, [])
 
+  const activeCoverProviderId = coverProvider ?? settings?.coverProvider ?? null
+  const activePollProviderId = subWaiting?.provider ?? (SUBSCRIPTION_ADAPTERS[activeCoverProviderId] ? activeCoverProviderId : null)
+
   // 订阅登录中每 2 秒轮询一次登录态，并在窗口重新获得焦点时立即复查（上限 10.5 分钟，对齐回环窗口）。
   React.useEffect(() => {
-    if (page !== 'cover' && !subWaitingSince) return undefined
+    const adapter = activePollProviderId ? SUBSCRIPTION_ADAPTERS[activePollProviderId] : null
+    if (!adapter || (page !== 'cover' && !subWaiting)) return undefined
     let active = true
     const probe = async () => {
-      const status = await getChatGPTSubStatus()
+      const status = await adapter.getStatus()
       if (!active || !mountedRef.current || !status) return
-      if (status.loggedIn && subWaitingSince) {
-        setSubWaitingSince(0)
+      if (status.loggedIn && subWaiting?.provider === activePollProviderId) {
+        setSubWaiting(null)
         setSubAuthUrl('')
         setSubTest(null)
-        setSubNotice({ ok: true, text: `已登录 ChatGPT 订阅账号${status.email ? `（${status.email}）` : ''}。` })
-      } else if (subWaitingSince && Date.now() - subWaitingSince > 10.5 * 60 * 1000) {
-        setSubWaitingSince(0)
+        setSubNotice({ provider: activePollProviderId, ok: true, text: adapter.formatLoggedInNotice(status.email) })
+      } else if (subWaiting?.provider === activePollProviderId && Date.now() - subWaiting.since > 10.5 * 60 * 1000) {
+        setSubWaiting(null)
         setSubAuthUrl('')
-        setSubNotice({ ok: false, text: '登录等待已超时，请重新点击「登录 ChatGPT 账号」。' })
+        setSubNotice({ provider: activePollProviderId, ok: false, text: adapter.timeoutText })
       }
     }
-    if (subWaitingSince) void probe()
-    const timer = subWaitingSince ? setInterval(() => { void probe() }, 2000) : null
+    if (subWaiting) void probe()
+    const timer = subWaiting ? setInterval(() => { void probe() }, 2000) : null
     const onFocus = () => { void probe() }
     window.addEventListener('focus', onFocus)
     return () => {
@@ -137,7 +174,7 @@ export function SettingsDialog({ onOpenPlugin }) {
       if (timer) clearInterval(timer)
       window.removeEventListener('focus', onFocus)
     }
-  }, [page, subWaitingSince])
+  }, [page, activePollProviderId, subWaiting])
 
   const { closing, requestClose: close } = useDialogClose(() => setState({ dialog: null, settingsPage: null }))
   const { containerRef: navRef, hasThumb: navHasThumb, thumbProps: navThumb } = useSlidingIndicator(settings ? page : '', { selector: 'button[aria-current="page"]' })
@@ -389,18 +426,32 @@ export function SettingsDialog({ onOpenPlugin }) {
     if (await saveSettings({ zhuqueKey: '' })) { setKey(''); setTest(null) }
   }
 
+  const subAdapter = SUBSCRIPTION_ADAPTERS[providerValue] ?? null
+  const subLoggedIn = subAdapter ? Boolean(settings[subAdapter.loggedInField]) : false
+  const subEmail = subAdapter ? (settings[subAdapter.emailField] || '') : ''
+  const isSubWaitingHere = subWaiting?.provider === providerValue
+  const visibleSubTest = subTest?.provider === providerValue ? subTest : null
+  const visibleSubNotice = subNotice?.provider === providerValue ? subNotice : null
+  const visibleSubAuthUrl = isSubWaitingHere ? subAuthUrl : ''
+
+  const selectCoverProvider = nextId => {
+    setCoverProvider(nextId)
+  }
+
   const startSubLogin = async () => {
+    if (!subAdapter) return
+    const targetProvider = providerValue
     setSubBusy('login')
     setSubTest(null)
     setSubNotice(null)
-    const res = await beginChatGPTSubLogin()
+    const res = await subAdapter.beginLogin()
     if (!mountedRef.current) return
     setSubBusy(null)
     if (!res?.ok || !res.url) {
-      setSubNotice({ ok: false, text: res?.error || '发起 ChatGPT 订阅登录失败，请重试。' })
+      setSubNotice({ provider: targetProvider, ok: false, text: res?.error || subAdapter.loginFailText })
       return
     }
-    setSubWaitingSince(Date.now())
+    setSubWaiting({ provider: targetProvider, since: Date.now() })
     setSubAuthUrl(res.url)
     const bridge = getHostBridge()
     let opened = false
@@ -416,35 +467,40 @@ export function SettingsDialog({ onOpenPlugin }) {
     }
     if (!mountedRef.current) return
     setSubNotice({
+      provider: targetProvider,
       ok: true,
-      text: opened
-        ? '已在浏览器中打开 ChatGPT 授权页，请完成登录后返回此窗口…'
-        : '浏览器未能自动弹出授权页，请点击下方「打开授权页」或复制链接到浏览器完成登录。',
+      text: opened ? subAdapter.authOpenedText : subAdapter.authManualText,
     })
   }
 
   const doSubLogout = async () => {
+    if (!subAdapter) return
+    const targetProvider = providerValue
     setSubBusy('logout')
     setSubTest(null)
     setSubNotice(null)
-    const res = await logoutChatGPTSub()
+    const res = await subAdapter.logout()
     if (!mountedRef.current) return
     setSubBusy(null)
-    setSubWaitingSince(0)
-    setSubAuthUrl('')
+    if (subWaiting?.provider === targetProvider) {
+      setSubWaiting(null)
+      setSubAuthUrl('')
+    }
     if (res?.ok === false) {
-      setSubNotice({ ok: false, text: res.error || '退出登录失败，请重试。' })
+      setSubNotice({ provider: targetProvider, ok: false, text: res.error || '退出登录失败，请重试。' })
       return
     }
-    setSubNotice({ ok: true, text: '已退出 ChatGPT 订阅账号。' })
+    setSubNotice({ provider: targetProvider, ok: true, text: subAdapter.logoutOkText })
   }
 
   const runSubTest = async () => {
-    setSubTest({ running: true })
+    if (!subAdapter) return
+    const targetProvider = providerValue
+    setSubTest({ provider: targetProvider, running: true })
     setSubNotice(null)
-    const res = await testChatGPTSub()
+    const res = await subAdapter.test()
     if (!mountedRef.current) return
-    setSubTest(res)
+    setSubTest(res ? { ...res, provider: targetProvider } : null)
   }
 
   const activeCoverModels = modelsFor(providerValue)
@@ -797,137 +853,235 @@ export function SettingsDialog({ onOpenPlugin }) {
 
             {/* 3. 生图模型 */}
             <fieldset className="ws-st-pane" hidden={page !== 'cover'}>
-              <div className="ws-st-field">
-                <span className="ws-st-label"><span>生图提供方</span></span>
-                <div className="ws-st-providers" role="radiogroup" aria-label="生图提供方">
-                  {COVER_PROVIDERS.map(item => {
-                    const meta = providerMeta(item.id)
-                    const ready = Boolean(settings[meta.keySetField])
-                    const active = providerValue === item.id
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        className={`ws-st-provider${active ? ' is-on' : ''}`}
-                        onClick={() => setCoverProvider(item.id)}
-                      >
-                        <span className="ws-st-provider-top">
-                          <strong>{item.name}</strong>
-                          {ready ? (
-                            <span
-                              className="ws-st-provider-dot"
-                              title={meta.authMode === 'subscription' ? '已登录订阅账号' : '已配置 API Key'}
-                              aria-label={meta.authMode === 'subscription' ? '已登录' : '已配置'}
-                            />
-                          ) : null}
-                        </span>
-                        {meta.subtitle ? <small>{meta.subtitle}</small> : null}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              {pMeta.authMode === 'subscription' ? (
-                <div className="ws-st-section ws-st-sub-panel">
-                  <div className="ws-st-sub-intro">
-                    <span className="ws-st-label"><span>订阅生图</span></span>
-                    <p className="ws-st-note">通过已登录的 ChatGPT 订阅账号生图，无需 API Key。登录在你的授权下进行，不会修改任何 API Key 或默认提供方。</p>
-                    <p className="ws-st-note">需要代理时，请在登录前开启代理软件的 TUN（虚拟网卡）模式。普通系统代理可能无法覆盖后端请求，导致网页授权后登录失败。</p>
-                    <div className="ws-st-sub-warn" role="note">
-                      <strong>风险提示：</strong>该模式复用订阅登录通道，仅供个人低频交互使用，存在接口变更或账号风控风险；如需 100% 官方合规稳定，请使用「OpenAI」API Key。
-                    </div>
-                  </div>
-
-                  <div className="ws-st-divider" />
-
-                  <div className="ws-st-field">
-                    <span className="ws-st-label">
-                      <span>账号</span>
-                      <span className={`ws-st-pill ${settings.chatgptSubLoggedIn ? 'is-ok' : 'is-muted'}`}>
-                        <i className={`ws-md-dot ${settings.chatgptSubLoggedIn ? 'is-ok' : 'is-muted'}`} aria-hidden="true" />
-                        <span>{settings.chatgptSubLoggedIn ? '已登录' : '未登录'}</span>
-                      </span>
-                    </span>
-                    <p className="ws-st-note">
-                      {settings.chatgptSubLoggedIn
-                        ? `已登录：${settings.chatgptSubEmail || 'ChatGPT 订阅账号'}`
-                        : '尚未登录 ChatGPT 订阅账号。'}
-                    </p>
-                    <div className="ws-st-action-bar">
-                      {settings.chatgptSubLoggedIn ? (
-                        <button
-                          type="button"
-                          className="ws-btn ws-st-btn"
-                          disabled={busy || Boolean(subBusy)}
-                          onClick={doSubLogout}
-                        >
-                          {subBusy === 'logout' ? '正在退出…' : '退出登录'}
-                        </button>
+              {(() => {
+                const apiProviders = COVER_PROVIDERS.filter(item => providerMeta(item.id).authMode !== 'subscription')
+                const subProviders = COVER_PROVIDERS.filter(item => providerMeta(item.id).authMode === 'subscription')
+                const readyApiCount = apiProviders.filter(item => Boolean(settings[providerMeta(item.id).keySetField])).length
+                const readySubCount = subProviders.filter(item => Boolean(settings[providerMeta(item.id).keySetField])).length
+                const renderProviderCard = (item, { wide = false } = {}) => {
+                  const meta = providerMeta(item.id)
+                  const ready = Boolean(settings[meta.keySetField])
+                  const active = providerValue === item.id
+                  const subEmail = meta.emailField ? settings[meta.emailField] : ''
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`ws-st-provider${active ? ' is-on' : ''}${wide ? ' is-wide' : ''}`}
+                      onClick={() => setCoverProvider(item.id)}
+                    >
+                      {wide ? (
+                        <>
+                          <span className="ws-st-provider-wide-main">
+                            <strong>{item.name}</strong>
+                            {meta.subtitle ? <small>{meta.subtitle}</small> : null}
+                          </span>
+                          <span className={`ws-st-provider-status${ready ? ' is-ok' : ''}`}>
+                            {ready ? (
+                              <>
+                                <span className="ws-st-provider-dot" aria-hidden="true" />
+                                <span>{subEmail || '已登录'}</span>
+                              </>
+                            ) : (
+                              <span>未登录</span>
+                            )}
+                          </span>
+                        </>
                       ) : (
-                        <button
-                          type="button"
-                          className="ws-btn is-primary ws-st-btn"
-                          disabled={busy || Boolean(subBusy)}
-                          onClick={startSubLogin}
-                        >
-                          {subBusy === 'login' ? '正在打开授权页…' : subWaitingSince ? '重新打开授权页' : '登录 ChatGPT 账号'}
-                        </button>
+                        <>
+                          <span className="ws-st-provider-top">
+                            <strong>{item.name}</strong>
+                            {ready ? (
+                              <span
+                                className="ws-st-provider-dot"
+                                title={meta.authMode === 'subscription' ? '已登录订阅账号' : '已配置 API Key'}
+                                aria-label={meta.authMode === 'subscription' ? '已登录' : '已配置'}
+                              />
+                            ) : null}
+                          </span>
+                          {meta.subtitle ? <small>{meta.subtitle}</small> : null}
+                        </>
                       )}
-                      <button
-                        type="button"
-                        className="ws-btn ws-st-btn"
-                        disabled={busy || Boolean(subBusy) || subTest?.running}
-                        onClick={runSubTest}
-                      >
-                        {subTest?.running ? '正在测试…' : '测试连接'}
-                      </button>
-                      {subTest?.ok ? (
-                        <span className="ws-st-receipt is-ok">
-                          <DialogIcon name="check" size={13} />
-                          <span>连接就绪{subTest.email ? ` · ${subTest.email}` : ''}</span>
+                    </button>
+                  )
+                }
+
+                return (
+                  <div className="ws-st-provider-groups" role="radiogroup" aria-label="生图提供方">
+                    <div className="ws-st-provider-group">
+                      <div className="ws-st-provider-group-head">
+                        <span className="ws-st-provider-group-title">
+                          <DialogIcon name="key" size={12} />
+                          <span>API 密钥</span>
                         </span>
-                      ) : null}
+                        <span className="ws-st-provider-group-meta">已配置 {readyApiCount}/{apiProviders.length}</span>
+                      </div>
+                      <div className="ws-st-providers">
+                        {apiProviders.map(item => renderProviderCard(item))}
+                      </div>
                     </div>
-                    {subTest?.error ? <p className="ws-st-text-bad">{subTest.error}</p> : null}
-                    {subNotice ? (
-                      <p className={subNotice.ok ? 'ws-st-note' : 'ws-st-text-bad'} role="status">{subNotice.text}</p>
-                    ) : null}
-                    {subAuthUrl && !settings.chatgptSubLoggedIn ? (
-                      <div className="ws-st-action-bar">
-                        <a className="ws-st-ext-link" href={subAuthUrl} target="_blank" rel="noreferrer">
-                          <span>打开授权页</span>
-                          <DialogIcon name="arrowUpRight" size={12} />
-                        </a>
-                        <button
-                          type="button"
-                          className="ws-st-ghost-btn"
-                          onClick={() => void copyText(subAuthUrl, '已复制 ChatGPT 授权链接')}
+
+                    {subProviders.length > 0 ? (
+                      <div className="ws-st-provider-group">
+                        <div className="ws-st-provider-group-head">
+                          <span className="ws-st-provider-group-title">
+                            <DialogIcon name="spark" size={12} />
+                            <span>账号订阅</span>
+                          </span>
+                          <span className="ws-st-provider-group-meta">
+                            {readySubCount > 0 ? `免 API Key · ${readySubCount} 已登录` : '免 API Key · 授权直连'}
+                          </span>
+                        </div>
+                        <div
+                          className="ws-st-providers is-sub"
+                          data-count={subProviders.length >= 3 ? '3+' : String(subProviders.length)}
                         >
-                          复制授权链接
-                        </button>
+                          {subProviders.map(item => renderProviderCard(item, { wide: subProviders.length === 1 }))}
+                        </div>
                       </div>
                     ) : null}
                   </div>
+                )
+              })()}
 
-                  <div className="ws-st-divider" />
+              {pMeta.authMode === 'subscription' ? (
+                subAdapter ? (
+                  <div key={providerValue} className="ws-st-sub-stage ws-view-enter">
+                    <div className={`ws-st-sub-pass${subLoggedIn ? ' is-ready' : ''}`}>
+                      <div className="ws-st-sub-pass-head">
+                        <span className={`ws-st-sub-seal${subLoggedIn ? ' is-on' : ''}`} aria-hidden="true">
+                          {subLoggedIn
+                            ? firstDisplayChar(subEmail, subAdapter.sealFallback).toUpperCase()
+                            : <DialogIcon name="user" size={16} />}
+                        </span>
+                        <div className="ws-st-sub-ident">
+                          <strong>
+                            {subLoggedIn
+                              ? (subEmail || subAdapter.accountFallback)
+                              : subAdapter.emptyTitle}
+                          </strong>
+                          <span>{subLoggedIn ? subAdapter.readyDesc : subAdapter.emptyDesc}</span>
+                        </div>
+                        <span className={`ws-st-pill ${subLoggedIn ? 'is-ok' : 'is-muted'}`}>
+                          <i className={`ws-md-dot ${subLoggedIn ? 'is-ok' : 'is-muted'}`} aria-hidden="true" />
+                          <span>{subLoggedIn ? '已登录' : '未登录'}</span>
+                        </span>
+                      </div>
 
-                  <label className="ws-st-field">
-                    <span className="ws-st-label"><span>订阅模型</span></span>
-                    <input
-                      className="ws-st-sub-model"
-                      type="text"
-                      value={currentCoverModel || 'gpt-image-2.6-flare'}
-                      readOnly
-                      disabled
-                    />
-                    <span className="ws-st-note">由订阅通道固定，不可更改。支持图生图：封面人物参考图、自定义封面与插图风格参考图均可直接使用。</span>
-                  </label>
-                </div>
+                      <dl className="ws-st-sub-specs">
+                        <div>
+                          <dt>固定模型</dt>
+                          <dd><code>{currentCoverModel || subAdapter.defaultModel}</code></dd>
+                        </div>
+                        <div>
+                          <dt>通道能力</dt>
+                          <dd>{subAdapter.capabilityText}</dd>
+                        </div>
+                      </dl>
+
+                      <div className="ws-st-sub-pass-foot">
+                        <div className="ws-st-action-bar">
+                          {!subLoggedIn ? (
+                            <button
+                              type="button"
+                              className="ws-btn is-primary ws-st-btn"
+                              disabled={busy || Boolean(subBusy)}
+                              onClick={startSubLogin}
+                            >
+                              {subBusy === 'login' ? '正在打开授权页…' : isSubWaitingHere ? '重新打开授权页' : subAdapter.loginLabel}
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="ws-btn ws-st-btn"
+                            disabled={busy || Boolean(subBusy) || visibleSubTest?.running}
+                            onClick={runSubTest}
+                          >
+                            {visibleSubTest?.running ? '正在测试…' : '测试连接'}
+                          </button>
+                          {visibleSubTest?.ok ? (
+                            <span className="ws-st-receipt is-ok">
+                              <DialogIcon name="check" size={13} />
+                              <span>连接就绪{visibleSubTest.email ? ` · ${visibleSubTest.email}` : ''}</span>
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {subLoggedIn ? (
+                          <button
+                            type="button"
+                            className="ws-st-ghost-btn is-bad"
+                            disabled={busy || Boolean(subBusy)}
+                            onClick={doSubLogout}
+                          >
+                            {subBusy === 'logout' ? '正在退出…' : '退出登录'}
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {visibleSubTest?.error || visibleSubNotice || (visibleSubAuthUrl && !subLoggedIn) ? (
+                        <div className="ws-st-sub-feedback">
+                          {visibleSubTest?.error ? <p className="ws-st-text-bad">{visibleSubTest.error}</p> : null}
+                          {visibleSubNotice ? (
+                            <p className={visibleSubNotice.ok ? 'ws-st-note' : 'ws-st-text-bad'} role="status">{visibleSubNotice.text}</p>
+                          ) : null}
+                          {visibleSubAuthUrl && !subLoggedIn ? (
+                            <div className="ws-st-action-bar">
+                              <a className="ws-st-ext-link" href={visibleSubAuthUrl} target="_blank" rel="noreferrer">
+                                <span>打开授权页</span>
+                                <DialogIcon name="arrowUpRight" size={12} />
+                              </a>
+                              <button
+                                type="button"
+                                className="ws-st-ghost-btn"
+                                onClick={() => void copyText(visibleSubAuthUrl, subAdapter.copyLinkToast)}
+                              >
+                                复制授权链接
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="ws-st-sub-footnotes">
+                      <div className="ws-st-sub-advisory" role="note">
+                        <DialogIcon name="alert" size={13} />
+                        <p>
+                          <strong>风险提示：</strong>{subAdapter.riskText}
+                          {subAdapter.fallbackProvider ? (
+                            <button
+                              type="button"
+                              className="ws-st-inline-link"
+                              onClick={() => selectCoverProvider(subAdapter.fallbackProvider)}
+                            >
+                              {subAdapter.fallbackLabel}
+                            </button>
+                          ) : null}
+                          。
+                        </p>
+                      </div>
+
+                      {subAdapter.proxyNote ? (
+                        <details className="ws-st-fold">
+                          <summary>{subAdapter.proxyTitle}</summary>
+                          <div className="ws-st-fold-body">
+                            <p className="ws-st-note">{subAdapter.proxyNote}</p>
+                          </div>
+                        </details>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : (
+                  <div key={providerValue} className="ws-st-callout ws-view-enter">
+                    <strong>{pMeta.name}</strong>
+                    <p>暂未注册该订阅提供方的登录适配器，请先注册后再使用。</p>
+                  </div>
+                )
               ) : (
-                <>
+                <div key={providerValue} className="ws-st-api-stage ws-view-enter">
                   <div className="ws-st-field">
                     <span className="ws-st-label">
                       <span>图片模型</span>
@@ -993,7 +1147,7 @@ export function SettingsDialog({ onOpenPlugin }) {
 
                     {pMeta.hint ? <p className="ws-st-note">{pMeta.hint}</p> : null}
                   </div>
-                </>
+                </div>
               )}
             </fieldset>
 
