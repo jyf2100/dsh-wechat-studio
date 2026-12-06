@@ -28,7 +28,7 @@ export function feishuImageUrls(blocks) {
   return [...new Set(blocks.flatMap(block => imageMatches(block.text).map(match => match[4]).filter(isFeishuImage)))]
 }
 
-export function replaceFeishuImages(markdown, replacements) {
+export function replaceImageSources(markdown, replacements) {
   let out = ''
   let cursor = 0
   for (const match of imageMatches(markdown)) {
@@ -38,6 +38,10 @@ export function replaceFeishuImages(markdown, replacements) {
     cursor = start + match[4].length
   }
   return out + markdown.slice(cursor)
+}
+
+export function replaceFeishuImages(markdown, replacements) {
+  return replaceImageSources(markdown, replacements)
 }
 
 export function countMarkdownImages(blocks) {

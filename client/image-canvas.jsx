@@ -27,6 +27,7 @@ const ORIGIN_LABELS = {
 
 export function ImageCanvas({ card, onClose }) {
   const library = useStudio(s => s.library)
+  const cloudinaryReady = Boolean(useStudio(s => s.data?.cloudinaryReady))
   const confirmOpen = Boolean(useStudio(s => s.confirmDialog))
   const [assetId, setAssetId] = React.useState(card.lead.kind === 'asset' ? card.lead.ref.assetId : null)
   const [image, setImage] = React.useState(null)
@@ -48,6 +49,9 @@ export function ImageCanvas({ card, onClose }) {
   }, [library, card])
 
   const canApplyChain = !String(card.chainKey).startsWith('asset:')
+  const rootPrefix = String(card.chainKey).split(':')[0]
+  const needsCloudinary = rootPrefix === 'body' || (rootPrefix === 'inline' && card.inUse)
+  const applyBlocked = needsCloudinary && !cloudinaryReady
 
   React.useEffect(() => {
     const previous = document.activeElement
@@ -412,14 +416,25 @@ export function ImageCanvas({ card, onClose }) {
                   </div>
                 </button>
                 {canApplyChain && isAsset && item.origin !== 'snapshot' ? (
-                  <button
-                    type="button"
-                    className="ws-lib-ulink ws-canvas-apply"
-                    disabled={applyingId === item.ref.assetId}
-                    onClick={() => applyVersion(item.ref.assetId)}
-                  >
-                    {applyingId === item.ref.assetId ? '应用中…' : '用到文章'}
-                  </button>
+                  applyBlocked ? (
+                    <button
+                      type="button"
+                      className="ws-lib-ulink ws-canvas-apply"
+                      title="替换正文或已插入插图需要先配置 Cloudinary 图床"
+                      onClick={() => { onClose(); setState({ dialog: 'settings' }) }}
+                    >
+                      需先配图床
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ws-lib-ulink ws-canvas-apply"
+                      disabled={applyingId === item.ref.assetId}
+                      onClick={() => applyVersion(item.ref.assetId)}
+                    >
+                      {applyingId === item.ref.assetId ? '应用中…' : '用到文章'}
+                    </button>
+                  )
                 ) : null}
               </li>
             )
