@@ -6,7 +6,7 @@
 
 - **打开可视化工作台（`open_studio` MCP 工具）**：
   - 当用户想打开「公众号成稿台」面板、管理备稿纸条与选题袋、查看/编辑草稿、预览公众号排版、生成小红书卡片或查看数据复盘时，调用 `open_studio` 工具展示交互式工作台（在 Antigravity App v2.34.0+ 中以侧边栏或全屏视图打开；在 CLI/IDE 等无界面环境下可直接调用命令行能力）。
-  - 可选传入 `module`（`paper` / `prep` / `schedule` / `insights` / `skills`）与 `articleId` 直接定位到对应模块或稿件。
+  - 可选传入 `module`（`paper` / `prep` / `images` / `schedule` / `insights` / `skills`）与 `articleId` 直接定位到对应模块或稿件。
 - **默认共享工作区，按需隔离**：
   - 本插件默认与 DeepSeek Harness（DSH）插件及内置 CLI 共享 `<DSH_HOME>/wechat-studio`（默认 `~/.dsh/wechat-studio`），用户在同一台电脑切换入口时可直接看到同一批稿件、备稿纸条与排期表。
   - Antigravity 面板的选稿焦点独立保存，不会覆盖 DSH 中当前正在编辑的稿件；对同一篇稿件的封面、插图、正文与一稿多发后台任务已内置跨进程互斥锁与段落版本冲突保护。

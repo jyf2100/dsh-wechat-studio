@@ -695,6 +695,41 @@ export async function uploadImage(file, articleId = snap.data?.current?.id) {
   return url
 }
 
+export async function loadLibrary({ quiet = false } = {}) {
+  try {
+    const library = await request('library')
+    setState({ library, libraryError: null })
+    return library
+  } catch (err) {
+    setState({ libraryError: err.message })
+    if (!quiet) toast(err.message, true)
+    return null
+  }
+}
+
+export async function libraryPost(path, body = {}) {
+  setState({ libraryPending: path })
+  try {
+    const library = await postJson(path, body)
+    setState({ library })
+    return library
+  } catch (err) {
+    toast(err.message, true)
+    return null
+  } finally {
+    setState({ libraryPending: null })
+  }
+}
+
+export async function uploadLibraryImage(blob, params = {}) {
+  const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value != null && value !== ''))
+  const library = await request(`library/upload?${query}`, {
+    method: 'POST', headers: { 'content-type': blob.type || 'image/png' }, body: blob,
+  })
+  setState({ library })
+  return library
+}
+
 export async function uploadPortrait(file) {
   const { url } = await request('settings/portrait', {
     method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file,

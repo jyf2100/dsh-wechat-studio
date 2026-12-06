@@ -44,8 +44,10 @@ import { TodayStrip, useMinuteNow } from './today.jsx'
 import { InsightsContextCard } from './insights-context.jsx'
 import { sectionSubtitleStats } from './layout-panel-model.js'
 import { WritingStyleWizard } from './writing-style.jsx'
+import { LibraryView } from './library.jsx'
 
 const ICONS = {
+  images: 'M2.5 3h11v10h-11zM2.5 10.5l3-3 2.5 2.5 2-2 3.5 3.5M10.5 6.2h.01',
   check: 'M3 8.5l3.2 3.2L13 5',
   send: 'M8 13V3M3.5 7.5L8 3l4.5 4.5',
   plus: 'M8 3v10M3 8h10',
@@ -4397,6 +4399,7 @@ function Empty({ model }) {
 const MODULES = [
   { id: 'prep', label: '备稿', icon: 'materials' },
   { id: 'paper', label: '稿面', icon: 'doc' },
+  { id: 'images', label: '图库', icon: 'images' },
   { id: 'schedule', label: '排期', icon: 'schedule' },
   { id: 'insights', label: '复盘', icon: 'insights', title: '复盘', lead: '导入公众号后台导出的数据，看哪种写法读的人更多。', points: ['单篇阅读、账号每日趋势按篇对比', '成稿时记下的标题套路、横幅和皮肤，可以拿来比较', '从数据里提炼出的规则，确认后写进写作 skill'] },
   { id: 'skills', label: '技能', icon: 'skills' },
@@ -4760,6 +4763,12 @@ function PaperModule({ data }) {
     if (focus) row?.querySelector('.ws-block, .ws-edit')?.focus({ preventScroll: true })
     row?.scrollIntoView({ block: 'center', behavior: scrollBehavior() })
   }
+  const paperJump = useStudio(s => s.paperJump)
+  React.useEffect(() => {
+    if (!paperJump || paperJump.articleId !== article.id) return
+    setState({ paperJump: null })
+    requestAnimationFrame(() => jumpToReview(paperJump.blockId))
+  }, [paperJump, article.id])
   const status = paperStatus(article)
   const openStatus = () => {
     if (status.action === 'quality') return openQuality()
@@ -5250,6 +5259,7 @@ export function Studio({ onOpenPlugin }) {
     content = paperHome ? <DraftHome data={data} /> : <PaperModule key={`${data.current?.id ?? 'empty'}:${paperSession ?? 0}`} data={data} />
     surfaceKey = paperHome ? 'paper-home' : `paper-doc:${data.current?.id ?? 'empty'}`
   }
+  else if (item.id === 'images') content = <LibraryView />
   else if (item.id === 'insights') content = <InsightsView />
   else if (item.id === 'schedule') content = <ScheduleView data={data} />
   else if (item.id === 'skills') content = <SkillsView />

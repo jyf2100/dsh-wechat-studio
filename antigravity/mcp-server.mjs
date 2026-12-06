@@ -46,7 +46,7 @@ import {
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const STUDIO_URI = 'ui://wechat-studio/studio.html'
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
-const VALID_MODULES = new Set(['paper', 'prep', 'schedule', 'insights', 'skills'])
+const VALID_MODULES = new Set(['paper', 'prep', 'images', 'schedule', 'insights', 'skills'])
 
 const TOOL_DEFINITIONS = [
   {
@@ -59,8 +59,8 @@ const TOOL_DEFINITIONS = [
       properties: {
         module: {
           type: 'string',
-          enum: ['paper', 'prep', 'schedule', 'insights', 'skills'],
-          description: '可选初始模块：paper（稿面，默认）、prep（备稿）、schedule（排期）、insights（复盘）、skills（风格与技能）',
+          enum: ['paper', 'prep', 'images', 'schedule', 'insights', 'skills'],
+          description: '可选初始模块：paper（稿面，默认）、prep（备稿）、images（图库）、schedule（排期）、insights（复盘）、skills（风格与技能）',
         },
         articleId: {
           type: 'string',

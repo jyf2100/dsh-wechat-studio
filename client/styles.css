@@ -14464,3 +14464,49 @@ dialog.ws-bag-dialog::backdrop { background: rgb(0 0 0 / .38); }
     padding: 16px;
   }
 }
+
+/* ---------- 图库 ---------- */
+.ws-lib { padding: 28px 36px 64px; overflow: auto; height: 100%; }
+.ws-lib-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.ws-lib-title h1 { font-family: var(--dh-serif, 'Songti SC', serif); font-size: 30px; font-weight: 600; margin: 0; letter-spacing: 0.04em; color: var(--ink); }
+.ws-lib-sub { margin: 6px 0 0; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.ws-lib-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ws-lib-search input { width: 220px; height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 13px; }
+.ws-lib-search input:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.ws-lib-problem { margin: 16px 0 0; font-size: 12px; color: var(--accent); }
+.ws-lib-section { margin-top: 32px; }
+.ws-lib-section-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
+.ws-lib-article { all: unset; cursor: pointer; font-family: var(--dh-serif, 'Songti SC', serif); font-size: 18px; color: var(--ink); text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
+.ws-lib-article:hover { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--line); }
+.ws-lib-article:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 2px; }
+.ws-lib-count { font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.ws-lib-history { all: unset; cursor: pointer; margin-left: auto; font-size: 12px; color: var(--ink2); border-bottom: 1px dashed var(--line); }
+.ws-lib-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 20px 18px; }
+.ws-lib-card { position: relative; display: flex; flex-direction: column; gap: 8px; }
+.ws-lib-thumb { position: relative; margin: 0; aspect-ratio: 16 / 10; border-radius: 6px; overflow: hidden; background: var(--hair); box-shadow: 0 0 0 1px var(--line); }
+.ws-lib-card.is-cover .ws-lib-thumb { aspect-ratio: 47 / 20; }
+.ws-lib-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform var(--dur-fast) var(--ease-out); }
+.ws-lib-card:hover .ws-lib-thumb img { transform: scale(1.015); }
+.ws-lib-tags { position: absolute; left: 8px; top: 8px; display: flex; gap: 6px; }
+.ws-lib-kind, .ws-lib-version, .ws-lib-inuse { font-size: 11px; line-height: 18px; padding: 0 6px; border-radius: 3px; background: color-mix(in srgb, var(--card) 88%, transparent); color: var(--ink); backdrop-filter: blur(6px); }
+.ws-lib-inuse::before { content: ''; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--ok, #2D6A4F); margin-right: 4px; vertical-align: 1px; }
+.ws-lib-broken { display: grid; place-items: center; height: 100%; font-size: 12px; color: var(--accent); background: repeating-linear-gradient(135deg, var(--hair) 0 6px, transparent 6px 12px); }
+.ws-lib-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ws-lib-link { all: unset; cursor: pointer; font-size: 13px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-lib-link:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ws-lib-free, .ws-lib-anchor { font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-lib-actions { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.ws-lib-card:hover .ws-lib-actions, .ws-lib-card:focus-within .ws-lib-actions { opacity: 1; }
+.ws-lib-act { all: unset; cursor: pointer; font-size: 12px; line-height: 24px; padding: 0 8px; border-radius: 4px; background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+.ws-lib-act:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.ws-lib-empty { margin-top: 96px; text-align: center; color: var(--ink2); font-size: 14px; }
+.ws-lib-seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--hair); gap: 2px; }
+.ws-lib-seg > button { all: unset; cursor: pointer; font-size: 12px; line-height: 26px; padding: 0 12px; border-radius: 6px; color: var(--ink2); transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.ws-lib-seg > button.is-on { background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+.ws-lib-seg > button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.ws-lib-seg.is-quiet { background: transparent; }
+.ws-lib-quiet { border-color: transparent; background: transparent; }
+.ws-lib-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink2); }
+.ws-lib-count-hint { font-size: 11px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.ws-lib-field-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+@media (prefers-reduced-motion: reduce) { .ws-lib-thumb img, .ws-lib-actions, .ws-lib-seg > button { transition: none; } }
