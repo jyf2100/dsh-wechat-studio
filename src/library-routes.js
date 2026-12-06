@@ -1,7 +1,9 @@
 // src/library-routes.js
 // /wechat-studio/library/* 接口。host.js 在 route() 开头分流到这里，避免继续膨胀 host.js。
+import { blockKind } from './article.js'
 import { buildLibraryView, refKey } from './library-aggregate.js'
 import { addAssetRecord, assertAssetId, findAsset, LIBRARY_LIMITS, LIBRARY_MIME, libraryStoreFor, readLibraryFile, removeAssetRecord, removeLibraryFile, saveLibraryFile } from './image-library.js'
+import { bindAsset } from './library-bind.js'
 import { listLibraryJobs as jobsOf, startLibraryGeneration, validateGenerateInput } from './library-jobs.js'
 
 export function isLibraryPath(path) {
@@ -9,13 +11,21 @@ export function isLibraryPath(path) {
 }
 
 export async function libraryView(deps) {
-  const [state, library] = await Promise.all([deps.store.read(), libraryStoreFor(deps.store).read()])
-  return buildLibraryView({
+  const [state, library, prep] = await Promise.all([
+    deps.store.read(),
+    libraryStoreFor(deps.store).read(),
+    deps.prepStore ? deps.prepStore.read() : Promise.resolve({ bags: [] }),
+  ])
+  const view = buildLibraryView({
     articles: state.articles,
     assets: library.assets,
     jobs: listLibraryJobs(deps.store),
     problems: deps.store.failedArticleIds?.size ?? 0,
   })
+  view.bags = (prep.bags ?? [])
+    .filter(bag => !bag.archivedAt && !bag.articleId)
+    .map(bag => ({ id: bag.id, title: bag.title, type: bag.type }))
+  return view
 }
 
 export function listLibraryJobs(store) {
@@ -38,6 +48,20 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
   const { store } = deps
   if (req.method === 'GET') {
     if (path === 'library') return helpers.json(res, 200, await libraryView(deps))
+    if (path === 'library/blocks') {
+      const state = await store.read()
+      const article = state.articles.find(item => item.id === url.searchParams.get('id') && !item.archivedAt)
+      if (!article) return helpers.json(res, 404, { error: '文章不存在' })
+      const taken = new Set((article.inlineDiagrams ?? []).filter(item => item.status !== 'ignored').map(item => item.anchorId))
+      return helpers.json(res, 200, {
+        blocks: article.blocks.map(block => ({
+          id: block.id,
+          kind: blockKind(block.text),
+          excerpt: block.text.replace(/\s+/g, ' ').slice(0, 60),
+          taken: taken.has(block.id),
+        })),
+      })
+    }
     if (path === 'library/file') {
       const id = String(url.searchParams.get('id') ?? '').toLowerCase()
       assertAssetId(id)
@@ -67,7 +91,14 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
   switch (path) {
     case 'library/generate': {
       const input = await validateGenerateInput(deps, body)
-      await startLibraryGeneration(deps, input)
+      const bindAfter = input.bindTo
+        ? record => bindAsset(deps, { ...input.bindTo, assetId: record.id }, helpers.guards)
+        : null
+      await startLibraryGeneration(deps, input, { bindAfter })
+      return helpers.json(res, 200, await libraryView(deps))
+    }
+    case 'library/bind': {
+      await bindAsset(deps, body, helpers.guards)
       return helpers.json(res, 200, await libraryView(deps))
     }
     case 'library/delete': {

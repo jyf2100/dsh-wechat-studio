@@ -15,7 +15,7 @@ import { deleteDerivative, deleteXhsRun, derivativesView, extractArticleImages, 
 import { toPortableMarkdown } from './derive-markdown.js'
 import { DERIVE_PLATFORMS } from './derive-shared.js'
 import { coverRuns, duplicateArticle } from './duplicate-article.js'
-import { analyzeInlineDiagrams, DIAGRAM_KINDS, insertDiagramBlock, sourceHash } from './inline-diagrams.js'
+import { analyzeInlineDiagrams, DIAGRAM_KINDS, inlineAnchorOccupied, insertDiagramBlock, sourceHash } from './inline-diagrams.js'
 import { loadInlineStyle, readInlineStyleCatalog } from './inline-skill.js'
 import { coverDownloadName, coverPrompt, generateCoverImage, readCover, removeCoverFiles, saveCover } from './cover.js'
 import { findBlocked, loadCoverBlocklist } from './cover-prompt.js'
@@ -712,9 +712,6 @@ function inlineRecord(article, diagramId) {
   return diagram
 }
 
-function inlineAnchorOccupied(article, diagram, anchorId) {
-  return article.inlineDiagrams?.some(item => item.id !== diagram.id && item.anchorId === anchorId && item.status !== 'ignored')
-}
 
 function inlineDiagramView(article, store, ownerId = null) {
   const job = activeDiagramJob(store, article.id, ownerId)
@@ -1131,7 +1128,13 @@ export async function route(deps, req, res) {
   }
 
   if (isLibraryPath(path)) {
-    return routeLibrary({ ...deps, prepStore }, req, res, path, url, { json, readBuffer, readJson })
+    return routeLibrary({ ...deps, prepStore }, req, res, path, url, {
+      json, readBuffer, readJson,
+      guards: {
+        isCoverBusy: articleId => Boolean(activeCoverJob(store, articleId, ownerId)),
+        isDiagramBusy: articleId => Boolean(activeDiagramJob(store, articleId, ownerId)),
+      },
+    })
   }
 
   if (get) {

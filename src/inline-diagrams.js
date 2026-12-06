@@ -152,3 +152,7 @@ export function insertDiagramBlock(article, diagramId, { expectedAnchorHash, acc
   touch(article)
   return { block, idempotent: false }
 }
+
+export function inlineAnchorOccupied(article, diagram, anchorId) {
+  return article.inlineDiagrams?.some(item => item.id !== diagram.id && item.anchorId === anchorId && item.status !== 'ignored')
+}
