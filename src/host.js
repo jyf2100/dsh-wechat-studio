@@ -47,6 +47,7 @@ import {
   saveCustomCoverStyle,
 } from './custom-cover-styles.js'
 import { END_MARK_STYLE_IDS, IMAGE_FRAME_STYLE_IDS, normalizeEndMark, normalizeImageFrame, STYLES, THEMES, detectionText, renderLayout, resolveLayoutPreferences, themeColors } from './layout.js'
+import { isLibraryPath, routeLibrary } from './library-routes.js'
 import { normalizeHex } from './custom-theme.js'
 import { applyRule, buildInsights, EXPERIMENT_RESULTS, importData, INSIGHTS_EMPTY, previewRule } from './insights.js'
 import { acquireJobLeaseSync, busyLeaseMessage, createJobOwner, disposeJobOwner, hasAnyActiveJobLeaseSync, readActiveJobLeaseSync } from './job-lease.js'
@@ -1127,6 +1128,10 @@ export async function route(deps, req, res) {
   if (!get && req.method !== 'POST' && !patch) return json(res, 405, { error: '不支持的请求方法' })
   if (patch && path !== 'prep/notes/update' && path !== 'prep/bags/update') {
     return json(res, 405, { error: '不支持的请求方法' })
+  }
+
+  if (isLibraryPath(path)) {
+    return routeLibrary({ ...deps, prepStore }, req, res, path, url, { json, readBuffer, readJson })
   }
 
   if (get) {
