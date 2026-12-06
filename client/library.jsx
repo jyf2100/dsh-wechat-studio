@@ -445,9 +445,9 @@ export function LibraryView() {
           </h2>
           <div className="ws-lib-ledger">
             <div><b>{stats.inUseCovers}</b><small>在用封面</small></div>
-            <div><b>{library.counts.inline ?? 0}</b><small>正文插图</small></div>
-            <div><b>{library.counts.body ?? 0}</b><small>正文图片</small></div>
-            <div><b>{library.counts.asset ?? 0}</b><small>素材</small></div>
+            <div><b>{stats.cardCounts.inline}</b><small>正文插图</small></div>
+            <div><b>{stats.cardCounts.body}</b><small>正文图片</small></div>
+            <div><b>{stats.cardCounts.asset}</b><small>素材</small></div>
           </div>
         </section>
 
@@ -745,7 +745,11 @@ function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, onRefin
   const lead = card.lead
   const isAsset = lead.kind === 'asset'
   const isRemoteBody = kind === 'body' && /^https?:/.test(lead.url)
-  const versionCount = card.versions.length
+  const assets = card.versions.filter(item => item.kind === 'asset')
+  const hasSnapshot = assets.some(item => item.origin === 'snapshot')
+  const versionCount = hasSnapshot || String(card.chainKey).startsWith('asset:')
+    ? Math.max(1, assets.length)
+    : 1 + assets.length
   const stackClass = versionCount >= 3 ? ' is-stack is-deep' : versionCount >= 2 ? ' is-stack' : ''
 
   const jump = async () => {
@@ -811,17 +815,31 @@ function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, onRefin
               <button type="button" className="is-pri" onClick={() => onRefine(card)}>精修</button>
               {isAsset ? (
                 <button type="button" onClick={() => onBind(card)}>绑定</button>
-              ) : null}
-              <button type="button" onClick={() => onImg2Img(lead)}>图生图</button>
-              {!isRemoteBody ? (
-                <a className="ws-lib-op-link" href={apiUrl(`${lead.url}${lead.url.includes('?') ? '&' : '?'}download=1`)} download>下载</a>
-              ) : null}
-              {isAsset ? (
-                <button type="button" onClick={() => onDelete(card)}>删除</button>
-              ) : null}
+              ) : (
+                <button type="button" onClick={() => onImg2Img(lead)}>图生图</button>
+              )}
             </div>
           </div>
         )}
+        {!broken && (isAsset || !isRemoteBody) ? (
+          <div className="ws-lib-quick" onClick={event => event.stopPropagation()}>
+            {isAsset ? (
+              <button type="button" className="ws-lib-qbtn" data-tip="以此图生图" aria-label="以此图生图" onClick={() => onImg2Img(lead)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /></svg>
+              </button>
+            ) : null}
+            {!isRemoteBody ? (
+              <a className="ws-lib-qbtn" data-tip="下载原图" aria-label="下载原图" href={apiUrl(`${lead.url}${lead.url.includes('?') ? '&' : '?'}download=1`)} download>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 11.5L12 16l4.5-4.5M5 19h14" /></svg>
+              </a>
+            ) : null}
+            {isAsset ? (
+              <button type="button" className="ws-lib-qbtn is-danger" data-tip="删除素材" aria-label="删除素材" onClick={() => onDelete(card)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M9.5 7V5a1 1 0 011-1h3a1 1 0 011 1v2M7.5 7l.8 12a1 1 0 001 .9h5.4a1 1 0 001-.9l.8-12" /></svg>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <figcaption className="ws-lib-cap">

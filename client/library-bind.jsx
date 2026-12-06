@@ -1,20 +1,44 @@
 // client/library-bind.jsx
-// 图库绑定对话框：把素材复制到文章封面候选、正文插图候选或备稿选题袋。
+// 图库绑定对话框：暗房可拖动裁切预览 + 可搜索文章/段落/选题袋列表，把素材复制到文章封面候选、正文插图候选或备稿选题袋。
 import React from 'react'
 import { apiUrl } from './runtime.js'
 import { libraryPost, requestLibraryBlocks, useStudio } from './state.js'
+
+const COVER_RATIO = 47 / 20
+const BAG_TYPE_LABELS = {
+  idea: '选题',
+  sponsor: '商单',
+  series: '系列',
+  note: '笔记',
+}
+
+function shortDate(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return String(iso).slice(5, 10).replace('-', '/')
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`
+}
+
+const clamp01 = value => Math.min(1, Math.max(0, value))
 
 export function BindDialog({ card, onClose }) {
   const library = useStudio(s => s.library)
   const pending = useStudio(s => s.libraryPending)
   const [target, setTarget] = React.useState('cover')
+  const [query, setQuery] = React.useState('')
   const [articleId, setArticleId] = React.useState(library?.articles?.[0]?.id ?? '')
   const [blocks, setBlocks] = React.useState([])
   const [loadingBlocks, setLoadingBlocks] = React.useState(false)
   const [blockId, setBlockId] = React.useState('')
   const [bagId, setBagId] = React.useState(library?.bags?.[0]?.id ?? '')
   const [select, setSelect] = React.useState(true)
+  const [offsetX, setOffsetX] = React.useState(0.5)
+  const [offsetY, setOffsetY] = React.useState(0.5)
+  const [draggingCrop, setDraggingCrop] = React.useState(false)
+  const [dims, setDims] = React.useState({ width: card.lead.width || 0, height: card.lead.height || 0 })
   const dialogRef = React.useRef(null)
+  const cropperRef = React.useRef(null)
+  const cropDragRef = React.useRef(null)
 
   React.useEffect(() => {
     const previous = document.activeElement
@@ -43,7 +67,7 @@ export function BindDialog({ card, onClose }) {
       if (event.key === 'Tab') {
         const box = dialogRef.current
         if (!box) return
-        const focusables = [...box.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled):not([hidden]), select:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+        const focusables = [...box.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled):not([hidden]), [tabindex]:not([tabindex="-1"])')]
           .filter(el => el.offsetParent !== null)
         if (!focusables.length) return
         const first = focusables[0]
@@ -79,8 +103,69 @@ export function BindDialog({ card, onClose }) {
   }, [target, articleId])
 
   const assetId = card.lead.ref.assetId
-  const ratio = card.lead.width && card.lead.height ? card.lead.width / card.lead.height : 0
-  const needsCrop = target === 'cover' && ratio > 0 && Math.abs(ratio - 47 / 20) > 0.02
+  const { width, height } = dims
+  const ratio = width && height ? width / height : 1
+  const needsCrop = target === 'cover' && Math.abs(ratio - COVER_RATIO) > 0.02
+  const dragAxis = !needsCrop ? null : ratio < COVER_RATIO ? 'y' : 'x'
+  const winW = dragAxis === 'x' ? (COVER_RATIO / ratio) * 100 : 100
+  const winH = dragAxis === 'y' ? (ratio / COVER_RATIO) * 100 : 100
+  const winLeft = dragAxis === 'x' ? offsetX * (100 - winW) : 0
+  const winTop = dragAxis === 'y' ? offsetY * (100 - winH) : 0
+
+  const onCropPointerDown = event => {
+    if (!dragAxis || !cropperRef.current) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const rect = cropperRef.current.getBoundingClientRect()
+    cropDragRef.current = {
+      axis: dragAxis,
+      startClient: dragAxis === 'y' ? event.clientY : event.clientX,
+      startOffset: dragAxis === 'y' ? offsetY : offsetX,
+      travel: dragAxis === 'y'
+        ? Math.max(1, rect.height * (1 - winH / 100))
+        : Math.max(1, rect.width * (1 - winW / 100)),
+    }
+    setDraggingCrop(true)
+  }
+
+  const onCropPointerMove = event => {
+    const info = cropDragRef.current
+    if (!info) return
+    const delta = (info.axis === 'y' ? event.clientY : event.clientX) - info.startClient
+    const next = clamp01(info.startOffset + delta / info.travel)
+    if (info.axis === 'y') setOffsetY(next)
+    else setOffsetX(next)
+  }
+
+  const onCropPointerUp = () => {
+    if (!cropDragRef.current) return
+    cropDragRef.current = null
+    setDraggingCrop(false)
+  }
+
+  const onCropKeyDown = event => {
+    if (!dragAxis) return
+    if (dragAxis === 'y' && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault()
+      setOffsetY(prev => clamp01(prev + (event.key === 'ArrowUp' ? -0.05 : 0.05)))
+    } else if (dragAxis === 'x' && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault()
+      setOffsetX(prev => clamp01(prev + (event.key === 'ArrowLeft' ? -0.05 : 0.05)))
+    }
+  }
+
+  const normalizedQuery = query.trim().toLowerCase()
+  const filteredArticles = React.useMemo(() => {
+    const list = library?.articles ?? []
+    if (!normalizedQuery) return list
+    return list.filter(article => String(article.title ?? '').toLowerCase().includes(normalizedQuery))
+  }, [library, normalizedQuery])
+  const filteredBags = React.useMemo(() => {
+    const list = library?.bags ?? []
+    if (!normalizedQuery) return list
+    return list.filter(bag => String(bag.title ?? '').toLowerCase().includes(normalizedQuery))
+  }, [library, normalizedQuery])
+
   const eligibleBlocks = blocks.filter(block => ['para', 'list', 'quote', 'heading'].includes(block.kind))
   const disabled = pending === 'library/bind'
     || (target === 'inline' && !blockId)
@@ -91,7 +176,14 @@ export function BindDialog({ card, onClose }) {
     if (disabled) return
     const body = target === 'bag'
       ? { assetId, target, bagId }
-      : { assetId, target, articleId, ...(target === 'inline' ? { blockId } : { select }) }
+      : {
+        assetId,
+        target,
+        articleId,
+        ...(target === 'inline'
+          ? { blockId }
+          : { select, ...(needsCrop ? { crop: { offsetX: Number(offsetX.toFixed(4)), offsetY: Number(offsetY.toFixed(4)) } } : {}) }),
+      }
     if (await libraryPost('library/bind', body)) onClose()
   }
 
@@ -107,80 +199,183 @@ export function BindDialog({ card, onClose }) {
         onSubmit={submit}
       >
         <div className="ws-lib-bprev">
-          <span className="ws-lib-bprev-k">印样预览</span>
-          <div className={`ws-lib-cropper${target === 'cover' ? ' is-cover' : ''}`}>
-            <img src={apiUrl(card.lead.url)} alt="" />
-            {target === 'cover' ? <div className="ws-lib-crop-win" aria-hidden="true" /> : null}
+          <div className="ws-lib-bprev-head">
+            <span className="ws-lib-bprev-k">{target === 'cover' ? '裁切预览' : '印样预览'}</span>
+            {width && height ? <span className="ws-lib-bprev-dim">{width} × {height}</span> : null}
           </div>
+
+          <div className="ws-lib-crop-stage">
+            <div
+              ref={cropperRef}
+              className={`ws-lib-cropper${target === 'cover' ? ' is-cover' : ''}`}
+              style={width && height ? { aspectRatio: `${width} / ${height}` } : undefined}
+            >
+              <img
+                src={apiUrl(card.lead.url)}
+                alt=""
+                draggable={false}
+                onLoad={event => {
+                  const img = event.currentTarget
+                  if (img.naturalWidth && img.naturalHeight && (!dims.width || !dims.height)) {
+                    setDims({ width: img.naturalWidth, height: img.naturalHeight })
+                  }
+                }}
+              />
+              {target === 'cover' ? (
+                <div
+                  className={`ws-lib-crop-win${dragAxis === 'y' ? ' is-drag-y' : dragAxis === 'x' ? ' is-drag-x' : ''}${draggingCrop ? ' is-dragging' : ''}`}
+                  style={{ left: `${winLeft}%`, top: `${winTop}%`, width: `${winW}%`, height: `${winH}%` }}
+                  role={dragAxis ? 'slider' : undefined}
+                  tabIndex={dragAxis ? 0 : undefined}
+                  aria-label={dragAxis === 'y' ? '上下拖动调整封面裁切位置' : dragAxis === 'x' ? '左右拖动调整封面裁切位置' : undefined}
+                  aria-valuemin={dragAxis ? 0 : undefined}
+                  aria-valuemax={dragAxis ? 100 : undefined}
+                  aria-valuenow={dragAxis ? Math.round((dragAxis === 'y' ? offsetY : offsetX) * 100) : undefined}
+                  onPointerDown={onCropPointerDown}
+                  onPointerMove={onCropPointerMove}
+                  onPointerUp={onCropPointerUp}
+                  onPointerCancel={onCropPointerUp}
+                  onDoubleClick={() => { setOffsetX(0.5); setOffsetY(0.5) }}
+                  onKeyDown={onCropKeyDown}
+                >
+                  <span className="ws-lib-crop-badge">47:20</span>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {target === 'cover' ? (
+            <div className="ws-lib-sq-preview">
+              <img
+                src={apiUrl(card.lead.url)}
+                alt=""
+                style={{ objectPosition: `${offsetX * 100}% ${offsetY * 100}%` }}
+              />
+              <p>
+                {dragAxis === 'y'
+                  ? '上下拖动亮框选择头条 900 × 383 裁切区域，双击恢复居中。'
+                  : dragAxis === 'x'
+                    ? '左右拖动亮框选择头条 900 × 383 裁切区域，双击恢复居中。'
+                    : '原图符合 2.35:1 头条比例；次条方图自动取中心方幅。'}
+              </p>
+            </div>
+          ) : null}
+
           <p className="ws-lib-bprev-note">
             {target === 'cover'
-              ? needsCrop
-                ? '原图不是 2.35:1，绑定时会按中心 47:20 区域裁切一份副本写入文章，散页原图保持不动。'
-                : '原图符合 2.35:1 封面比例，绑定时会复制一份写入文章封面候选。'
+              ? '绑定会复制一份到文章里，散页里的原图不动。以后删了素材，文章里的封面也还在。'
               : target === 'inline'
-                ? '会复制一份进入文章的插图候选列表，不会直接改写正文；去稿面确认位置后点「插入」即可。'
-                : '会复制到备稿箱并在所选选题袋中新建一条带图纸条，原图仍保留在散页。'}
+                ? '会复制一份进文章插图候选，不直接改写正文；去稿面确认位置后点「插入」即可。'
+                : '会复制到备稿箱并在所选选题袋中新建一条带图纸条，散页里的原图保持不动。'}
           </p>
         </div>
 
         <div className="ws-lib-bform">
-          <header className="ws-lib-drawer-head">
-            <h2 id="ws-lib-bind-title">绑定到</h2>
+          <header className="ws-lib-bhead">
+            <h2 id="ws-lib-bind-title">{target === 'bag' ? '放进哪个选题袋' : '用到哪篇文章'}</h2>
             <button type="button" className="ws-lib-lb-close" aria-label="关闭" onClick={onClose}>×</button>
           </header>
 
           <div className="ws-lib-modes" role="tablist" aria-label="绑定目标">
             {[['cover', '封面候选'], ['inline', '正文插图'], ['bag', '选题袋']].map(([id, label]) => (
-              <button key={id} type="button" role="tab" aria-selected={target === id} className={target === id ? 'is-on' : ''} onClick={() => setTarget(id)}>{label}</button>
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={target === id}
+                className={target === id ? 'is-on' : ''}
+                onClick={() => { setTarget(id); setQuery('') }}
+              >
+                {label}
+              </button>
             ))}
           </div>
 
           <div className="ws-lib-bbody">
+            <label className="ws-lib-finder">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="11" cy="11" r="6" />
+                <path d="M20 20l-4.5-4.5" />
+              </svg>
+              <input
+                type="search"
+                value={query}
+                placeholder={target === 'bag' ? '搜选题袋标题' : '搜文章标题'}
+                onChange={event => setQuery(event.target.value)}
+              />
+              {query ? (
+                <button type="button" className="ws-lib-search-clear" aria-label="清空搜索" onClick={() => setQuery('')}>×</button>
+              ) : null}
+            </label>
+
             {target !== 'bag' ? (
-              <label className="ws-lib-field">
-                <div className="ws-lib-flabel"><b>选择文章</b></div>
-                {(library?.articles ?? []).length ? (
-                  <select value={articleId} onChange={event => setArticleId(event.target.value)}>
-                    {(library?.articles ?? []).map(article => (
-                      <option key={article.id} value={article.id}>{article.title}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <p className="ws-note">还没有可绑定的未归档文章。</p>
-                )}
-              </label>
+              filteredArticles.length ? (
+                <div className={`ws-lib-alist${target === 'inline' ? ' is-compact' : ''}`} role="radiogroup" aria-label="选择文章">
+                  {filteredArticles.map(article => {
+                    const checked = articleId === article.id
+                    return (
+                      <label key={article.id} className={`ws-lib-arow${checked ? ' is-on' : ''}`}>
+                        <input
+                          type="radio"
+                          name="bind-article"
+                          value={article.id}
+                          checked={checked}
+                          onChange={() => setArticleId(article.id)}
+                        />
+                        <span className="ws-lib-arow-title" title={article.title}>{article.title}</span>
+                        {article.updatedAt ? <span className="ws-lib-arow-meta">{shortDate(article.updatedAt)}</span> : null}
+                      </label>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="ws-lib-bempty">{query ? '没有匹配的文章。' : '还没有可绑定的未归档文章。'}</p>
+              )
             ) : (
-              <label className="ws-lib-field">
-                <div className="ws-lib-flabel"><b>选择选题袋</b></div>
-                {(library?.bags ?? []).length ? (
-                  <select value={bagId} onChange={event => setBagId(event.target.value)}>
-                    {(library?.bags ?? []).map(bag => (
-                      <option key={bag.id} value={bag.id}>{bag.title}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <p className="ws-note">备稿箱里还没有未归档的选题袋。</p>
-                )}
-              </label>
+              filteredBags.length ? (
+                <div className="ws-lib-alist" role="radiogroup" aria-label="选择选题袋">
+                  {filteredBags.map(bag => {
+                    const checked = bagId === bag.id
+                    return (
+                      <label key={bag.id} className={`ws-lib-arow${checked ? ' is-on' : ''}`}>
+                        <input
+                          type="radio"
+                          name="bind-bag"
+                          value={bag.id}
+                          checked={checked}
+                          onChange={() => setBagId(bag.id)}
+                        />
+                        <span className="ws-lib-arow-title" title={bag.title}>{bag.title}</span>
+                        {bag.type ? <span className="ws-lib-arow-meta">{BAG_TYPE_LABELS[bag.type] || bag.type}</span> : null}
+                      </label>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="ws-lib-bempty">{query ? '没有匹配的选题袋。' : '备稿箱里还没有未归档的选题袋。'}</p>
+              )
             )}
 
             {target === 'cover' ? (
-              <label className="ws-lib-check" style={{ marginTop: 16 }}>
+              <label className="ws-lib-bcheck">
                 <input type="checkbox" checked={select} onChange={event => setSelect(event.target.checked)} />
-                <span>同时设为这篇文章的当前封面</span>
+                <span>同时设为当前封面（原封面留在历史候选里）</span>
               </label>
             ) : null}
 
             {target === 'inline' ? (
-              <div className="ws-lib-field">
-                <div className="ws-lib-flabel"><b>锚点段落</b><span>插图会挂在所选段落下方</span></div>
+              <div className="ws-lib-bfield">
+                <div className="ws-lib-flabel">
+                  <b>锚点段落</b>
+                  <span>插图会挂在所选段落下方</span>
+                </div>
                 {loadingBlocks ? (
-                  <p className="ws-note">正在读取段落…</p>
+                  <p className="ws-lib-bempty">正在读取段落…</p>
                 ) : eligibleBlocks.length ? (
                   <ol className="ws-lib-blocks" aria-label="选择插入位置">
                     {eligibleBlocks.map((block, index) => (
                       <li key={block.id}>
-                        <label className={block.taken ? 'is-taken' : ''}>
+                        <label className={`${block.taken ? 'is-taken' : ''}${blockId === block.id ? ' is-on' : ''}`}>
                           <input
                             type="radio"
                             name="block"
@@ -197,16 +392,23 @@ export function BindDialog({ card, onClose }) {
                     ))}
                   </ol>
                 ) : (
-                  <p className="ws-note">这篇文章还没有可挂插图的正文段落。</p>
+                  <p className="ws-lib-bempty">这篇文章还没有可挂插图的正文段落。</p>
                 )}
               </div>
             ) : null}
           </div>
 
-          <footer className="ws-lib-drawer-foot">
-            <button type="button" className="ws-lib-btn is-line" onClick={onClose}>取消</button>
+          <footer className="ws-lib-bfoot">
+            <span className="ws-lib-bfoot-note">
+              {target === 'cover'
+                ? '原封面不会丢失，随时可切回'
+                : target === 'inline'
+                  ? '仅加入插图候选，不直接改动正文'
+                  : '原图保留在散页，可重复使用'}
+            </span>
+            <button type="button" className="ws-lib-bghost" onClick={onClose}>取消</button>
             <button type="submit" className="ws-lib-btn is-dark" disabled={disabled}>
-              {pending === 'library/bind' ? '绑定中…' : '确认绑定'}
+              {pending === 'library/bind' ? '绑定中…' : '绑定'}
             </button>
           </footer>
         </div>

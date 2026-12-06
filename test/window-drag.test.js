@@ -5,13 +5,14 @@ import { readFile } from 'node:fs/promises'
 const read = rel => readFile(new URL(`../${rel}`, import.meta.url), 'utf8')
 
 test('每个模块页眉、左侧栏与非文章页顶部拖拽条都标记 data-window-drag', async () => {
-  const [app, prep, sched, insights, skills, chrome] = await Promise.all([
+  const [app, prep, sched, insights, skills, chrome, canvas] = await Promise.all([
     read('client/app.jsx'),
     read('client/prep-page.jsx'),
     read('client/schedule.jsx'),
     read('client/insights.jsx'),
     read('client/skills-page.jsx'),
     read('client/editorial-chrome.jsx'),
+    read('client/image-canvas.jsx'),
   ])
 
   // 稿面文章页（稿面 / 排版预览 / 一稿多发）原有顶栏
@@ -27,6 +28,8 @@ test('每个模块页眉、左侧栏与非文章页顶部拖拽条都标记 data
   assert.match(sched, /<EditorialMasthead[\s\S]*?title="排期"[\s\S]*?\bdrag\b/)
   assert.match(insights, /<EditorialMasthead[\s\S]*?title="复盘"[\s\S]*?\bdrag\b/)
   assert.match(skills, /<EditorialMasthead[\s\S]*?title="技能"[\s\S]*?\bdrag\b/)
+  // 全屏暗房画布顶栏支持空白区拖拽
+  assert.match(canvas, /<header className="ws-canvas-top" data-window-drag="">/)
 })
 
 test('顶部拖拽条保持原有留白视觉并保护交互控件与抽屉不被拖拽吞掉', async () => {

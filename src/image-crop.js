@@ -4,8 +4,10 @@ import { jpegDimensions, pngDimensions } from './image-meta.js'
 
 const MAX_PIXELS = 4700 * 2000
 
+const clamp01 = value => Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0.5))
+
 // 47:20 = 公众号封面 2.35:1。尺寸闸在完整解码前执行，避免异常图片占用过多内存。
-export function cropCover(image, format) {
+export function cropCover(image, format, { offsetX = 0.5, offsetY = 0.5 } = {}) {
   const dimensions = format === 'jpeg' ? jpegDimensions(image) : pngDimensions(image)
   if (!dimensions) throw new Error('Invalid image dimensions')
   const { width, height } = dimensions
@@ -16,8 +18,10 @@ export function cropCover(image, format) {
   const cropWidth = units * 47
   const cropHeight = units * 20
   if (cropWidth === width && cropHeight === height) return image
-  const left = Math.floor((width - cropWidth) / 2)
-  const top = Math.floor((height - cropHeight) / 2)
+  const ox = clamp01(offsetX)
+  const oy = clamp01(offsetY)
+  const left = ox === 0.5 ? Math.floor((width - cropWidth) / 2) : Math.round((width - cropWidth) * ox)
+  const top = oy === 0.5 ? Math.floor((height - cropHeight) / 2) : Math.round((height - cropHeight) * oy)
   const out = Buffer.alloc(cropWidth * cropHeight * 4)
   const pixels = Buffer.isBuffer(data) ? data : Buffer.from(data.buffer, data.byteOffset, data.byteLength)
   for (let y = 0; y < cropHeight; y++) {

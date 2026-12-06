@@ -57,11 +57,16 @@ export async function preflightBindTarget(deps, bindTo, guards = {}) {
   throw Object.assign(new Error('绑定目标无效。'), { status: 400 })
 }
 
-export async function bindCover(deps, { assetId, articleId, select = false }, { isCoverBusy }) {
+export async function bindCover(deps, { assetId, articleId, select = false, crop = null }, { isCoverBusy }) {
   const { asset, buffer } = await assetBytes(deps, assetId)
   activeArticle(await deps.store.read(), articleId)
   if (isCoverBusy(articleId)) throw conflict('请等当前封面生成结束后再绑定。')
-  const imageId = await saveCover(deps.store.root, buffer, asset.format)
+  let coverBuffer = buffer
+  if (crop && (typeof crop.offsetX === 'number' || typeof crop.offsetY === 'number')) {
+    const { cropCover } = await import('../dist/image-crop.mjs')
+    coverBuffer = cropCover(buffer, asset.format, { offsetX: crop.offsetX ?? 0.5, offsetY: crop.offsetY ?? 0.5 })
+  }
+  const imageId = await saveCover(deps.store.root, coverBuffer, asset.format)
   try {
     await deps.store.update(state => {
       const article = activeArticle(state, articleId)

@@ -87,3 +87,12 @@ test('尺寸超过上限时在完整解码前报错', () => {
   const headerOnly = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr)])
   assert.throws(() => cropCover(headerOnly, 'png'), /Invalid image dimensions/)
 })
+
+test('支持自定义 offsetX / offsetY 裁切位置', () => {
+  const topOut = PNG.sync.read(cropCover(makeCoordinatePng(94, 50), 'png', { offsetY: 0 }))
+  assert.equal(topOut.data[1], 0)
+  const bottomOut = PNG.sync.read(cropCover(makeCoordinatePng(94, 50), 'png', { offsetY: 1 }))
+  assert.equal(bottomOut.data[1], 10)
+  const rightOut = PNG.sync.read(cropCover(makeCoordinatePng(100, 40), 'png', { offsetX: 1 }))
+  assert.equal(rightOut.data[0], 6)
+})

@@ -19,7 +19,7 @@ const TOOLS = [
 const REWRITE_PRESETS = ['换成水彩', '改成冷色调', '去掉画面里的文字']
 
 const ORIGIN_LABELS = {
-  snapshot: '原图快照',
+  snapshot: '原图',
   generate: '文生图',
   img2img: '图生图',
   upload: '上传',
@@ -94,8 +94,10 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
   const [activeJobMeta, setActiveJobMeta] = React.useState(null)
   const [submittingEdit, setSubmittingEdit] = React.useState(false)
   const [compare, setCompare] = React.useState(null)
+  const [applyPop, setApplyPop] = React.useState(null)
 
   const rootRef = React.useRef(null)
+  const popRef = React.useRef(null)
   const overlayRef = React.useRef(null)
   const maskCanvasRef = React.useRef(null)
   const compareBoardRef = React.useRef(null)
@@ -104,10 +106,45 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
   const maskDrag = React.useRef(null)
   const compareDrag = React.useRef(false)
 
-  const chainItems = React.useMemo(() => {
+  const rawChainItems = React.useMemo(() => {
     const items = (library?.items ?? []).filter(item => item.chainKey === card.chainKey)
     return items.length ? items : card.versions
   }, [library, card])
+
+  const liveLead = React.useMemo(
+    () => rawChainItems.find(item => item.inUse) ?? card.lead,
+    [rawChainItems, card.lead],
+  )
+
+  const chainItems = React.useMemo(() => {
+    const assets = rawChainItems
+      .filter(item => item.kind === 'asset')
+      .sort((a, b) => Number(b.origin === 'snapshot') - Number(a.origin === 'snapshot') || String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))
+    return assets.length ? assets : rawChainItems
+  }, [rawChainItems])
+
+  const liveAssetId = React.useMemo(() => {
+    if (!liveLead) return null
+    if (liveLead.kind === 'asset') return liveLead.ref?.assetId ?? null
+    const targets = liveLead.kind === 'cover' ? ['apply', 'cover'] : ['apply']
+    let best = null
+    let bestAt = ''
+    for (const item of chainItems) {
+      if (item.kind !== 'asset') continue
+      for (const binding of item.bindings ?? []) {
+        if (!targets.includes(binding.target)) continue
+        if (!bindingMatchesLead(binding, liveLead)) continue
+        const at = String(binding.at ?? item.createdAt ?? '')
+        if (!best || at >= bestAt) {
+          best = item
+          bestAt = at
+        }
+      }
+    }
+    if (best) return best.ref.assetId
+    const snap = chainItems.find(item => item.origin === 'snapshot')
+    return snap ? snap.ref.assetId : null
+  }, [chainItems, liveLead])
 
   const activeJob = React.useMemo(
     () => (activeJobMeta?.id ? (library?.jobs ?? []).find(job => job.id === activeJobMeta.id) ?? null : null),
@@ -176,10 +213,17 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     if (activeJob.status === 'succeeded' && activeJob.assetIds?.[0]) {
       const nextId = activeJob.assetIds[0]
       const beforeAssetId = activeJobMeta?.sourceAssetId || activeJob.referenceRef?.assetId || assetId
+      const beforeIdx = chainItems.findIndex(item => item.kind === 'asset' && item.ref?.assetId === beforeAssetId)
+      const afterIdx = chainItems.findIndex(item => item.kind === 'asset' && item.ref?.assetId === nextId)
+      const beforeItem = beforeIdx >= 0 ? chainItems[beforeIdx] : null
       setCompare({
         beforeUrl: apiUrl(`wechat-studio/library/file?id=${beforeAssetId}`),
         afterUrl: apiUrl(`wechat-studio/library/file?id=${nextId}`),
         afterAssetId: nextId,
+        beforeVer: beforeIdx >= 0 ? `v${beforeIdx + 1}` : '原图',
+        beforeLabel: beforeItem?.origin ? (ORIGIN_LABELS[beforeItem.origin] || beforeItem.origin) : '原图',
+        afterVer: afterIdx >= 0 ? `v${afterIdx + 1}` : `v${chainItems.length + 1}`,
+        afterLabel: ORIGIN_LABELS[activeJob.kind] || '新版本',
         position: 50,
       })
       setStrokes([])
@@ -191,7 +235,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
       toast(activeJob.errors?.[0] || 'AI 编辑失败，请重试。', true)
       setActiveJobMeta(null)
     }
-  }, [activeJob, activeJobMeta, assetId])
+  }, [activeJob, activeJobMeta, assetId, chainItems])
 
   React.useEffect(() => {
     if (!restoredMask) {
@@ -295,7 +339,8 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        if (textDraft) setTextDraft(null)
+        if (applyPop) setApplyPop(null)
+        else if (textDraft) setTextDraft(null)
         else if (compare) setCompare(null)
         else if (state?.selectedId) dispatch({ type: 'select', id: null })
         else onClose()
@@ -308,7 +353,17 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [state?.selectedId, tab, textDraft, compare, confirmOpen, onClose])
+  }, [state?.selectedId, tab, textDraft, compare, applyPop, confirmOpen, onClose])
+
+  React.useEffect(() => {
+    if (!applyPop) return
+    const onPointerDown = event => {
+      if (popRef.current?.contains(event.target) || event.target.closest?.('[data-apply-trigger]')) return
+      setApplyPop(null)
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => window.removeEventListener('pointerdown', onPointerDown, true)
+  }, [applyPop])
 
   const toImage = (event, target) => {
     const rect = target.getBoundingClientRect()
@@ -507,6 +562,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     if (id === assetId && !compare) return
     const nextBaseId = item.baseAssetId || id
     setCompare(null)
+    setApplyPop(null)
     setStrokes([])
     setRestoredMask(null)
     setAssetId(id)
@@ -524,19 +580,61 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     setApplyingId(id)
     try {
       const done = await libraryPost('library/apply', { assetId: id })
-      if (done) toast('已应用到文章')
+      if (done) {
+        setApplyPop(null)
+        toast('已应用到文章')
+      }
     } finally {
       setApplyingId(null)
     }
   }
 
+  const openApplyPop = id => {
+    if (applyBlocked) {
+      onClose()
+      setState({ dialog: 'settings' })
+      return
+    }
+    if (!id) return
+    setApplyPop(prev => (prev?.assetId === id ? null : { assetId: id }))
+  }
+
+  const toggleCompare = () => {
+    if (compare) {
+      setCompare(null)
+      setApplyPop(null)
+      return
+    }
+    if (chainItems.length < 2) return
+    const currentIdx = chainItems.findIndex(item => item.kind === 'asset' && item.ref?.assetId === assetId)
+    const beforeIdx = 0
+    const afterIdx = currentIdx > 0 ? currentIdx : chainItems.length - 1
+    const beforeItem = chainItems[beforeIdx]
+    const afterItem = chainItems[afterIdx]
+    if (!beforeItem || !afterItem || beforeIdx === afterIdx) return
+    setApplyPop(null)
+    setCompare({
+      beforeUrl: apiUrl(beforeItem.url),
+      afterUrl: apiUrl(afterItem.url),
+      afterAssetId: afterItem.kind === 'asset' ? afterItem.ref.assetId : null,
+      beforeVer: `v${beforeIdx + 1}`,
+      beforeLabel: beforeItem.origin ? (ORIGIN_LABELS[beforeItem.origin] || beforeItem.origin) : '原图',
+      afterVer: `v${afterIdx + 1}`,
+      afterLabel: afterItem.origin ? (ORIGIN_LABELS[afterItem.origin] || afterItem.origin) : (KIND_LABELS[afterItem.kind] || '新版本'),
+      position: 50,
+    })
+  }
+
   const continueEditingCompare = async () => {
     if (!compare?.afterAssetId) return
     const nextId = compare.afterAssetId
+    const matched = chainItems.find(item => item.kind === 'asset' && item.ref?.assetId === nextId)
+    const nextBaseId = matched?.baseAssetId || nextId
     setCompare(null)
+    setApplyPop(null)
     setAssetId(nextId)
-    setBaseAssetId(nextId)
-    await loadAssetImage(nextId, [])
+    setBaseAssetId(nextBaseId)
+    await loadAssetImage(nextBaseId, matched?.annotations ?? [])
   }
 
   const discardCompare = async () => {
@@ -550,6 +648,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     const done = await libraryPost('library/delete', { assetId: compare.afterAssetId })
     if (done) {
       setCompare(null)
+      setApplyPop(null)
       toast('已丢弃这一版')
     }
   }
@@ -558,10 +657,38 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
   const kindLabel = KIND_LABELS[cardKind(card)] || '图片'
   const isDeveloping = Boolean(activeJob && activeJob.status === 'running')
   const hasMask = Boolean(strokes.length || restoredMask)
+  const currentItem = chainItems.find(item => item.kind === 'asset' && item.ref?.assetId === assetId) ?? null
+  const topApplyId = compare?.afterAssetId || (currentItem && currentItem.origin !== 'snapshot' ? assetId : null)
+  const applyPopData = React.useMemo(() => {
+    if (!applyPop?.assetId) return null
+    const targetIdx = chainItems.findIndex(item => item.kind === 'asset' && item.ref?.assetId === applyPop.assetId)
+    if (targetIdx < 0) return null
+    const targetItem = chainItems[targetIdx]
+    const liveIdx = liveAssetId ? chainItems.findIndex(item => item.kind === 'asset' && item.ref?.assetId === liveAssetId) : -1
+    const liveItem = liveIdx >= 0 ? chainItems[liveIdx] : liveLead
+    const heading = rootPrefix === 'cover'
+      ? '换掉这篇的头条封面？'
+      : rootPrefix === 'inline'
+        ? '换掉这篇的正文插图？'
+        : '换掉这篇的正文图片？'
+    const targetVer = `v${targetIdx + 1}`
+    const liveVer = liveIdx >= 0 ? `v${liveIdx + 1}` : '原图'
+    const targetLabel = targetItem.origin ? (ORIGIN_LABELS[targetItem.origin] || targetItem.origin) : '新版本'
+    return {
+      assetId: applyPop.assetId,
+      heading,
+      articleTitle: card.articleTitle || '这篇文章',
+      liveUrl: apiUrl(liveItem.url),
+      liveVer,
+      targetUrl: apiUrl(targetItem.url),
+      targetVer,
+      targetLabel,
+    }
+  }, [applyPop, chainItems, card, rootPrefix])
 
   return (
     <div ref={rootRef} tabIndex={-1} className="ws-canvas" role="dialog" aria-modal="true" aria-label="画布精修">
-      <header className="ws-canvas-top">
+      <header className="ws-canvas-top" data-window-drag="">
         <div className="ws-canvas-left">
           <button type="button" className="ws-canvas-back" onClick={onClose}>← 图库</button>
           <div className="ws-canvas-title">
@@ -577,7 +704,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
               role="tab"
               aria-selected={tab === id}
               className={tab === id ? 'is-on' : ''}
-              onClick={() => { setTab(id); setCompare(null) }}
+              onClick={() => { setTab(id); setCompare(null); setApplyPop(null) }}
             >
               {label}
             </button>
@@ -589,15 +716,64 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
               <button type="button" className="ws-canvas-ico" title="撤销（⌘Z）" disabled={!state?.past.length} onClick={() => dispatch({ type: 'undo' })}>↶</button>
               <button type="button" className="ws-canvas-ico" title="重做（⇧⌘Z）" disabled={!state?.future.length} onClick={() => dispatch({ type: 'redo' })}>↷</button>
               <span className="ws-canvas-vsep" aria-hidden="true" />
-              <button type="button" className="ws-lib-btn is-dark" disabled={!state?.layers.length || saving} onClick={saveAnnotations}>
-                {saving ? '保存中…' : '保存为新版本'}
-              </button>
             </>
           ) : null}
-          {compare ? (
-            <button type="button" className="ws-lib-btn is-line" onClick={() => setCompare(null)}>退出对比</button>
+          {chainItems.length >= 2 ? (
+            <button
+              type="button"
+              className={`ws-lib-btn is-line${compare ? ' is-on' : ''}`}
+              aria-pressed={Boolean(compare)}
+              disabled={isDeveloping || submittingEdit}
+              onClick={toggleCompare}
+            >
+              对比
+            </button>
+          ) : null}
+          {tab === 'annotate' && !compare ? (
+            <button type="button" className={canApplyChain ? 'ws-lib-btn is-line' : 'ws-lib-btn is-dark'} disabled={!state?.layers.length || saving} onClick={saveAnnotations}>
+              {saving ? '保存中…' : '存为新版本'}
+            </button>
+          ) : null}
+          {canApplyChain ? (
+            applyBlocked ? (
+              <button type="button" className="ws-lib-btn is-line" onClick={() => { onClose(); setState({ dialog: 'settings' }) }}>需先配图床</button>
+            ) : (
+              <button
+                type="button"
+                data-apply-trigger=""
+                className="ws-lib-btn is-dark"
+                disabled={!topApplyId || Boolean(applyingId) || isDeveloping}
+                title={topApplyId ? '应用到文章' : '当前是原图，保存或生成新版本后可应用'}
+                onClick={() => openApplyPop(topApplyId)}
+              >
+                {applyingId ? '应用中…' : '用到文章'}
+              </button>
+            )
           ) : null}
         </div>
+        {applyPopData ? (
+          <div ref={popRef} className="ws-canvas-pop" role="dialog" aria-label="确认用到文章">
+            <h4>{applyPopData.heading}</h4>
+            <p>《{applyPopData.articleTitle}》会改用 {applyPopData.targetVer}。{applyPopData.liveVer} 留在版本链里，想换回来点一下就行。</p>
+            <div className="ws-canvas-pop-swap">
+              <figure>
+                <img src={applyPopData.liveUrl} alt={applyPopData.liveVer} />
+                <figcaption>{applyPopData.liveVer} · 现在</figcaption>
+              </figure>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+              <figure>
+                <img src={applyPopData.targetUrl} alt={applyPopData.targetVer} />
+                <figcaption>{applyPopData.targetVer} · {applyPopData.targetLabel}</figcaption>
+              </figure>
+            </div>
+            <div className="ws-canvas-pop-actions">
+              <button type="button" className="ws-lib-btn is-line" onClick={() => setApplyPop(null)}>再想想</button>
+              <button type="button" className="ws-lib-btn is-dark" disabled={Boolean(applyingId)} onClick={() => applyVersion(applyPopData.assetId)}>
+                {applyingId === applyPopData.assetId ? '应用中…' : '换上'}
+              </button>
+            </div>
+          </div>
+        ) : null}
       </header>
 
       <aside className="ws-canvas-tools" aria-label="画布工具">
@@ -667,6 +843,11 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
             <div
               ref={compareBoardRef}
               className="ws-canvas-board ws-canvas-compare"
+              onPointerDown={event => {
+                event.currentTarget.setPointerCapture(event.pointerId)
+                compareDrag.current = true
+                updateComparePos(event.clientX)
+              }}
               onPointerMove={event => { if (compareDrag.current) updateComparePos(event.clientX) }}
               onPointerUp={() => { compareDrag.current = false }}
               onPointerCancel={() => { compareDrag.current = false }}
@@ -688,29 +869,36 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={compare.position}
-                onPointerDown={event => {
-                  event.currentTarget.setPointerCapture(event.pointerId)
-                  compareDrag.current = true
-                  updateComparePos(event.clientX)
-                }}
               >
                 <span aria-hidden="true">↔</span>
               </div>
-              <span className="ws-canvas-compare-tag is-left">原图</span>
-              <span className="ws-canvas-compare-tag is-right">新版本</span>
+              <span className="ws-canvas-compare-tag is-left">
+                <em>{compare.beforeVer || '原图'}</em>{compare.beforeLabel ? ` ${compare.beforeLabel}` : ''}
+              </span>
+              <span className="ws-canvas-compare-tag is-right">
+                <em>{compare.afterVer || '新版本'}</em>{compare.afterLabel ? ` ${compare.afterLabel}` : ''}
+              </span>
+            </div>
+            <div className="ws-canvas-cap">
+              <span>拖动中线看前后差别 · 键盘 ← → 也行</span>
+              <span>{compare.beforeVer || 'v1'} ⟷ {compare.afterVer || 'v2'}</span>
             </div>
             <div className="ws-canvas-compare-bar">
-              {canApplyChain ? (
+              {canApplyChain && compare.afterAssetId ? (
                 applyBlocked ? (
                   <button type="button" className="ws-lib-btn is-line" onClick={() => { onClose(); setState({ dialog: 'settings' }) }}>需先配图床</button>
                 ) : (
-                  <button type="button" className="ws-lib-btn is-dark" disabled={Boolean(applyingId)} onClick={() => applyVersion(compare.afterAssetId)}>
+                  <button type="button" data-apply-trigger="" className="ws-lib-btn is-dark" disabled={Boolean(applyingId)} onClick={() => openApplyPop(compare.afterAssetId)}>
                     {applyingId === compare.afterAssetId ? '应用中…' : '用到文章'}
                   </button>
                 )
               ) : null}
-              <button type="button" className="ws-lib-btn is-line" onClick={continueEditingCompare}>继续改这一版</button>
-              <button type="button" className="ws-lib-btn is-line" onClick={discardCompare}>丢弃这一版</button>
+              {compare.afterAssetId ? (
+                <>
+                  <button type="button" className="ws-lib-btn is-line" onClick={continueEditingCompare}>继续改这一版</button>
+                  <button type="button" className="ws-lib-btn is-line" onClick={discardCompare}>丢弃这一版</button>
+                </>
+              ) : null}
             </div>
           </div>
         ) : (
@@ -828,13 +1016,14 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
           {chainItems.map((item, index) => {
             const isAsset = item.kind === 'asset'
             const isCurrent = isAsset && item.ref.assetId === assetId
+            const isLive = isAsset ? (item.ref.assetId === liveAssetId) : Boolean(item.inUse)
             return (
               <li key={item.key} className={`ws-canvas-ver${isCurrent ? ' is-on' : ''}`}>
                 <button type="button" className="ws-canvas-ver-pick" disabled={!isAsset || isDeveloping || submittingEdit} onClick={() => switchVersion(item)}>
                   <img src={apiUrl(item.url)} alt="" loading="lazy" />
                   <div className="ws-canvas-ver-meta">
                     <b>v{index + 1} · {item.origin ? (ORIGIN_LABELS[item.origin] || item.origin) : KIND_LABELS[item.kind]}</b>
-                    <span>{item.inUse ? '文章在用' : isCurrent ? '当前画布' : '点击切换'}</span>
+                    <span>{isLive ? (isCurrent ? '文章在用 · 当前画布' : '文章在用') : isCurrent ? '当前画布' : isAsset ? '点击切换' : '历史记录'}</span>
                   </div>
                 </button>
                 {canApplyChain && isAsset && item.origin !== 'snapshot' ? (
@@ -850,9 +1039,10 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
                   ) : (
                     <button
                       type="button"
+                      data-apply-trigger=""
                       className="ws-lib-ulink ws-canvas-apply"
                       disabled={Boolean(applyingId)}
-                      onClick={() => applyVersion(item.ref.assetId)}
+                      onClick={() => openApplyPop(item.ref.assetId)}
                     >
                       {applyingId === item.ref.assetId ? '应用中…' : '用到文章'}
                     </button>
