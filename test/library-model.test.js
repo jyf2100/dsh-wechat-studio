@@ -1,0 +1,62 @@
+// test/library-model.test.js
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { buildLibrarySections, cardKind, groupByChain, matchesQuery } from '../client/library-model.js'
+
+const cover = (id, inUse, createdAt, articleId = 'a1') => ({
+  key: `cover:${articleId}:${id}`, chainKey: `cover:${articleId}:${id}`, kind: 'cover', inUse, createdAt,
+  articleId, articleTitle: '剪辑提示词', articleUpdatedAt: '2026-12-05', prompt: 'dark poster', title: '', anchorText: '',
+})
+const items = [
+  cover('c1', false, '2026-11-01'),
+  cover('c2', true, '2026-11-02'),
+  cover('c3', false, '2026-11-03'),
+  { key: 'inline:a1:d1', chainKey: 'inline:a1:d1', kind: 'inline', inUse: true, createdAt: '2026-11-04', articleId: 'a1', articleTitle: '剪辑提示词', articleUpdatedAt: '2026-12-05', prompt: '', title: '我只给三样', anchorText: '第一段' },
+  { key: 'asset:v2', chainKey: 'cover:a1:c2', kind: 'asset', origin: 'refine', inUse: false, createdAt: '2026-12-01', articleId: 'a1', articleTitle: '剪辑提示词', articleUpdatedAt: '', prompt: '', title: '', anchorText: '' },
+  { key: 'asset:free', chainKey: 'asset:free', kind: 'asset', origin: 'generate', inUse: false, createdAt: '2026-12-03', articleId: null, articleTitle: '', articleUpdatedAt: '', prompt: '一只鲸鱼在宣纸上', title: '', anchorText: '' },
+  { key: 'body:a2:b1:0', chainKey: 'body:a2:b1:0', kind: 'body', inUse: true, createdAt: '', articleId: 'a2', articleTitle: 'Agent 翻邮箱', articleUpdatedAt: '2026-12-06', prompt: '', title: '截图', anchorText: '截图' },
+]
+
+test('groupByChain 折叠版本链，代表图优先取在用', () => {
+  const cards = groupByChain(items)
+  const c2 = cards.find(card => card.chainKey === 'cover:a1:c2')
+  assert.equal(c2.versions.length, 2)
+  assert.equal(c2.lead.key, 'cover:a1:c2')
+  assert.equal(c2.versionLabel, 'v2')
+})
+
+test('cardKind 让精修版跟随链根类型', () => {
+  const cards = groupByChain(items)
+  assert.equal(cardKind(cards.find(card => card.chainKey === 'cover:a1:c2')), 'cover')
+  assert.equal(cardKind(cards.find(card => card.chainKey === 'asset:free')), 'asset')
+})
+
+test('matchesQuery 搜标题、提示词、锚点', () => {
+  const [free] = groupByChain(items).filter(card => card.chainKey === 'asset:free')
+  assert.equal(matchesQuery(free, '鲸鱼'), true)
+  assert.equal(matchesQuery(free, 'DARK'), false)
+})
+
+test('按文章分组：素材区最前，封面历史默认收起', () => {
+  const sections = buildLibrarySections(items, { kind: 'all', query: '', layout: 'article', historyOpen: new Set() })
+  assert.equal(sections[0].id, 'assets')
+  assert.deepEqual(sections.map(section => section.id), ['assets', 'a2', 'a1'])
+  const a1 = sections.find(section => section.id === 'a1')
+  assert.deepEqual(a1.cards.map(card => card.chainKey), ['cover:a1:c2', 'inline:a1:d1'])
+  assert.equal(a1.hiddenCovers, 2)
+})
+
+test('展开历史后显示全部封面', () => {
+  const sections = buildLibrarySections(items, { kind: 'all', query: '', layout: 'article', historyOpen: new Set(['a1']) })
+  assert.equal(sections.find(section => section.id === 'a1').cards.length, 4)
+})
+
+test('类型筛选与平铺', () => {
+  const covers = buildLibrarySections(items, { kind: 'cover', query: '', layout: 'flat', historyOpen: new Set() })
+  assert.equal(covers.length, 1)
+  assert.deepEqual(covers[0].cards.map(card => card.chainKey), ['cover:a1:c2', 'cover:a1:c3', 'cover:a1:c1'])
+})
+
+test('没有结果时返回空数组', () => {
+  assert.deepEqual(buildLibrarySections(items, { kind: 'all', query: '不存在', layout: 'article', historyOpen: new Set() }), [])
+})

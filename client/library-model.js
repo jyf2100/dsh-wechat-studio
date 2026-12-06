@@ -1,0 +1,77 @@
+// client/library-model.js
+// 图库页的纯逻辑：版本链折叠、类型筛选、搜索、分组。无 DOM 依赖，可在 node:test 里直接测。
+export const LIBRARY_FILTERS = [
+  { id: 'all', label: '全部' },
+  { id: 'cover', label: '封面' },
+  { id: 'inline', label: '插图' },
+  { id: 'body', label: '正文图' },
+  { id: 'asset', label: '素材' },
+]
+export const KIND_LABELS = { cover: '封面', inline: '插图', body: '正文图', asset: '素材' }
+
+const byTime = (a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))
+
+export function groupByChain(items) {
+  const chains = new Map()
+  for (const item of items ?? []) {
+    const list = chains.get(item.chainKey) ?? []
+    list.push(item)
+    chains.set(item.chainKey, list)
+  }
+  return [...chains.entries()].map(([chainKey, list]) => {
+    const versions = [...list].sort(byTime)
+    const lead = versions.find(item => item.inUse) ?? versions[versions.length - 1]
+    const root = versions.find(item => item.key === chainKey) ?? versions[0]
+    return {
+      chainKey, lead, root, versions,
+      versionLabel: versions.length > 1 ? `v${versions.length}` : '',
+      articleId: versions.find(item => item.articleId)?.articleId ?? null,
+      articleTitle: versions.find(item => item.articleTitle)?.articleTitle ?? '',
+      articleUpdatedAt: versions.reduce((max, item) => (String(item.articleUpdatedAt) > max ? String(item.articleUpdatedAt) : max), ''),
+      inUse: versions.some(item => item.inUse),
+    }
+  })
+}
+
+export function cardKind(card) {
+  const prefix = String(card.chainKey).split(':')[0]
+  return ['cover', 'inline', 'body'].includes(prefix) ? prefix : 'asset'
+}
+
+export function matchesQuery(card, query) {
+  const q = String(query ?? '').trim().toLowerCase()
+  if (!q) return true
+  return card.versions.some(item => [item.articleTitle, item.prompt, item.title, item.anchorText]
+    .some(value => String(value ?? '').toLowerCase().includes(q)))
+}
+
+export function buildLibrarySections(items, { kind = 'all', query = '', layout = 'article', historyOpen = new Set() } = {}) {
+  const cards = groupByChain(items)
+    .filter(card => kind === 'all' || cardKind(card) === kind)
+    .filter(card => matchesQuery(card, query))
+  if (!cards.length) return []
+  const latestAt = card => String(card.versions[card.versions.length - 1]?.createdAt ?? card.lead.createdAt ?? '')
+  const newestFirst = (a, b) => latestAt(b).localeCompare(latestAt(a))
+  if (layout === 'flat') return [{ id: 'flat', title: '', cards: [...cards].sort(newestFirst), hiddenCovers: 0 }]
+  const sections = []
+  const free = cards.filter(card => !card.articleId).sort(newestFirst)
+  if (free.length) sections.push({ id: 'assets', title: '素材区', cards: free, hiddenCovers: 0 })
+  const byArticle = new Map()
+  for (const card of cards.filter(item => item.articleId)) {
+    const list = byArticle.get(card.articleId) ?? []
+    list.push(card)
+    byArticle.set(card.articleId, list)
+  }
+  const order = { cover: 0, inline: 1, body: 2, asset: 3 }
+  const articleSections = [...byArticle.entries()].map(([id, list]) => {
+    const sorted = [...list].sort((a, b) => order[cardKind(a)] - order[cardKind(b)] || Number(b.inUse) - Number(a.inUse) || newestFirst(a, b))
+    const open = historyOpen.has(id) || kind === 'cover'
+    const visible = open ? sorted : sorted.filter(card => cardKind(card) !== 'cover' || card.inUse)
+    return {
+      id, title: list[0].articleTitle, cards: visible,
+      hiddenCovers: open ? 0 : sorted.length - visible.length,
+      updatedAt: list.reduce((max, card) => (card.articleUpdatedAt > max ? card.articleUpdatedAt : max), ''),
+    }
+  }).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  return [...sections, ...articleSections]
+}
