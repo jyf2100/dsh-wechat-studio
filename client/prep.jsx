@@ -279,16 +279,143 @@ function copyTextForSourceNote(note) {
   return (note.text || note.link?.url || '').trim()
 }
 
-export function SourceBagCard({ article, cloudinaryReady }) {
+function padLedgerIndex(index) {
+  return String(index + 1).padStart(2, '0')
+}
+
+function parseSellingPointClauses(rawText) {
+  const formatted = formatSellingPoints(rawText || '').trim()
+  if (!formatted) return []
+  const parts = (/\n\s*\n/.test(formatted) ? formatted.split(/\n\s*\n+/) : formatted.split(/\n+/))
+    .map(part => part.trim())
+    .filter(Boolean)
+  return parts.map(raw => {
+    const match = /^([^：:\n]{2,44})[：:]\s*([\s\S]+)$/.exec(raw)
+    if (match && !/^https?$/i.test(match[1].trim())) {
+      return { lead: match[1].trim(), body: match[2].trim(), raw }
+    }
+    return { lead: '', body: raw, raw }
+  })
+}
+
+function formatCompactUrl(href) {
+  try {
+    const parsed = new URL(href)
+    const host = parsed.host.replace(/^www\./i, '')
+    const path = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '')
+    return `${host}${path}${parsed.search}`
+  } catch {
+    return href
+  }
+}
+
+function parseMustIncludeEntry(entry) {
+  const text = String(entry ?? '').trim()
+  const urlMatch = /(https?:\/\/[^\s)）\]】"'<>]+)/i.exec(text)
+  if (urlMatch) {
+    const rawUrl = urlMatch[1].replace(/[.,;!?，。；！？]+$/, '')
+    const href = safeExternalHref(rawUrl)
+    if (href) {
+      const before = text.slice(0, urlMatch.index).replace(/[：:\-\s]+$/, '').trim()
+      const after = text.slice(urlMatch.index + rawUrl.length).replace(/^[，,。；;\s]+/, '').trim()
+      return {
+        label: before,
+        body: after,
+        href,
+        displayUrl: formatCompactUrl(href),
+        copyValue: after ? text : href,
+        isUrlOnly: !after,
+      }
+    }
+  }
+  const colonMatch = /^([^：:\n]{2,26})[：:]\s*([\s\S]+)$/.exec(text)
+  if (colonMatch) {
+    return {
+      label: colonMatch[1].trim(),
+      body: colonMatch[2].trim(),
+      href: '',
+      displayUrl: '',
+      copyValue: text,
+      isUrlOnly: false,
+    }
+  }
+  return {
+    label: '',
+    body: text,
+    href: '',
+    displayUrl: '',
+    copyValue: text,
+    isUrlOnly: false,
+  }
+}
+
+const TABOO_LEAD_RE = /^(不可宣称|不可将|不可称|不可使用|不可出现|不可提及|不可写|不可|不得宣称|不得将|不得称|不得|禁止使用|禁止出现|禁止|严禁|切勿|避免将|避免混淆|避免脱离|避免使用|避免提及|避免|不要|请勿|慎用|忌)/
+
+function splitTabooLead(entry) {
+  const text = String(entry ?? '').trim()
+  const match = TABOO_LEAD_RE.exec(text)
+  if (!match || match[0].length >= text.length) return { verb: '', rest: text }
+  return { verb: match[0], rest: text.slice(match[0].length) }
+}
+
+function extractSponsoredPreflight(article) {
+  const hasTabooCheck = Boolean(article?.preflight)
+  const hasLiveCheck = Boolean(article?.preflight && (article?.blocks?.length ?? 0) > 0)
+  const missingMust = new Set()
+  const hitTaboo = new Map()
+  if (!hasTabooCheck) return { hasLiveCheck, hasTabooCheck, missingMust, hitTaboo }
+
+  for (const item of article.preflight.items ?? []) {
+    if (item.id === 'sponsored-must-include' && hasLiveCheck) {
+      for (const m of item.matches ?? []) {
+        const key = String(m ?? '').trim().toLowerCase()
+        if (key) missingMust.add(key)
+      }
+    } else if (item.id === 'sponsored-taboo') {
+      for (const m of item.matches ?? []) {
+        const key = String(m ?? '').trim().toLowerCase()
+        if (!key) continue
+        const entry = hitTaboo.get(key) ?? { titleHit: false, blocks: new Set() }
+        if (item.blockNumber != null) entry.blocks.add(item.blockNumber)
+        else entry.titleHit = true
+        hitTaboo.set(key, entry)
+      }
+    }
+  }
+  return { hasLiveCheck, hasTabooCheck, missingMust, hitTaboo }
+}
+
+function formatTabooHitLabel(hitInfo) {
+  if (!hitInfo) return ''
+  const blockNums = [...hitInfo.blocks].sort((a, b) => a - b)
+  const shown = blockNums.slice(0, 3).join('、')
+  const blockPart = blockNums.length
+    ? (blockNums.length > 3 ? `第 ${shown} 等 ${blockNums.length} 段` : `第 ${shown} 段`)
+    : ''
+  if (hitInfo.titleHit && blockPart) return `标题与${blockPart}命中`
+  if (hitInfo.titleHit) return '标题命中'
+  if (blockPart) return `${blockPart}命中`
+  return ''
+}
+
+export function SourceBagCard({ article, cloudinaryReady, unsavedCount = 0 }) {
   const sourceBag = article?.sourceBag
   const pending = useStudio(s => s.pending)
   const [expanded, setExpanded] = React.useState(() => (article?.blocks?.length ?? 0) === 0)
+  const [activeTab, setActiveTab] = React.useState(null)
+  const [copiedKey, setCopiedKey] = React.useState(null)
   const [insertingId, setInsertingId] = React.useState(null)
   const [lightbox, setLightbox] = React.useState(null)
+  const copyTimerRef = React.useRef(null)
 
   React.useEffect(() => {
     setExpanded((article?.blocks?.length ?? 0) === 0)
+    setActiveTab(null)
   }, [article?.id])
+
+  React.useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+  }, [])
 
   if (!sourceBag) return null
 
@@ -297,13 +424,58 @@ export function SourceBagCard({ article, cloudinaryReady }) {
   const notes = Array.isArray(sourceBag.notes) ? sourceBag.notes : []
   const mustInclude = Array.isArray(brief?.mustInclude) ? brief.mustInclude.filter(Boolean) : []
   const taboo = Array.isArray(brief?.taboo) ? brief.taboo.filter(Boolean) : []
-  const hasBriefDetails = Boolean(brief?.partner || brief?.sellingPoints || mustInclude.length || taboo.length)
+  const sellingClauses = brief?.sellingPoints ? parseSellingPointClauses(brief.sellingPoints) : []
+  const hasBriefDetails = Boolean(brief?.partner || sellingClauses.length || mustInclude.length || taboo.length)
   const busy = Boolean(article.job || pending || insertingId)
+  const { hasLiveCheck, hasTabooCheck, missingMust, hitTaboo } = extractSponsoredPreflight(article)
+  const stalePreflight = (hasLiveCheck || hasTabooCheck) && unsavedCount > 0
 
-  const summaryParts = []
-  if (isSponsored && mustInclude.length) summaryParts.push(`必带 ${mustInclude.length}`)
-  if (isSponsored && taboo.length) summaryParts.push(`忌 ${taboo.length}`)
-  if (sourceBag.exists || notes.length > 0) summaryParts.push(`${notes.length} 条想法`)
+  const matchedMustCount = hasLiveCheck
+    ? mustInclude.filter(item => !missingMust.has(String(item).trim().toLowerCase())).length
+    : 0
+  const hitTabooCount = hasTabooCheck
+    ? taboo.filter(item => {
+      const hit = hitTaboo.get(String(item).trim().toLowerCase())
+      return Boolean(hit && (hit.titleHit || hit.blocks.size > 0))
+    }).length
+    : 0
+
+  const tabs = []
+  if (isSponsored) {
+    if (sellingClauses.length) {
+      tabs.push({ id: 'selling', label: '卖点', count: sellingClauses.length > 1 ? String(sellingClauses.length) : '' })
+    }
+    if (mustInclude.length) {
+      tabs.push({
+        id: 'must',
+        label: '必带',
+        count: hasLiveCheck ? `${matchedMustCount}/${mustInclude.length}` : String(mustInclude.length),
+        complete: hasLiveCheck && !stalePreflight && matchedMustCount === mustInclude.length,
+      })
+    }
+    if (taboo.length) {
+      tabs.push({
+        id: 'taboo',
+        label: '红线',
+        count: String(taboo.length),
+        alert: hitTabooCount > 0,
+      })
+    }
+    if (sourceBag.exists || notes.length > 0) {
+      tabs.push({ id: 'notes', label: '想法', count: String(notes.length) })
+    }
+  }
+
+  const resolvedTab = tabs.some(t => t.id === activeTab) ? activeTab : (tabs[0]?.id ?? 'notes')
+
+  const flashCopy = async (key, text, message) => {
+    if (!text) return
+    const ok = await copyText(text, message)
+    if (!ok) return
+    setCopiedKey(key)
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopiedKey(null), 1500)
+  }
 
   const handleInsertNote = async note => {
     if (busy) return
@@ -321,174 +493,299 @@ export function SourceBagCard({ article, cloudinaryReady }) {
     }
   }
 
+  const renderNotesPanel = () => {
+    if (!sourceBag.exists && notes.length === 0) {
+      return <p className="ws-sb-empty">原选题袋记录已不在备稿中。</p>
+    }
+    if (notes.length === 0) {
+      return <p className="ws-sb-empty">这个选题袋还没有保存备料想法。</p>
+    }
+    return (
+      <div className="ws-sb-note-list">
+        {notes.map(note => {
+          const isImage = note.kind === 'image' && Boolean(note.image)
+          const imgSrc = isImage ? prepAssetUrl(note.image) : ''
+          const linkHref = note.kind === 'link' ? safeExternalHref(note.link?.url) : ''
+          const copyPayload = copyTextForSourceNote(note)
+          const insertingThis = insertingId === note.id
+          const needsFallbackHint = isImage && !cloudinaryReady && !note.image?.cloudinaryUrl
+          return (
+            <article key={note.id} className={`ws-sb-note${note.included === false ? ' is-excluded' : ''}`}>
+              {(note.pinned || note.included === false) ? (
+                <div className="ws-sb-note-badges">
+                  {note.pinned ? <span className="ws-sb-pin">★ 核心</span> : null}
+                  {note.included === false ? <span className="ws-sb-excluded">未纳入初稿</span> : null}
+                </div>
+              ) : null}
+              {isImage && imgSrc ? (
+                <button
+                  type="button"
+                  className="ws-sb-thumb"
+                  title="点击放大查看截图"
+                  onClick={() => setLightbox({ src: imgSrc, alt: note.text || note.image?.name || '截图' })}
+                >
+                  <img src={imgSrc} alt={note.text || note.image?.name || '备稿截图'} loading="lazy" />
+                </button>
+              ) : null}
+              {note.text ? (
+                <p className="ws-sb-note-text">{note.text}</p>
+              ) : isImage ? (
+                <p className="ws-sb-note-text ws-muted">{note.image?.name || '截图素材'}</p>
+              ) : null}
+              {linkHref ? (
+                <a
+                  className="ws-sb-link"
+                  href={linkHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={linkHref}
+                >
+                  <PrepIcon name="link" size={12} />
+                  <span>{note.link?.host || formatCompactUrl(linkHref)}</span>
+                </a>
+              ) : null}
+              <div className="ws-sb-note-actions">
+                <button
+                  type="button"
+                  className="ws-sb-action"
+                  disabled={!copyPayload}
+                  onClick={() => void flashCopy(`note-${note.id}`, copyPayload, '已复制想法')}
+                >
+                  {copiedKey === `note-${note.id}` ? '已复制 ✓' : '复制'}
+                </button>
+                <button
+                  type="button"
+                  className="ws-sb-action is-accent"
+                  disabled={busy}
+                  title={needsFallbackHint ? '未配置图床，将插入 [截图：...] 占位' : '追加到当前文章正文末尾'}
+                  onClick={() => void handleInsertNote(note)}
+                >
+                  {insertingThis ? '正在插入…' : '插入文末'}
+                </button>
+              </div>
+            </article>
+          )
+        })}
+      </div>
+    )
+  }
+
   return (
     <section
-      className={`ws-source-bag-card${isSponsored ? ' is-sponsored' : ''}${expanded ? ' is-open' : ''}`}
+      className={`ws-source-bag-card ws-sb${isSponsored ? ' is-sponsored' : ''}${expanded ? ' is-open' : ''}${stalePreflight ? ' is-stale' : ''}`}
       aria-label="原备料袋参照"
     >
-      <div className="ws-source-bag-top">
-        {isSponsored ? (
-          <span className="ws-prep-stamp is-compact">
-            商单{brief?.partner ? ` · ${brief.partner}` : ''}
-          </span>
-        ) : (
-          <span className="ws-prep-topic-tag">原备料袋</span>
-        )}
+      <div className="ws-sb-eyebrow">
+        <div className="ws-sb-eyebrow-left">
+          {isSponsored ? (
+            <>
+              <span className="ws-sb-seal">商单</span>
+              <span className="ws-sb-kicker">{sourceBag.exists ? '甲方要点笺' : '副本快照'}</span>
+            </>
+          ) : (
+            <span className="ws-sb-kicker">备稿选题</span>
+          )}
+        </div>
         {sourceBag.exists && sourceBag.id ? (
           <button
             type="button"
-            className="ws-link ws-source-bag-jump"
+            className="ws-sb-jump"
             onClick={() => openPrepBag(sourceBag.id)}
           >
-            去备稿修改要点 →
+            <span>{isSponsored ? '改要点' : '去备稿'}</span>
+            <PrepIcon name="out" size={11} />
           </button>
-        ) : isSponsored ? (
-          <span className="ws-source-bag-snapshot">副本快照</span>
         ) : null}
       </div>
 
       <button
         type="button"
-        className="ws-source-bag-toggle"
+        className="ws-sb-toggle"
         aria-expanded={expanded}
         onClick={() => setExpanded(v => !v)}
       >
-        <div className="ws-source-bag-heading">
-          <strong className="ws-source-bag-title">{sourceBag.title || '原备料袋'}</strong>
-          {summaryParts.length ? (
-            <span className="ws-source-bag-meta">{summaryParts.join(' · ')}</span>
+        <div className="ws-sb-heading">
+          <strong className="ws-sb-title">{sourceBag.title || '原备料袋'}</strong>
+          {isSponsored && brief?.partner ? (
+            <span className="ws-sb-partner">{brief.partner}</span>
+          ) : null}
+          {!expanded ? (
+            <div className="ws-sb-telemetry">
+              {isSponsored && mustInclude.length ? (
+                <span className={hasLiveCheck && !stalePreflight && matchedMustCount === mustInclude.length ? 'is-ok' : undefined}>
+                  必带 {hasLiveCheck ? `${matchedMustCount}/${mustInclude.length}` : mustInclude.length}
+                </span>
+              ) : null}
+              {isSponsored && taboo.length ? (
+                <span className={hitTabooCount > 0 ? 'is-alert' : undefined}>
+                  红线 {taboo.length}{hitTabooCount > 0 ? ` · 命中 ${hitTabooCount}` : ''}
+                </span>
+              ) : null}
+              {isSponsored && stalePreflight && (mustInclude.length > 0 || taboo.length > 0) ? (
+                <span className="is-stale">有未保存 · 待更新</span>
+              ) : null}
+              {(sourceBag.exists || notes.length > 0) ? (
+                <span>{notes.length} 条想法</span>
+              ) : null}
+            </div>
           ) : null}
         </div>
-        <span className="ws-source-bag-chevron" aria-hidden="true">
+        <span className="ws-sb-chev" aria-hidden="true">
           <PrepIcon name="down" size={14} />
         </span>
       </button>
 
       {expanded ? (
-        <div className="ws-source-bag-body">
-          {isSponsored ? (
-            hasBriefDetails ? (
-              <div className="ws-source-bag-brief">
-                {brief?.partner ? (
-                  <div className="ws-source-bag-field">
-                    <span>合作方</span>
-                    <strong>{brief.partner}</strong>
-                  </div>
-                ) : null}
-                {brief?.sellingPoints ? (
-                  <div className="ws-source-bag-field">
-                    <span>核心卖点</span>
-                    <p>{formatSellingPoints(brief.sellingPoints)}</p>
-                  </div>
-                ) : null}
-                {mustInclude.length ? (
-                  <div className="ws-source-bag-field">
-                    <span>必带信息</span>
-                    <div className="ws-prep-pill-list">
-                      {mustInclude.map((item, idx) => (
-                        <span key={`${item}-${idx}`} className="ws-prep-brief-pill">{item}</span>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-                {taboo.length ? (
-                  <div className="ws-source-bag-field">
-                    <span>禁忌红线</span>
-                    <div className="ws-prep-pill-list">
-                      {taboo.map((item, idx) => (
-                        <span key={`${item}-${idx}`} className="ws-prep-brief-pill is-taboo">{item}</span>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <p className="ws-muted ws-small">
-                {sourceBag.exists ? '尚未填写甲方要点，可点右上角前往备稿补充。' : '暂无商单要点记录。'}
-              </p>
-            )
+        <div className="ws-sb-body">
+          {isSponsored && !hasBriefDetails ? (
+            <p className="ws-sb-empty">
+              {sourceBag.exists ? '尚未填写甲方要点，可点右上角前往备稿补充。' : '暂无商单要点记录。'}
+            </p>
           ) : null}
 
-          {sourceBag.exists || notes.length > 0 ? (
-            <div className="ws-source-bag-notes">
-              <div className="ws-source-bag-notes-head">
-                <span>备料想法</span>
-                <small>{notes.length} 条</small>
-              </div>
-              {notes.length > 0 ? (
-                <div className="ws-source-bag-note-list">
-                  {notes.map(note => {
-                    const isImage = note.kind === 'image' && Boolean(note.image)
-                    const imgSrc = isImage ? prepAssetUrl(note.image) : ''
-                    const linkHref = note.kind === 'link' ? safeExternalHref(note.link?.url) : ''
-                    const copyPayload = copyTextForSourceNote(note)
-                    const insertingThis = insertingId === note.id
-                    const needsFallbackHint = isImage && !cloudinaryReady && !note.image?.cloudinaryUrl
+          {isSponsored && tabs.length > 1 ? (
+            <div className="ws-sb-tabs" role="tablist" aria-label="甲方要点分类">
+              {tabs.map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={resolvedTab === tab.id}
+                  className={`ws-sb-tab${resolvedTab === tab.id ? ' is-on' : ''}${tab.alert ? ' is-alert' : ''}${tab.complete ? ' is-complete' : ''}`}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  <span>{tab.label}</span>
+                  {tab.count ? <em className="ws-sb-tab-num">{tab.count}</em> : null}
+                  {tab.alert ? <i className="ws-sb-tab-dot" aria-label="正文命中禁忌红线" /> : null}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="ws-sb-panel ws-view-enter" key={isSponsored ? resolvedTab : 'topic-notes'}>
+            {isSponsored && resolvedTab === 'selling' ? (
+              <ol className="ws-sb-clauses">
+                {sellingClauses.map((clause, idx) => {
+                  const key = `sell-${idx}`
+                  const isCopied = copiedKey === key
+                  return (
+                    <li key={key} className="ws-sb-clause">
+                      <span className="ws-sb-idx" aria-hidden="true">{padLedgerIndex(idx)}</span>
+                      <div className="ws-sb-clause-body">
+                        {clause.lead ? <strong className="ws-sb-clause-lead">{clause.lead}</strong> : null}
+                        <p className="ws-sb-clause-text">{clause.body}</p>
+                      </div>
+                      <button
+                        type="button"
+                        className={`ws-sb-copy-btn${isCopied ? ' is-copied' : ''}`}
+                        aria-label="复制这条卖点"
+                        title="复制这条卖点"
+                        onClick={() => void flashCopy(key, clause.raw, '已复制卖点')}
+                      >
+                        <PrepIcon name={isCopied ? 'check' : 'copy'} size={12} />
+                      </button>
+                    </li>
+                  )
+                })}
+              </ol>
+            ) : null}
+
+            {isSponsored && resolvedTab === 'must' ? (
+              <>
+                {stalePreflight ? (
+                  <p className="ws-sb-stale" role="status">
+                    有 {unsavedCount} 段未保存，当前为上次保存时的核对结果，保存后更新。
+                  </p>
+                ) : null}
+                <ol className="ws-sb-must-list">
+                  {mustInclude.map((item, idx) => {
+                    const parsed = parseMustIncludeEntry(item)
+                    const key = `must-${idx}`
+                    const isCopied = copiedKey === key
+                    const matched = hasLiveCheck && !missingMust.has(String(item).trim().toLowerCase())
+                    const checkTitle = hasLiveCheck
+                      ? (stalePreflight
+                        ? (matched ? '上次保存时已出现（保存后更新）' : '上次保存时尚未提及（保存后更新）')
+                        : (matched ? '正文中已出现' : '正文尚未提及'))
+                      : undefined
                     return (
-                      <article key={note.id} className={`ws-source-bag-note${note.included === false ? ' is-excluded' : ''}`}>
-                        {(note.pinned || note.included === false) ? (
-                          <div className="ws-source-bag-note-badges">
-                            {note.pinned ? <span className="ws-source-bag-pin">★ 核心</span> : null}
-                            {note.included === false ? <span className="ws-source-bag-excluded">未纳入初稿</span> : null}
-                          </div>
-                        ) : null}
-                        {isImage && imgSrc ? (
-                          <button
-                            type="button"
-                            className="ws-source-bag-thumb"
-                            title="点击放大查看截图"
-                            onClick={() => setLightbox({ src: imgSrc, alt: note.text || note.image?.name || '截图' })}
-                          >
-                            <img src={imgSrc} alt={note.text || note.image?.name || '备稿截图'} loading="lazy" />
-                          </button>
-                        ) : null}
-                        {note.text ? (
-                          <p className="ws-source-bag-note-text">{note.text}</p>
-                        ) : isImage ? (
-                          <p className="ws-source-bag-note-text ws-muted">{note.image?.name || '截图素材'}</p>
-                        ) : null}
-                        {linkHref ? (
-                          <a
-                            className="ws-source-bag-link"
-                            href={linkHref}
-                            target="_blank"
-                            rel="noreferrer"
-                            title={linkHref}
-                          >
-                            <PrepIcon name="link" size={12} />
-                            <span>{note.link?.host || linkHref}</span>
-                          </a>
-                        ) : null}
-                        <div className="ws-source-bag-note-actions">
-                          <button
-                            type="button"
-                            className="ws-link"
-                            disabled={!copyPayload}
-                            onClick={() => void copyText(copyPayload, '已复制想法')}
-                          >
-                            复制
-                          </button>
-                          <button
-                            type="button"
-                            className="ws-link"
-                            disabled={busy}
-                            title={needsFallbackHint ? '未配置图床，将插入 [截图：...] 占位' : '追加到当前文章正文末尾'}
-                            onClick={() => void handleInsertNote(note)}
-                          >
-                            {insertingThis ? '正在插入…' : '插入到正文末尾'}
-                          </button>
+                      <li key={`${item}-${idx}`} className={`ws-sb-must-row${matched ? ' is-matched' : ''}`}>
+                        <span
+                          className={`ws-sb-check${hasLiveCheck ? (matched ? ' is-done' : ' is-todo') : ' is-num'}`}
+                          title={checkTitle}
+                          aria-hidden="true"
+                        >
+                          {hasLiveCheck ? (matched ? <PrepIcon name="check" size={11} /> : null) : padLedgerIndex(idx)}
+                        </span>
+                        <div className="ws-sb-must-main">
+                          {parsed.label ? <span className="ws-sb-must-label">{parsed.label}</span> : null}
+                          {parsed.href ? (
+                            <a
+                              className="ws-sb-url"
+                              href={parsed.href}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={parsed.href}
+                            >
+                              <PrepIcon name="link" size={11} />
+                              <span>{parsed.displayUrl}</span>
+                            </a>
+                          ) : null}
+                          {parsed.body ? <p className="ws-sb-must-text">{parsed.body}</p> : null}
                         </div>
-                      </article>
+                        <button
+                          type="button"
+                          className={`ws-sb-copy-btn${isCopied ? ' is-copied' : ''}`}
+                          aria-label={parsed.isUrlOnly ? '复制链接' : '复制必带信息'}
+                          title={parsed.isUrlOnly ? '复制链接' : '复制必带信息'}
+                          onClick={() => void flashCopy(key, parsed.copyValue, parsed.isUrlOnly ? '已复制链接' : '已复制必带信息')}
+                        >
+                          <PrepIcon name={isCopied ? 'check' : 'copy'} size={12} />
+                        </button>
+                      </li>
                     )
                   })}
-                </div>
-              ) : (
-                <p className="ws-muted ws-small">这个袋子还没有保存的想法。</p>
-              )}
-            </div>
-          ) : !isSponsored ? (
-            <p className="ws-muted ws-small">原选题袋记录已不在备稿中。</p>
-          ) : null}
+                </ol>
+              </>
+            ) : null}
+
+            {isSponsored && resolvedTab === 'taboo' ? (
+              <>
+                {stalePreflight ? (
+                  <p className="ws-sb-stale" role="status">
+                    有 {unsavedCount} 段未保存，当前为上次保存时的核对结果，保存后更新。
+                  </p>
+                ) : null}
+                <ol className="ws-sb-redline">
+                  {taboo.map((item, idx) => {
+                    const { verb, rest } = splitTabooLead(item)
+                    const hitLabel = hasTabooCheck
+                      ? formatTabooHitLabel(hitTaboo.get(String(item).trim().toLowerCase()))
+                      : ''
+                    const isHit = Boolean(hitLabel)
+                    return (
+                      <li key={`${item}-${idx}`} className={`ws-sb-redline-row${isHit ? ' is-hit' : ''}`}>
+                        <span className="ws-sb-redline-idx" aria-hidden="true">
+                          {isHit ? '!' : padLedgerIndex(idx)}
+                        </span>
+                        <div className="ws-sb-redline-body">
+                          <p className="ws-sb-redline-text">
+                            {verb ? <em className="ws-sb-redline-verb">{verb}</em> : null}
+                            {rest}
+                          </p>
+                          {isHit ? (
+                            <span className="ws-sb-redline-hit">{hitLabel}</span>
+                          ) : null}
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ol>
+              </>
+            ) : null}
+
+            {(!isSponsored || resolvedTab === 'notes') ? renderNotesPanel() : null}
+          </div>
         </div>
       ) : null}
 

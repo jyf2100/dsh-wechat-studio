@@ -3058,7 +3058,7 @@ function ArticleSummaryEditor({ article, busy }) {
   )
 }
 
-function ArticleInfoPane({ article, cloudinaryReady }) {
+function ArticleInfoPane({ article, cloudinaryReady, unsavedCount = 0 }) {
   const busy = Boolean(article.job)
   const hasDirectModel = useStudio(s => Boolean(s.data?.model))
   const pending = useStudio(s => s.pending)
@@ -3123,7 +3123,7 @@ function ArticleInfoPane({ article, cloudinaryReady }) {
             : `已填 ${h2Stats.withSubtitle}/${h2Stats.total} 个大标题，未填的小节会回退显示 PART 编号。`}
       </p>
     </section> : null}
-    <SourceBagCard article={article} cloudinaryReady={cloudinaryReady} />
+    <SourceBagCard article={article} cloudinaryReady={cloudinaryReady} unsavedCount={unsavedCount} />
     <InsightsContextCard article={article} />
     <section className="ws-sec">
       <details className="ws-manual">
@@ -3267,7 +3267,7 @@ function SidePane({ article, tab, onTab, tabId, steps, onStep, flagged, retest, 
     <ReadinessSeals steps={steps} size="sm" onSelect={onStep} />
     {SIDE_TABS.map(([id]) => <div key={id} role="tabpanel" id={tabId + '-panel-' + id}
       aria-labelledby={tabId + '-' + id} className={`ws-side-content ${id === 'images' ? 'ws-images-panel' : ''}`} hidden={tab !== id} tabIndex={0}>
-      {id === 'article' ? <ArticleInfoPane article={article} cloudinaryReady={cloudinaryReady} /> : id === 'images' ? <>
+      {id === 'article' ? <ArticleInfoPane article={article} cloudinaryReady={cloudinaryReady} unsavedCount={unsavedCount} /> : id === 'images' ? <>
         <CoverPane article={article} />
         <InlineDiagramPane article={article} cloudinaryReady={cloudinaryReady} onReviewJump={onReviewJump} unsavedCount={unsavedCount} />
         <SvgCardsPane article={article} reviewTarget={reviewTarget} unsavedCount={unsavedCount} onReviewJump={onReviewJump} />
