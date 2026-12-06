@@ -46,9 +46,14 @@ test('按文章分组：素材区最前，封面历史默认收起', () => {
   assert.equal(a1.hiddenCovers, 2)
 })
 
-test('展开历史后显示全部封面', () => {
-  const sections = buildLibrarySections(items, { kind: 'all', query: '', layout: 'article', historyOpen: new Set(['a1']) })
-  assert.equal(sections.find(section => section.id === 'a1').cards.length, 4)
+test('展开历史后显示全部封面（支持单篇与全局开关）', () => {
+  const single = buildLibrarySections(items, { kind: 'all', query: '', layout: 'article', historyOpen: new Set(['a1']) })
+  assert.equal(single.find(section => section.id === 'a1').cards.length, 4)
+  assert.equal(single.find(section => section.id === 'a1').hiddenCards.length, 0)
+
+  const global = buildLibrarySections(items, { kind: 'all', query: '', layout: 'article', showAllHistory: true })
+  assert.equal(global.find(section => section.id === 'a1').cards.length, 4)
+  assert.equal(global.find(section => section.id === 'a1').hiddenCovers, 0)
 })
 
 test('类型筛选与平铺', () => {

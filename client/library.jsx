@@ -122,12 +122,11 @@ export function LibraryView() {
 
   React.useEffect(() => {
     const onKeyDown = event => {
+      if (lightbox) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         searchRef.current?.focus()
         searchRef.current?.select()
-      } else if (event.key === 'Escape' && lightbox) {
-        setLightbox(null)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -146,6 +145,8 @@ export function LibraryView() {
   const stats = React.useMemo(() => {
     const items = library?.items ?? []
     const allCards = groupByChain(items)
+    const cardCounts = { cover: 0, inline: 0, body: 0, asset: 0 }
+    for (const card of allCards) cardCounts[cardKind(card)] += 1
     const inUseCovers = allCards.filter(card => cardKind(card) === 'cover' && card.inUse).length
     const hiddenCovers = allCards.filter(card => cardKind(card) === 'cover' && !card.inUse).length
     const refinedUnused = items.filter(item => item.kind === 'asset' && item.origin === 'refine' && !item.inUse).length
@@ -157,6 +158,7 @@ export function LibraryView() {
     })
     return {
       totalCards: allCards.length,
+      cardCounts,
       inUseCovers,
       hiddenCovers,
       refinedUnused,
@@ -204,18 +206,19 @@ export function LibraryView() {
   const articleCount = library.articles.length
   const filterCounts = {
     all: stats.totalCards,
-    cover: showAllHistory ? (library.counts.cover ?? 0) : stats.inUseCovers,
-    inline: library.counts.inline ?? 0,
-    body: library.counts.body ?? 0,
-    asset: library.counts.asset ?? 0,
+    cover: stats.cardCounts.cover,
+    inline: stats.cardCounts.inline,
+    body: stats.cardCounts.body,
+    asset: stats.cardCounts.asset,
   }
   const runningJobs = (library.jobs ?? []).filter(job => job.status === 'running')
+  const globalHistoryOpen = showAllHistory || kind === 'cover'
   let articleOrdinal = 0
 
   return (
     <section className="ws-lib" aria-label="图库">
       <div className="ws-lib-col">
-        <header className="ws-lib-mast-row">
+        <header className="ws-lib-mast-row" data-window-drag="">
           <div className="ws-lib-mast">
             <h1>图库</h1>
             <span className="ws-lib-date">{chineseDateLabel()}</span>
@@ -375,7 +378,8 @@ export function LibraryView() {
                   collapsed={isLoose && !freeOpen}
                   onToggleCollapsed={isLoose ? () => setFreeOpen(open => !open) : null}
                   onOnlyAssets={isLoose ? () => { setKind('asset'); setOnlyBroken(false) } : null}
-                  historyOpen={showAllHistory || historyOpen.has(section.id)}
+                  globalHistoryOpen={globalHistoryOpen}
+                  historyOpen={historyOpen.has(section.id)}
                   onToggleHistory={() => toggleHistory(section.id)}
                   catalogNos={stats.catalogNos}
                   brokenKeys={brokenKeys}
@@ -430,7 +434,7 @@ function DevelopingCard({ job }) {
 function LibrarySection({
   section, ordinal, isLoose, isFlat, runningJobs,
   collapsed, onToggleCollapsed, onOnlyAssets,
-  historyOpen, onToggleHistory,
+  globalHistoryOpen, historyOpen, onToggleHistory,
   catalogNos, brokenKeys, onMarkBroken, onPreview,
 }) {
   const isArticle = !isLoose && !isFlat
@@ -499,7 +503,7 @@ function LibrarySection({
         </div>
       )}
 
-      {isArticle && !collapsed && (section.hiddenCovers > 0 || historyOpen) && (section.hiddenCovers > 0 || section.cards.filter(c => cardKind(c) === 'cover' && !c.inUse).length > 0) ? (
+      {isArticle && !collapsed && !globalHistoryOpen && (section.hiddenCovers > 0 || (historyOpen && section.cards.some(c => cardKind(c) === 'cover' && !c.inUse))) ? (
         <button
           type="button"
           className="ws-lib-fold"
@@ -573,7 +577,13 @@ function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, showArt
             tabIndex={0}
             aria-label={`查看${KIND_LABELS[kind]}：${title}`}
             onClick={() => onPreview(card)}
-            onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onPreview(card) } }}
+            onKeyDown={event => {
+              if (event.target !== event.currentTarget) return
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                onPreview(card)
+              }
+            }}
           >
             <img
               src={apiUrl(lead.url)}
@@ -619,6 +629,59 @@ function LibraryLightbox({ card, catalogNo, onClose }) {
   const lead = card.lead
   const isRemoteBody = kind === 'body' && /^https?:/.test(lead.url)
   const title = cardTitle(card)
+  const dialogRef = React.useRef(null)
+
+  React.useEffect(() => {
+    const previous = document.activeElement
+    dialogRef.current?.focus({ preventScroll: true })
+    return () => {
+      if (previous && typeof previous.focus === 'function' && document.contains(previous)) {
+        previous.focus({ preventScroll: true })
+      }
+    }
+  }, [])
+
+  React.useEffect(() => {
+    const onKeyDown = event => {
+      if (event.isComposing || event.keyCode === 229) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onClose()
+        return
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      if (event.key === 'Tab') {
+        const box = dialogRef.current
+        if (!box) return
+        const focusables = [...box.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled):not([hidden]), [tabindex]:not([tabindex="-1"])')]
+          .filter(el => el.offsetParent !== null)
+        if (!focusables.length) {
+          event.preventDefault()
+          box.focus()
+          return
+        }
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (!box.contains(document.activeElement) || document.activeElement === box) {
+          event.preventDefault()
+          ;(event.shiftKey ? last : first).focus()
+        } else if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault()
+          first.focus()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [onClose])
 
   const jump = async () => {
     if (!card.articleId) return
@@ -628,8 +691,8 @@ function LibraryLightbox({ card, catalogNo, onClose }) {
   }
 
   return (
-    <div className="ws-lib-lightbox" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
-      <div className="ws-lib-lb-inner" onClick={event => event.stopPropagation()}>
+    <div className="ws-lib-lightbox" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
+      <div ref={dialogRef} tabIndex={-1} className="ws-lib-lb-inner" role="dialog" aria-modal="true" aria-label={title}>
         <header className="ws-lib-lb-head">
           <div className="ws-lib-lb-title">
             <span className="ws-lib-cap-k">{KIND_LABELS[kind]}</span>

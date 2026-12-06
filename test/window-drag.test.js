@@ -33,7 +33,7 @@ test('顶部拖拽条保持原有留白视觉并保护交互控件与抽屉不�
   const css = await read('client/styles.css')
 
   assert.match(css, /\.ws-drag-strip\s*\{[^}]*flex:\s*none[^}]*width:\s*100%[^}]*--dsh-frame-leading-clearance/)
-  assert.match(css, /\.ws-drag-strip \+ :is\(\.ws-draft-home, \.ws-page, \.ws-sched, \.ws-review\)\s*\{\s*padding-top:\s*0;\s*\}/)
+  assert.match(css, /\.ws-drag-strip \+ :is\(\.ws-draft-home, \.ws-page, \.ws-sched, \.ws-review, \.ws-lib\)\s*\{\s*padding-top:\s*0;\s*\}/)
   assert.match(css, /\.ws-root \[data-window-drag\] :is\([^)]*button[^)]*input[^)]*label[^)]*\)\s*\{\s*-webkit-app-region:\s*no-drag;\s*\}/)
   assert.match(css, /\.ws-prep-drawer-scrim\s*\{[^}]*-webkit-app-region:\s*no-drag;/)
   assert.match(css, /\.ws-prep-drawer\s*\{[^}]*-webkit-app-region:\s*no-drag;/)
