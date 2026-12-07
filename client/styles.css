@@ -16761,59 +16761,194 @@ body[data-ds-dark-theme] .ws-canvas {
   justify-content: flex-end;
   gap: 8px;
 }
+.ws-canvas-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ws-canvas-back svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .ws-canvas-ico {
+  position: relative;
   width: 32px;
   height: 32px;
-  border-radius: 50%;
+  border-radius: 8px;
   display: grid;
   place-items: center;
-  font-size: 15px;
   color: var(--ink2);
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.ws-canvas-ico svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .ws-canvas-ico:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-.ws-canvas-vsep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+.ws-canvas-ico[data-tip]:not(:disabled)::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%) translateY(-2px);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgb(22 21 19 / .9);
+  color: #fbf9f4;
+  border: 1px solid rgb(255 255 255 / .12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 40;
+  box-shadow: 0 8px 20px -4px rgb(0 0 0 / .28);
+  transition: opacity 140ms var(--ease-out), transform 140ms var(--ease-out);
+}
+.ws-canvas-ico[data-tip]:not(:disabled):hover::after,
+.ws-canvas-ico[data-tip]:not(:disabled):focus-visible::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+.ws-canvas-vsep { width: 1px; height: 18px; background: var(--hair); margin: 0 4px; }
 
 .ws-canvas-tools {
+  position: relative;
+  z-index: 5;
   border-right: 1px solid var(--line);
   background: var(--lib-sheet);
   display: flex;
   flex-direction: column;
   align-items: center;
   padding: 14px 0;
-  gap: 6px;
+  gap: 5px;
 }
 .ws-canvas-tool {
-  width: 48px;
-  height: 44px;
-  border-radius: 8px;
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: var(--ink2);
+  position: relative;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease, transform var(--dur-instant) ease;
+}
+.ws-canvas-tool:hover { background: var(--hover); color: var(--ink); }
+.ws-canvas-tool:active { transform: scale(.94); }
+.ws-canvas-tool.is-on {
+  background: var(--rail-on, var(--hover));
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.ws-canvas-tool-svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ws-canvas-tool kbd {
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  font-family: var(--lib-mono);
+  font-size: 8.5px;
+  line-height: 1;
+  color: var(--ink3);
+  opacity: .72;
+}
+.ws-canvas-tool.is-on kbd { color: var(--ink2); opacity: 1; }
+.ws-canvas-tsep { width: 22px; height: 1px; background: var(--hair); margin: 7px 0; }
+.ws-canvas-swatches {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 2px;
-  font-size: 11px;
-  color: var(--ink2);
-  position: relative;
+  gap: 10px;
+  padding: 2px 0;
 }
-.ws-canvas-tool:hover { background: var(--hover); color: var(--ink); }
-.ws-canvas-tool.is-on { background: var(--rail-on, var(--hover)); color: var(--ink); font-weight: 600; }
-.ws-canvas-tool kbd { font-family: var(--lib-mono); font-size: 10px; color: var(--ink3); }
-.ws-canvas-tsep { width: 28px; height: 1px; background: var(--line); margin: 8px 0; }
 .ws-canvas-swatch {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  margin: 4px 0;
   background: var(--swatch);
-  box-shadow: 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / .14);
   position: relative;
+  transition: transform 160ms var(--ease-spring), box-shadow var(--dur-fast) ease;
 }
-.ws-canvas-swatch.is-on::after {
-  content: '';
+.ws-canvas-swatch:hover { transform: scale(1.12); }
+.ws-canvas-swatch.is-on {
+  box-shadow: 0 0 0 2px var(--lib-sheet), 0 0 0 3.5px var(--ink), inset 0 0 0 1px rgb(0 0 0 / .12);
+}
+.ws-canvas-widths {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.ws-canvas-wbtn {
+  position: relative;
+  width: 34px;
+  height: 22px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  transition: background var(--dur-fast) ease;
+}
+.ws-canvas-wbtn:hover { background: var(--hover); }
+.ws-canvas-wbtn i {
+  display: block;
+  width: 18px;
+  border-radius: 999px;
+  background: var(--ink3);
+  opacity: .45;
+  transition: background var(--dur-fast) ease, opacity var(--dur-fast) ease;
+}
+.ws-canvas-wbtn:hover i { opacity: .8; background: var(--ink2); }
+.ws-canvas-wbtn.is-on { background: var(--rail-on, var(--hover)); }
+.ws-canvas-wbtn.is-on i { background: var(--ink); opacity: 1; }
+.ws-canvas-tools [data-tip]::after {
+  content: attr(data-tip);
   position: absolute;
-  inset: -4px;
-  border-radius: 50%;
-  box-shadow: 0 0 0 1.5px var(--ink);
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%) translateX(-4px);
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: rgb(22 21 19 / .9);
+  color: #fbf9f4;
+  border: 1px solid rgb(255 255 255 / .12);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: .02em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 40;
+  box-shadow: 0 10px 24px -6px rgb(0 0 0 / .32), inset 0 .5px 0 rgb(255 255 255 / .18);
+  transition: opacity 140ms var(--ease-out), transform 140ms var(--ease-out);
+}
+.ws-canvas-tools [data-tip]:hover::after,
+.ws-canvas-tools [data-tip]:focus-visible::after {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
 }
 .ws-canvas-toolnote {
   font-size: 11px;
@@ -16926,13 +17061,14 @@ body[data-ds-dark-theme] .ws-canvas {
 }
 .ws-canvas-rail-head span { font-family: var(--lib-mono); font-size: 11px; color: var(--ink3); }
 .ws-canvas-versions {
+  position: relative;
   flex: none;
-  max-height: 44%;
+  max-height: 42%;
   overflow-y: auto;
-  padding: 12px;
+  padding: 10px 12px 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 2px;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
 }
@@ -17006,6 +17142,7 @@ body[data-ds-dark-theme] .ws-canvas {
   align-items: center;
   gap: 2px;
 }
+.ws-canvas-layer-num,
 .ws-canvas-layer-eye,
 .ws-canvas-layer-del {
   width: 24px;
@@ -17017,11 +17154,21 @@ body[data-ds-dark-theme] .ws-canvas {
   opacity: 0;
   transition: opacity var(--dur-fast) ease, color var(--dur-fast) ease, background var(--dur-fast) ease;
 }
+.ws-canvas-layer-num {
+  font-family: var(--lib-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+.ws-canvas-layer-num.is-on { color: var(--dh-terracotta); }
+.ws-canvas-layer-num:hover { background: var(--hover); color: var(--ink); }
+.ws-canvas-layer:hover .ws-canvas-layer-num,
 .ws-canvas-layer:hover .ws-canvas-layer-eye,
 .ws-canvas-layer:hover .ws-canvas-layer-del,
+.ws-canvas-layer.is-on .ws-canvas-layer-num,
 .ws-canvas-layer.is-on .ws-canvas-layer-eye,
 .ws-canvas-layer.is-on .ws-canvas-layer-del,
 .ws-canvas-layer-eye.is-off,
+.ws-canvas-layer-num:focus-visible,
 .ws-canvas-layer-eye:focus-visible,
 .ws-canvas-layer-del:focus-visible {
   opacity: 1;
@@ -17059,28 +17206,62 @@ body[data-ds-dark-theme] .ws-canvas {
   color: var(--ink2);
 }
 .ws-canvas-ver {
-  border: 1px solid var(--hair);
-  border-radius: 4px;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  background: var(--bg);
-}
-.ws-canvas-ver.is-on { border-color: var(--ink); }
-.ws-canvas-ver-pick {
+  position: relative;
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  transition: background var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+.ws-canvas-ver::before {
+  content: '';
+  position: absolute;
+  left: 36px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--hair);
+  pointer-events: none;
+}
+.ws-canvas-ver:first-child::before { top: 50%; }
+.ws-canvas-ver:last-child::before { bottom: 50%; }
+.ws-canvas-ver:only-child::before { display: none; }
+.ws-canvas-ver:hover { background: var(--row-hover); }
+.ws-canvas-ver.is-on {
+  background: var(--rail-on, var(--hover));
+  box-shadow: inset 2px 0 0 var(--ink);
+}
+.ws-canvas-ver-pick {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
   gap: 10px;
   align-items: center;
+  min-width: 0;
   width: 100%;
+  text-align: left;
 }
-.ws-canvas-ver-pick img {
-  width: 76px;
-  height: 48px;
+.ws-canvas-ver-thumb {
+  position: relative;
+  display: block;
+  width: 56px;
+  height: 36px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--line), 0 2px 6px rgb(0 0 0 / .08);
+}
+.ws-canvas-ver.is-on .ws-canvas-ver-thumb {
+  box-shadow: 0 0 0 1.5px var(--ink), 0 3px 10px rgb(0 0 0 / .12);
+}
+.ws-canvas-ver-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
-  border-radius: 2px;
-  background: var(--hair);
 }
 .ws-canvas-ver-meta {
   display: flex;
@@ -17088,16 +17269,61 @@ body[data-ds-dark-theme] .ws-canvas {
   gap: 2px;
   min-width: 0;
 }
+.ws-canvas-ver-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.ws-canvas-ver-no {
+  flex: none;
+  font-style: normal;
+  font-family: var(--lib-mono);
+  font-size: 10.5px;
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
 .ws-canvas-ver-meta b {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ws-canvas-ver-meta span { font-size: 11px; color: var(--ink3); }
-.ws-canvas-apply { align-self: flex-end; font-size: 12px; }
+.ws-canvas-ver.is-on .ws-canvas-ver-meta b { font-weight: 600; }
+.ws-canvas-ver-live {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--ok);
+}
+.ws-canvas-ver-live::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.ws-canvas-ver-sub {
+  font-size: 11px;
+  color: var(--ink3);
+}
+.ws-canvas-apply {
+  position: relative;
+  z-index: 1;
+  font-size: 11.5px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.ws-canvas-ver:hover .ws-canvas-apply,
+.ws-canvas-ver.is-on .ws-canvas-apply,
+.ws-canvas-apply:focus-visible {
+  opacity: 1;
+}
 
 @media (max-width: 960px) {
   .ws-lib-epigraph { grid-template-columns: 1fr; gap: 24px; padding: 24px 0 20px; }
@@ -17108,19 +17334,85 @@ body[data-ds-dark-theme] .ws-canvas {
   .ws-canvas { grid-template-columns: 56px minmax(0, 1fr); }
   .ws-canvas-rail { display: none; }
 }
-/* 画布 AI 面板、笔刷、显影遮罩与前后对比 */
+/* 画布 AI 面板、笔刷、实时笔刷光环、显影遮罩与前后对比 */
+.ws-canvas-tool.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+  color: var(--bad);
+}
+.ws-canvas-vnote {
+  writing-mode: vertical-rl;
+  font-family: var(--dh-serif, 'Songti SC', serif);
+  font-size: 12px;
+  letter-spacing: .34em;
+  color: var(--ink3);
+  margin-top: 10px;
+  user-select: none;
+}
 .ws-canvas-brush-wrap {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  padding: 6px 0 2px;
 }
 .ws-canvas-brush-range {
   writing-mode: vertical-lr;
   direction: rtl;
-  height: 96px;
-  width: 18px;
-  accent-color: var(--ink);
+  -webkit-appearance: none;
+  appearance: none;
+  height: 108px;
+  width: 22px;
+  background: transparent;
+  cursor: ns-resize;
+}
+.ws-canvas-brush-range::-webkit-slider-runnable-track {
+  width: 3px;
+  border-radius: 999px;
+  background: var(--line);
+}
+.ws-canvas-brush-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-left: -5px;
+  border-radius: 50%;
+  background: var(--ink);
+  border: 2px solid var(--lib-sheet);
+  box-shadow: 0 1px 4px rgb(0 0 0 / .24), 0 0 0 1px color-mix(in srgb, var(--ink) 28%, transparent);
+  transition: transform 140ms var(--ease-spring);
+}
+.ws-canvas-brush-range:hover::-webkit-slider-thumb {
+  transform: scale(1.16);
+}
+.ws-canvas-brush-val {
+  font-family: var(--lib-mono);
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.ws-canvas-overlay.is-brush-cursor {
+  cursor: none;
+}
+.ws-canvas-brush-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 50%;
+  border: 1.5px solid #fff;
+  box-shadow: 0 0 0 1px rgb(18 16 13 / .55), inset 0 0 0 1px rgb(18 16 13 / .28);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 3;
+  will-change: transform, width, height;
+  transition: opacity 90ms ease;
+}
+.ws-canvas-brush-cursor.is-eraser {
+  border-style: dashed;
+  background: rgb(255 255 255 / .12);
 }
 .ws-canvas-developing {
   position: absolute;
@@ -17139,42 +17431,104 @@ body[data-ds-dark-theme] .ws-canvas {
   mix-blend-mode: soft-light;
 }
 .ws-canvas-ai {
+  flex: none;
   border-bottom: 1px solid var(--line);
 }
+.ws-canvas-ai-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ws-canvas-ai-status.is-ready {
+  color: var(--ok);
+}
+.ws-canvas-ai-status.is-ready::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ok);
+}
 .ws-canvas-ai-body {
-  padding: 12px 16px 16px;
+  padding: 14px 16px 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 11px;
+}
+.ws-canvas-ai-field {
+  position: relative;
 }
 .ws-canvas-ai-body textarea {
+  display: block;
   width: 100%;
+  min-height: 98px;
   resize: vertical;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--bg);
-  padding: 10px 12px;
+  padding: 11px 12px 26px;
   font-family: var(--dh-serif, 'Songti SC', serif);
-  font-size: 13px;
-  line-height: 1.65;
+  font-size: 13.5px;
+  line-height: 1.7;
   color: var(--ink);
+  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
-.ws-canvas-ai-body textarea:focus { outline: none; border-color: var(--ink3); }
+.ws-canvas-ai-body textarea::placeholder {
+  color: var(--ink3);
+  opacity: .78;
+}
+.ws-canvas-ai-body textarea:focus {
+  outline: none;
+  border-color: var(--ink3);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.ws-canvas-ai-count {
+  position: absolute;
+  right: 10px;
+  bottom: 7px;
+  font-family: var(--lib-mono);
+  font-size: 10px;
+  color: var(--ink3);
+  opacity: .75;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
 .ws-canvas-presets {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 .ws-canvas-preset {
-  font-size: 11px;
-  padding: 3px 9px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  color: var(--ink2);
+  height: 25px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hair);
   background: var(--bg);
+  font-size: 11.5px;
+  color: var(--ink2);
+  transition: border-color var(--dur-fast) ease, color var(--dur-fast) ease, background var(--dur-fast) ease;
 }
-.ws-canvas-preset:hover { border-color: var(--ink3); color: var(--ink); }
-.ws-canvas-ai-submit { width: 100%; justify-content: center; }
+.ws-canvas-preset:hover {
+  border-color: var(--ink3);
+  color: var(--ink);
+  background: var(--hover);
+}
+.ws-canvas-ai-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ws-canvas-ai-actions .ws-lib-btn.is-line {
+  flex: none;
+  padding: 0 14px;
+}
+.ws-canvas-ai-submit {
+  flex: 1;
+  justify-content: center;
+}
+.ws-canvas-callnote.is-ai {
+  margin: 2px 0 0;
+}
 
 .ws-canvas-right .ws-lib-btn.is-line.is-on {
   border-color: var(--ink);

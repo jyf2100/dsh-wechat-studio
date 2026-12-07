@@ -1,8 +1,8 @@
 // client/image-canvas.jsx
 // 全屏暗房画布：标注（框选 / 箭头 / 编号 / 文字）、AI 局部重绘（画笔/矩形 mask）、整图改写、前后对比与版本链。
 import React from 'react'
-import { brushRadius, maskDataUrl, paintStrokes } from './canvas-mask.js'
-import { ANNOTATION_COLORS, canvasReducer, createCanvasState, hitTest } from './canvas-model.js'
+import { brushRadius, maskDataUrl, paintStrokes, renderMaskOverlay } from './canvas-mask.js'
+import { ANNOTATION_COLORS, applyResize, canvasReducer, createCanvasState, hitTest, nextLabelNumber, resizeHandleHit, STROKE_SCALES } from './canvas-model.js'
 import { drawLayers, drawSelection, flattenToPng } from './canvas-render.js'
 import { cardKind, KIND_LABELS } from './library-model.js'
 import { apiUrl } from './runtime.js'
@@ -10,12 +10,53 @@ import { confirmAction, libraryPost, postJson, setState, toast, uploadLibraryIma
 
 const TOOLS = [
   { id: 'select', label: '选择', key: 'V' },
-  { id: 'rect', label: '框选', key: 'R' },
+  { id: 'rect', label: '纯框', key: 'R' },
+  { id: 'nrect', label: '序号框', key: 'B' },
   { id: 'arrow', label: '箭头', key: 'A' },
   { id: 'label', label: '编号', key: 'N' },
   { id: 'text', label: '文字', key: 'T' },
+  { id: 'mosaic', label: '打码', key: 'M' },
 ]
 
+const INPAINT_TOOLS = [
+  { id: 'brush', label: '画笔', key: 'B' },
+  { id: 'eraser', label: '橡皮', key: 'E' },
+  { id: 'rect', label: '框选', key: 'R' },
+]
+
+const COLOR_META = {
+  '#C9643E': '品牌橙',
+  '#1B1A17': '徽墨',
+  '#FFFFFF': '宣白',
+}
+
+const STROKE_LABELS = ['细线', '标准', '粗线']
+
+function ToolIcon({ id }) {
+  return (
+    <svg className="ws-canvas-tool-svg" viewBox="0 0 24 24" aria-hidden="true">
+      {id === 'select' ? <path d="M5.5 3.5l13 7.5-5.6 1.7-2.6 5.8z" /> : null}
+      {id === 'rect' ? <rect x="4" y="6" width="16" height="12" rx="1.5" /> : null}
+      {id === 'nrect' ? (
+        <>
+          <path d="M11 6h7.5A1.5 1.5 0 0 1 20 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5V11" />
+          <circle cx="6.5" cy="6.5" r="3.2" />
+        </>
+      ) : null}
+      {id === 'arrow' ? <path d="M5 19L19 5M10.5 5H19v8.5" /> : null}
+      {id === 'label' ? <><circle cx="12" cy="12" r="8" /><path d="M11 9.2l1.5-1.2v8" /></> : null}
+      {id === 'text' ? <path d="M5.5 6.5V4.5h13v2M12 4.5v15M9 19.5h6" /> : null}
+      {id === 'mosaic' ? <path d="M4 4h5v5H4zM15 4h5v5h-5zM9.5 9.5h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z" /> : null}
+      {id === 'brush' ? <><path d="M14.5 4.5l5 5-9.5 9.5H5v-5z" /><path d="M12.5 6.5l5 5" /></> : null}
+      {id === 'eraser' ? <><path d="M8 19.5h11.5" /><path d="M4.5 14.5l8.8-8.8a1.5 1.5 0 0 1 2.1 0l3.9 3.9a1.5 1.5 0 0 1 0 2.1l-6.3 6.3H8l-3.5-3.5z" /></> : null}
+      {id === 'marquee' ? <path d="M4 8.5V4h4.5M15.5 4H20v4.5M20 15.5V20h-4.5M8.5 20H4v-4.5" /> : null}
+      {id === 'clear' ? <path d="M5 7h14M9.5 7V4.5h5V7M7.5 7l.9 12.5h7.2L16.5 7" /> : null}
+      {id === 'rewrite' ? <><path d="M4 8.5V4h4.5M15.5 4H20v4.5M20 15.5V20h-4.5M8.5 20H4v-4.5" /><rect x="8.5" y="8.5" width="7" height="7" rx="1" /></> : null}
+    </svg>
+  )
+}
+
+const INPAINT_PRESETS = ['抹除物体', '换成干净背景', '去掉多余文字', '修复细节']
 const REWRITE_PRESETS = ['换成水彩', '改成冷色调', '去掉画面里的文字']
 
 const ORIGIN_LABELS = {
@@ -86,6 +127,8 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
 
   // Phase 4: AI 局部重绘 / 整图改写 / 对比状态
   const [strokes, setStrokes] = React.useState([])
+  const [maskRedo, setMaskRedo] = React.useState([])
+  const [maskCoverage, setMaskCoverage] = React.useState(0)
   const [restoredMask, setRestoredMask] = React.useState(initialEdit?.mode === 'inpaint' ? (initialEdit.mask || null) : null)
   const [restoredMaskImg, setRestoredMaskImg] = React.useState(null)
   const [maskMode, setMaskMode] = React.useState('brush')
@@ -100,6 +143,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
   const popRef = React.useRef(null)
   const overlayRef = React.useRef(null)
   const maskCanvasRef = React.useRef(null)
+  const brushCursorRef = React.useRef(null)
   const compareBoardRef = React.useRef(null)
   const textInputRef = React.useRef(null)
   const drag = React.useRef(null)
@@ -257,28 +301,17 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     const editingId = textDraft?.editId ?? null
     const visibleLayers = editingId ? state.layers.filter(layer => layer.id !== editingId) : state.layers
-    drawLayers(ctx, visibleLayers)
+    drawLayers(ctx, visibleLayers, image)
     const selected = visibleLayers.find(layer => layer.id === state.selectedId)
     if (selected) drawSelection(ctx, selected)
-  }, [state, textDraft?.editId])
+  }, [state, image, textDraft?.editId])
 
   React.useEffect(() => {
     const canvas = maskCanvasRef.current
     if (!canvas || !state) return
     const ctx = canvas.getContext('2d')
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
-    if (restoredMaskImg) {
-      const tint = document.createElement('canvas')
-      tint.width = canvas.width
-      tint.height = canvas.height
-      const tctx = tint.getContext('2d')
-      tctx.drawImage(restoredMaskImg, 0, 0, canvas.width, canvas.height)
-      tctx.globalCompositeOperation = 'source-in'
-      tctx.fillStyle = 'rgba(201, 100, 62, 0.42)'
-      tctx.fillRect(0, 0, canvas.width, canvas.height)
-      ctx.drawImage(tint, 0, 0)
-    }
-    if (strokes.length) paintStrokes(ctx, strokes, 'rgba(201, 100, 62, 0.42)')
+    const { coverage } = renderMaskOverlay(ctx, canvas.width, canvas.height, strokes, restoredMaskImg)
+    setMaskCoverage(coverage)
   }, [strokes, restoredMaskImg, state, tab])
 
   React.useEffect(() => {
@@ -331,13 +364,34 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
         return
       }
       if (tab === 'inpaint' && !compare && !mod) {
+        const upper = event.key.toUpperCase()
+        if (upper === 'B') { event.preventDefault(); setMaskMode('brush'); return }
+        if (upper === 'E') { event.preventDefault(); setMaskMode('eraser'); return }
+        if (upper === 'R') { event.preventDefault(); setMaskMode('rect'); return }
         if (event.key === '[') { event.preventDefault(); setBrushScale(s => Math.max(0.3, Number((s - 0.2).toFixed(2)))); return }
         if (event.key === ']') { event.preventDefault(); setBrushScale(s => Math.min(3, Number((s + 0.2).toFixed(2)))); return }
       }
       if (mod && event.key.toLowerCase() === 'z') {
         event.preventDefault()
-        if (tab === 'inpaint' && !event.shiftKey) setStrokes(prev => prev.slice(0, -1))
-        else dispatch({ type: event.shiftKey ? 'redo' : 'undo' })
+        if (tab === 'inpaint') {
+          if (event.shiftKey) {
+            setMaskRedo(prev => {
+              if (!prev.length) return prev
+              const [next, ...rest] = prev
+              setStrokes(s => [...s, next])
+              return rest
+            })
+          } else {
+            setStrokes(prev => {
+              if (!prev.length) return prev
+              const last = prev[prev.length - 1]
+              setMaskRedo(r => [last, ...r])
+              return prev.slice(0, -1)
+            })
+          }
+        } else {
+          dispatch({ type: event.shiftKey ? 'redo' : 'undo' })
+        }
         return
       }
       if ((event.key === 'Backspace' || event.key === 'Delete') && tab === 'annotate' && state?.selectedId) {
@@ -426,6 +480,13 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     }
     event.currentTarget.setPointerCapture(event.pointerId)
     if (tool === 'select') {
+      const selectedLayer = state.layers.find(item => item.id === state.selectedId)
+      const handleRadius = Math.max(14, state.width / 80)
+      const handle = resizeHandleHit(selectedLayer, p.x, p.y, handleRadius)
+      if (handle) {
+        drag.current = { mode: 'resize', id: selectedLayer.id, handle, origin: selectedLayer }
+        return
+      }
       const hit = hitTest(state.layers, p.x, p.y)
       dispatch({ type: 'select', id: hit?.id ?? null })
       if (hit) drag.current = { mode: 'move', id: hit.id, from: p, origin: hit }
@@ -437,22 +498,45 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     }
     const layer = tool === 'rect'
       ? { type: 'rect', x: p.x, y: p.y, w: 1, h: 1 }
-      : { type: 'arrow', x1: p.x, y1: p.y, x2: p.x + 1, y2: p.y + 1 }
+      : tool === 'nrect'
+        ? { type: 'rect', x: p.x, y: p.y, w: 1, h: 1, numbered: true }
+        : tool === 'mosaic'
+          ? { type: 'mosaic', x: p.x, y: p.y, w: 1, h: 1 }
+          : { type: 'arrow', x1: p.x, y1: p.y, x2: p.x + 1, y2: p.y + 1 }
     dispatch({ type: 'add', layer })
     drag.current = { mode: 'draw', from: p }
   }
 
   const onPointerMove = event => {
-    if (!drag.current || !state) return
+    if (!state) return
     const p = toImage(event, overlayRef.current)
+    if (!drag.current) {
+      if (tool === 'select' && overlayRef.current) {
+        const selectedLayer = state.layers.find(item => item.id === state.selectedId)
+        const handle = resizeHandleHit(selectedLayer, p.x, p.y, Math.max(14, state.width / 80))
+        overlayRef.current.style.cursor = handle === 'nw' || handle === 'se'
+          ? 'nwse-resize'
+          : handle === 'ne' || handle === 'sw'
+            ? 'nesw-resize'
+            : hitTest(state.layers, p.x, p.y)
+              ? 'move'
+              : 'default'
+      } else if (overlayRef.current) {
+        overlayRef.current.style.cursor = tool === 'text' ? 'text' : 'crosshair'
+      }
+      return
+    }
     const id = drag.current.id ?? state.selectedId
     if (drag.current.mode === 'draw') {
       const { from } = drag.current
       const layer = state.layers.find(item => item.id === id)
       if (!layer) return
-      const patch = layer.type === 'rect'
+      const patch = layer.type === 'rect' || layer.type === 'mosaic'
         ? { x: Math.min(from.x, p.x), y: Math.min(from.y, p.y), w: Math.abs(p.x - from.x), h: Math.abs(p.y - from.y) }
         : { x2: p.x, y2: p.y }
+      dispatch({ type: 'update', id, patch, transient: true })
+    } else if (drag.current.mode === 'resize') {
+      const patch = applyResize(drag.current.origin, drag.current.handle, p.x, p.y)
       dispatch({ type: 'update', id, patch, transient: true })
     } else {
       const dx = p.x - drag.current.from.x
@@ -471,22 +555,72 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     dispatch({ type: 'commit' })
   }
 
-  // 局部重绘 mask 指针交互
+  // 局部重绘 mask 指针交互与实时笔刷光环
+  const updateBrushCursor = event => {
+    const el = brushCursorRef.current
+    const canvas = maskCanvasRef.current
+    if (!el || !canvas || !state || maskMode === 'rect') {
+      if (el) el.style.opacity = '0'
+      return
+    }
+    const rect = canvas.getBoundingClientRect()
+    if (!rect.width) return
+    const x = event.clientX - rect.left
+    const y = event.clientY - rect.top
+    const dia = Math.max(8, (brushRadius(state.width, state.height, brushScale) * 2 / state.width) * rect.width)
+    el.style.opacity = '1'
+    el.style.width = `${dia}px`
+    el.style.height = `${dia}px`
+    el.style.transform = `translate3d(${x - dia / 2}px, ${y - dia / 2}px, 0)`
+  }
+
+  const hideBrushCursor = () => {
+    if (brushCursorRef.current) brushCursorRef.current.style.opacity = '0'
+  }
+
+  const clearMask = () => {
+    setStrokes([])
+    setMaskRedo([])
+    setRestoredMask(null)
+  }
+
+  const undoMask = () => {
+    setStrokes(prev => {
+      if (!prev.length) return prev
+      const last = prev[prev.length - 1]
+      setMaskRedo(r => [last, ...r])
+      return prev.slice(0, -1)
+    })
+  }
+
+  const redoMask = () => {
+    setMaskRedo(prev => {
+      if (!prev.length) return prev
+      const [next, ...rest] = prev
+      setStrokes(s => [...s, next])
+      return rest
+    })
+  }
+
   const onMaskDown = event => {
     if (!state || tab !== 'inpaint' || compare || activeJob) return
     event.currentTarget.setPointerCapture(event.pointerId)
+    updateBrushCursor(event)
     const p = toImage(event, maskCanvasRef.current)
+    setMaskRedo([])
     if (maskMode === 'rect') {
       maskDrag.current = { mode: 'rect', from: p }
       setStrokes(prev => [...prev, { rect: { x: p.x, y: p.y, w: 1, h: 1 } }])
     } else {
       const r = brushRadius(state.width, state.height, brushScale)
-      maskDrag.current = { mode: 'brush', r }
-      setStrokes(prev => [...prev, { points: [[p.x, p.y]], r }])
+      const erase = maskMode === 'eraser'
+      maskDrag.current = { mode: erase ? 'eraser' : 'brush', r }
+      setStrokes(prev => [...prev, { points: [[p.x, p.y]], r, ...(erase ? { erase: true } : {}) }])
     }
   }
 
   const onMaskMove = event => {
+    updateBrushCursor(event)
     if (!maskDrag.current || !state) return
     const p = toImage(event, maskCanvasRef.current)
     if (maskDrag.current.mode === 'rect') {
@@ -599,6 +733,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     setCompare(null)
     setApplyPop(null)
     setStrokes([])
+    setMaskRedo([])
     setRestoredMask(null)
     setAssetId(id)
     setBaseAssetId(nextBaseId)
@@ -691,7 +826,8 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
   const ar = state ? state.width / state.height : 1.6
   const kindLabel = KIND_LABELS[cardKind(card)] || '图片'
   const isDeveloping = Boolean(activeJob && activeJob.status === 'running')
-  const hasMask = Boolean(strokes.length || restoredMask)
+  const hasMask = Boolean((strokes.length || restoredMask) && (maskCoverage > 0 || (!strokes.length && restoredMask)))
+  const brushPx = state ? brushRadius(state.width, state.height, brushScale) * 2 : Math.round(brushScale * 56)
   const currentItem = chainItems.find(item => item.kind === 'asset' && item.ref?.assetId === assetId) ?? null
   const topApplyId = compare?.afterAssetId || (currentItem && currentItem.origin !== 'snapshot' ? assetId : null)
   const applyPopData = React.useMemo(() => {
@@ -725,7 +861,11 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     <div ref={rootRef} tabIndex={-1} className="ws-canvas" role="dialog" aria-modal="true" aria-label="画布精修">
       <header className="ws-canvas-top" data-window-drag="">
         <div className="ws-canvas-left">
-          <button type="button" className="ws-canvas-back" onClick={onClose}>← 图库</button>
+          <button type="button" className="ws-canvas-back" onClick={onClose}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8 10 12.5" /></svg>
+            <span>图库</span>
+          </button>
+          <span className="ws-canvas-vsep" aria-hidden="true" />
           <div className="ws-canvas-title">
             <b>{kindLabel}</b>
             <span>{card.articleTitle || card.lead.title || '散页素材'}</span>
@@ -746,10 +886,28 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
           ))}
         </div>
         <div className="ws-canvas-right">
-          {tab === 'annotate' && !compare ? (
+          {(tab === 'annotate' || tab === 'inpaint') && !compare ? (
             <>
-              <button type="button" className="ws-canvas-ico" title="撤销（⌘Z）" disabled={!state?.past.length} onClick={() => dispatch({ type: 'undo' })}>↶</button>
-              <button type="button" className="ws-canvas-ico" title="重做（⇧⌘Z）" disabled={!state?.future.length} onClick={() => dispatch({ type: 'redo' })}>↷</button>
+              <button
+                type="button"
+                className="ws-canvas-ico"
+                aria-label="撤销"
+                data-tip="撤销 · ⌘Z"
+                disabled={tab === 'inpaint' ? !strokes.length : !state?.past.length}
+                onClick={tab === 'inpaint' ? undoMask : () => dispatch({ type: 'undo' })}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7H4v5M4 12a8 8 0 1 1 2.3 5.6" /></svg>
+              </button>
+              <button
+                type="button"
+                className="ws-canvas-ico"
+                aria-label="重做"
+                data-tip="重做 · ⇧⌘Z"
+                disabled={tab === 'inpaint' ? !maskRedo.length : !state?.future.length}
+                onClick={tab === 'inpaint' ? redoMask : () => dispatch({ type: 'redo' })}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7h5v5M20 12a8 8 0 1 0-2.3 5.6" /></svg>
+              </button>
               <span className="ws-canvas-vsep" aria-hidden="true" />
             </>
           ) : null}
@@ -819,54 +977,99 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
                 key={item.id}
                 type="button"
                 className={`ws-canvas-tool${tool === item.id ? ' is-on' : ''}`}
+                aria-label={`${item.label}（${item.key}）`}
                 aria-pressed={tool === item.id}
-                title={`${item.label}（${item.key}）`}
+                data-tip={`${item.label} · ${item.key}`}
                 onClick={() => setTool(item.id)}
               >
-                <span>{item.label}</span>
+                <ToolIcon id={item.id} />
                 <kbd>{item.key}</kbd>
               </button>
             ))}
             <div className="ws-canvas-tsep" aria-hidden="true" />
-            {ANNOTATION_COLORS.map(color => (
-              <button
-                key={color}
-                type="button"
-                className={`ws-canvas-swatch${state?.color === color ? ' is-on' : ''}`}
-                style={{ '--swatch': color }}
-                aria-label={`标注颜色 ${color}`}
-                aria-pressed={state?.color === color}
-                onClick={() => dispatch({ type: 'color', color })}
-              />
-            ))}
+            <div className="ws-canvas-swatches" role="group" aria-label="标注颜色">
+              {ANNOTATION_COLORS.map(color => (
+                <button
+                  key={color}
+                  type="button"
+                  className={`ws-canvas-swatch${state?.color === color ? ' is-on' : ''}`}
+                  style={{ '--swatch': color }}
+                  aria-label={COLOR_META[color] || color}
+                  aria-pressed={state?.color === color}
+                  data-tip={COLOR_META[color] || color}
+                  onClick={() => dispatch({ type: 'color', color })}
+                />
+              ))}
+            </div>
+            <div className="ws-canvas-tsep" aria-hidden="true" />
+            <div className="ws-canvas-widths" role="group" aria-label="线条粗细">
+              {STROKE_SCALES.map((scale, idx) => {
+                const on = Math.abs((state?.strokeScale ?? 1) - scale) < 0.05
+                return (
+                  <button
+                    key={scale}
+                    type="button"
+                    className={`ws-canvas-wbtn${on ? ' is-on' : ''}`}
+                    aria-label={STROKE_LABELS[idx]}
+                    aria-pressed={on}
+                    data-tip={STROKE_LABELS[idx]}
+                    onClick={() => dispatch({ type: 'stroke-scale', scale })}
+                  >
+                    <i style={{ height: `${idx === 0 ? 2 : idx === 1 ? 3.5 : 5.5}px` }} />
+                  </button>
+                )
+              })}
+            </div>
           </>
         ) : tab === 'inpaint' ? (
           <>
-            <button type="button" className={`ws-canvas-tool${maskMode === 'brush' ? ' is-on' : ''}`} aria-pressed={maskMode === 'brush'} onClick={() => setMaskMode('brush')}>
-              <span>画笔</span>
-            </button>
-            <button type="button" className={`ws-canvas-tool${maskMode === 'rect' ? ' is-on' : ''}`} aria-pressed={maskMode === 'rect'} onClick={() => setMaskMode('rect')}>
-              <span>矩形</span>
-            </button>
+            {INPAINT_TOOLS.map(item => (
+              <button
+                key={item.id}
+                type="button"
+                className={`ws-canvas-tool${maskMode === item.id ? ' is-on' : ''}`}
+                aria-label={`${item.label}（${item.key}）`}
+                aria-pressed={maskMode === item.id}
+                data-tip={`${item.label} · ${item.key}`}
+                onClick={() => setMaskMode(item.id)}
+              >
+                <ToolIcon id={item.id === 'rect' ? 'marquee' : item.id} />
+                <kbd>{item.key}</kbd>
+              </button>
+            ))}
             <div className="ws-canvas-tsep" aria-hidden="true" />
-            <label className="ws-canvas-brush-wrap" title="画笔大小（[ / ] 调节）">
-              <span className="ws-canvas-toolnote">笔刷</span>
+            <div className="ws-canvas-brush-wrap" data-tip="笔刷大小 · [ / ]">
               <input
                 type="range"
                 min="0.3"
                 max="3"
                 step="0.1"
                 value={brushScale}
+                aria-label="笔刷大小"
                 onChange={event => setBrushScale(Number(event.target.value))}
                 className="ws-canvas-brush-range"
               />
-            </label>
-            <button type="button" className="ws-canvas-tool" disabled={!hasMask} onClick={() => { setStrokes([]); setRestoredMask(null) }}>
-              <span>清空</span>
+              <span className="ws-canvas-brush-val">{brushPx}</span>
+            </div>
+            <div className="ws-canvas-tsep" aria-hidden="true" />
+            <button
+              type="button"
+              className="ws-canvas-tool is-danger"
+              aria-label="清空遮罩"
+              data-tip="清空遮罩"
+              disabled={!strokes.length && !restoredMask}
+              onClick={clearMask}
+            >
+              <ToolIcon id="clear" />
             </button>
           </>
         ) : (
-          <p className="ws-canvas-toolnote">在右侧写改法</p>
+          <>
+            <div className="ws-canvas-tool is-on" aria-hidden="true" data-tip="整张图一起改">
+              <ToolIcon id="rewrite" />
+            </div>
+            <span className="ws-canvas-vnote">整张一起改</span>
+          </>
         )}
       </aside>
 
@@ -953,16 +1156,24 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
                 onDoubleClick={onCanvasDoubleClick}
               />
               {tab === 'inpaint' ? (
-                <canvas
-                  ref={maskCanvasRef}
-                  width={state.width}
-                  height={state.height}
-                  className="ws-canvas-overlay is-mask"
-                  onPointerDown={onMaskDown}
-                  onPointerMove={onMaskMove}
-                  onPointerUp={onMaskUp}
-                  onPointerCancel={onMaskUp}
-                />
+                <>
+                  <canvas
+                    ref={maskCanvasRef}
+                    width={state.width}
+                    height={state.height}
+                    className={`ws-canvas-overlay is-mask${maskMode !== 'rect' ? ' is-brush-cursor' : ''}`}
+                    onPointerDown={onMaskDown}
+                    onPointerMove={onMaskMove}
+                    onPointerUp={onMaskUp}
+                    onPointerCancel={onMaskUp}
+                    onPointerLeave={hideBrushCursor}
+                  />
+                  <div
+                    ref={brushCursorRef}
+                    className={`ws-canvas-brush-cursor${maskMode === 'eraser' ? ' is-eraser' : ''}`}
+                    aria-hidden="true"
+                  />
+                </>
               ) : null}
               {textDraft ? (
                 <input
@@ -1002,7 +1213,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
                 {tab === 'annotate'
                   ? (state.layers.length ? `已添加 ${state.layers.length} 个标注 · 双击文字改字 · Delete 删除选中` : '拖拽框选、点按编号，存为新版本不改原图')
                   : tab === 'inpaint'
-                    ? (hasMask ? `${strokes.length ? `已涂抹 ${strokes.length} 笔` : '已恢复上次涂抹区域'} · [ / ] 调笔刷大小` : '在画面上涂出要改的区域，区域外像素保持原样')
+                    ? (hasMask ? `遮罩 ${maskCoverage.toFixed(1)}% · B 画笔 · E 橡皮 · R 框选 · [ / ] 调笔刷` : '涂抹要改的区域，遮罩外的像素保持原样 · B 画笔 · E 橡皮 · R 框选')
                     : '保持构图与比例，在右侧写整体改法'}
               </span>
             </div>
@@ -1014,58 +1225,93 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
         {tab === 'inpaint' || tab === 'rewrite' ? (
           <form className="ws-canvas-ai" onSubmit={submitEdit}>
             <div className="ws-canvas-rail-head">
-              <h3>{tab === 'inpaint' ? '局部重绘' : '整图改写'}</h3>
-              <span>{tab === 'inpaint' ? (hasMask ? '已选区域' : '未涂抹') : '整图'}</span>
+              <h3>{tab === 'inpaint' ? '这一块改成' : '整张改成'}</h3>
+              <span className={`ws-canvas-ai-status${tab === 'inpaint' && hasMask ? ' is-ready' : ''}`}>
+                {tab === 'inpaint' ? (hasMask ? `遮罩 ${maskCoverage.toFixed(1)}%` : '未涂抹') : '整图'}
+              </span>
             </div>
             <div className="ws-canvas-ai-body">
-              <textarea
-                rows={4}
-                maxLength={1000}
-                value={instruction}
-                placeholder={tab === 'inpaint' ? '比如：把桌上的钢笔换成一枝红梅' : '比如：整体改成水彩插画风，柔和暖光'}
-                onChange={event => setInstruction(event.target.value)}
-              />
-              {tab === 'rewrite' ? (
-                <div className="ws-canvas-presets">
-                  {REWRITE_PRESETS.map(preset => (
-                    <button key={preset} type="button" className="ws-canvas-preset" onClick={() => setInstruction(preset)}>
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-              <button
-                type="submit"
-                className="ws-lib-btn is-dark ws-canvas-ai-submit"
-                disabled={!instruction.trim() || (tab === 'inpaint' && !hasMask) || submittingEdit || isDeveloping}
-              >
-                {submittingEdit || isDeveloping
-                  ? '显影中…'
-                  : tab === 'inpaint' ? '开始重绘' : '开始改写'}
-              </button>
+              <div className="ws-canvas-ai-field">
+                <textarea
+                  rows={4}
+                  maxLength={1000}
+                  value={instruction}
+                  placeholder={tab === 'inpaint' ? '比如：把桌上的钢笔换成一只白瓷小瓶，插一枝红梅' : '比如：整体改成水彩插画风，柔和暖光'}
+                  onChange={event => setInstruction(event.target.value)}
+                  onKeyDown={event => {
+                    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                      event.preventDefault()
+                      event.currentTarget.form?.requestSubmit()
+                    }
+                  }}
+                />
+                <span className="ws-canvas-ai-count">{instruction.length} / 1000</span>
+              </div>
+              <div className="ws-canvas-presets">
+                {(tab === 'inpaint' ? INPAINT_PRESETS : REWRITE_PRESETS).map(preset => (
+                  <button key={preset} type="button" className="ws-canvas-preset" onClick={() => setInstruction(preset)}>
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <div className="ws-canvas-ai-actions">
+                {tab === 'inpaint' ? (
+                  <button
+                    type="button"
+                    className="ws-lib-btn is-line"
+                    disabled={(!strokes.length && !restoredMask) || submittingEdit || isDeveloping}
+                    onClick={clearMask}
+                  >
+                    清空
+                  </button>
+                ) : null}
+                <button
+                  type="submit"
+                  className="ws-lib-btn is-dark ws-canvas-ai-submit"
+                  disabled={!instruction.trim() || (tab === 'inpaint' && !hasMask) || submittingEdit || isDeveloping}
+                >
+                  {submittingEdit || isDeveloping
+                    ? '显影中…'
+                    : tab === 'inpaint' ? '重绘这块' : '开始改写'}
+                </button>
+              </div>
+              <p className="ws-canvas-callnote is-ai">
+                {tab === 'inpaint'
+                  ? <>只有涂过的区域会被换掉，<b>遮罩外的像素保持原样</b>，生成后自动进入前后对比。</>
+                  : <>整张图按描述重绘为新版本，<b>原图留在版本链里不动</b>，生成后自动进入对比。</>}
+              </p>
             </div>
           </form>
         ) : null}
 
         <div className="ws-canvas-rail-head">
-          <h3>版本链</h3>
-          <span>{chainItems.length} 版</span>
+          <h3>版本</h3>
+          <span>{chainItems.length} 版 · 每次保存都是新的一张</span>
         </div>
         <ul className="ws-canvas-versions">
           {chainItems.map((item, index) => {
             const isAsset = item.kind === 'asset'
             const isCurrent = isAsset && item.ref.assetId === assetId
             const isLive = isAsset ? (item.ref.assetId === liveAssetId) : Boolean(item.inUse)
+            const showApply = canApplyChain && isAsset && item.origin !== 'snapshot'
             return (
               <li key={item.key} className={`ws-canvas-ver${isCurrent ? ' is-on' : ''}`}>
                 <button type="button" className="ws-canvas-ver-pick" disabled={!isAsset || isDeveloping || submittingEdit} onClick={() => switchVersion(item)}>
-                  <img src={apiUrl(item.url)} alt="" loading="lazy" />
+                  <span className="ws-canvas-ver-thumb">
+                    <img src={apiUrl(item.url)} alt="" loading="lazy" />
+                  </span>
                   <div className="ws-canvas-ver-meta">
-                    <b>v{index + 1} · {item.origin ? (ORIGIN_LABELS[item.origin] || item.origin) : KIND_LABELS[item.kind]}</b>
-                    <span>{isLive ? (isCurrent ? '文章在用 · 当前画布' : '文章在用') : isCurrent ? '当前画布' : isAsset ? '点击切换' : '历史记录'}</span>
+                    <div className="ws-canvas-ver-top">
+                      <em className="ws-canvas-ver-no">v{index + 1}</em>
+                      <b>{item.origin ? (ORIGIN_LABELS[item.origin] || item.origin) : KIND_LABELS[item.kind]}</b>
+                      {isLive ? <span className="ws-canvas-ver-live">在用</span> : null}
+                    </div>
+                    <span className="ws-canvas-ver-sub">
+                      {isCurrent ? '当前画布' : isAsset ? '点击切换' : '历史记录'}
+                    </span>
                   </div>
                 </button>
-                {canApplyChain && isAsset && item.origin !== 'snapshot' ? (
+                {showApply ? (
                   applyBlocked ? (
                     <button
                       type="button"
@@ -1073,7 +1319,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
                       title="替换正文或已插入插图需要先配置 Cloudinary 图床"
                       onClick={() => { onClose(); setState({ dialog: 'settings' }) }}
                     >
-                      需先配图床
+                      配图床
                     </button>
                   ) : (
                     <button
@@ -1114,20 +1360,22 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
             </div>
 
             {state.layers.length > 0 ? (() => {
-              const typeCount = { rect: 0, arrow: 0, label: 0, text: 0 }
+              const typeCount = { rect: 0, arrow: 0, label: 0, text: 0, mosaic: 0 }
               return (
                 <ul className="ws-canvas-layers">
                   {state.layers.map(layer => {
                     typeCount[layer.type] = (typeCount[layer.type] || 0) + 1
                     const label = layer.type === 'rect'
-                      ? `框 ${typeCount.rect}`
-                      : layer.type === 'arrow'
-                        ? (typeCount.arrow > 1 ? `箭头 ${typeCount.arrow}` : '箭头')
-                        : layer.type === 'label'
-                          ? `编号 ${layer.n}`
-                          : (layer.text?.trim() || '文字标注')
+                      ? `框 ${Number.isFinite(layer.n) ? layer.n : typeCount.rect}`
+                      : layer.type === 'mosaic'
+                        ? `打码 ${typeCount.mosaic}`
+                        : layer.type === 'arrow'
+                          ? (typeCount.arrow > 1 ? `箭头 ${typeCount.arrow}` : '箭头')
+                          : layer.type === 'label'
+                            ? `编号 ${layer.n}`
+                            : (layer.text?.trim() || '文字标注')
                     const isSelected = state.selectedId === layer.id
-                    const iconColor = layer.color === '#FFFFFF' ? 'var(--ink2)' : (layer.color || 'var(--dh-terracotta)')
+                    const iconColor = layer.type === 'mosaic' || layer.color === '#FFFFFF' ? 'var(--ink2)' : (layer.color || 'var(--dh-terracotta)')
                     return (
                       <li key={layer.id} className={`ws-canvas-layer${isSelected ? ' is-on' : ''}${layer.hidden ? ' is-hidden' : ''}`}>
                         <button
@@ -1142,6 +1390,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
                         >
                           <svg className="ws-canvas-layer-ico" viewBox="0 0 24 24" style={{ stroke: iconColor }} aria-hidden="true">
                             {layer.type === 'rect' ? <rect x="4" y="6" width="16" height="12" rx="1" /> : null}
+                            {layer.type === 'mosaic' ? <path d="M4 4h5v5H4zM15 4h5v5h-5zM9.5 9.5h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z" /> : null}
                             {layer.type === 'arrow' ? <path d="M5 19L19 5M10 5h9v9" /> : null}
                             {layer.type === 'label' ? <><circle cx="12" cy="12" r="8" /><path d="M12 8.5v7" /></> : null}
                             {layer.type === 'text' ? <path d="M5 6V4h14v2M12 4v16M9 20h6" /> : null}
@@ -1149,6 +1398,27 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
                           <span className="ws-canvas-layer-name" title={label}>{label}</span>
                         </button>
                         <div className="ws-canvas-layer-ops">
+                          {layer.type === 'rect' ? (
+                            <button
+                              type="button"
+                              className={`ws-canvas-layer-num${Number.isFinite(layer.n) ? ' is-on' : ''}`}
+                              aria-label={Number.isFinite(layer.n) ? '取消角标序号' : '加上角标序号'}
+                              aria-pressed={Number.isFinite(layer.n)}
+                              title={Number.isFinite(layer.n) ? '取消角标序号' : '加上角标序号'}
+                              onClick={() => {
+                                const hasNum = Number.isFinite(layer.n)
+                                dispatch({
+                                  type: 'update',
+                                  id: layer.id,
+                                  patch: hasNum
+                                    ? { n: undefined }
+                                    : { n: nextLabelNumber(state.layers), r: layer.r ?? state.defaults.r },
+                                })
+                              }}
+                            >
+                              #
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             className={`ws-canvas-layer-eye${layer.hidden ? ' is-off' : ''}`}

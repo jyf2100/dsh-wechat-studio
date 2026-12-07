@@ -59,3 +59,15 @@ test('空文字图层提交时被移除', () => {
   state = canvasReducer(state, { type: 'commit-text', id: state.layers[0].id })
   assert.equal(state.layers.length, 0)
 })
+
+test('编号画框与打码图层：自动顺延编号、可命中内部、隐藏图层跳过命中', () => {
+  let state = canvasReducer(base(), { type: 'add', layer: { type: 'rect', x: 100, y: 100, w: 120, h: 80, numbered: true } })
+  assert.equal(state.layers[0].n, 1)
+  state = canvasReducer(state, { type: 'add', layer: { type: 'label', x: 300, y: 100 } })
+  assert.equal(state.layers[1].n, 2)
+  assert.equal(hitTest(state.layers, 100, 100).id, state.layers[0].id)
+  state = canvasReducer(state, { type: 'add', layer: { type: 'mosaic', x: 400, y: 200, w: 80, h: 40 } })
+  assert.equal(hitTest(state.layers, 440, 220).type, 'mosaic')
+  state = canvasReducer(state, { type: 'update', id: state.layers[2].id, patch: { hidden: true } })
+  assert.equal(hitTest(state.layers, 440, 220), null)
+})

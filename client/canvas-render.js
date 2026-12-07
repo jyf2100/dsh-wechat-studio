@@ -2,7 +2,50 @@
 // 把标注图层画到任意 2D context 上；屏幕预览与导出共用，保证所见即所得。
 const FONT = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'
 
-export function drawLayer(ctx, layer) {
+function drawBadge(ctx, x, y, r, n, color) {
+  ctx.fillStyle = color
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#FFFFFF'
+  ctx.font = `700 ${Math.round(r * 1.15)}px ${FONT}`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(String(n), x, y + r * 0.04)
+}
+
+function drawMosaic(ctx, layer, sourceImage) {
+  const x = Math.round(layer.x)
+  const y = Math.round(layer.y)
+  const w = Math.round(layer.w)
+  const h = Math.round(layer.h)
+  if (w < 2 || h < 2) return
+  const bs = Math.max(6, Math.round(layer.blockSize || 14))
+  if (sourceImage && typeof document !== 'undefined') {
+    const tw = Math.max(1, Math.round(w / bs))
+    const th = Math.max(1, Math.round(h / bs))
+    const off = document.createElement('canvas')
+    off.width = tw
+    off.height = th
+    const octx = off.getContext('2d')
+    octx.drawImage(sourceImage, x, y, w, h, 0, 0, tw, th)
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(off, 0, 0, tw, th, x, y, w, h)
+    return
+  }
+  const cols = Math.max(1, Math.ceil(w / bs))
+  const rows = Math.max(1, Math.ceil(h / bs))
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      ctx.fillStyle = (r + c) % 2 === 0 ? 'rgba(27,26,23,0.45)' : 'rgba(244,241,234,0.55)'
+      const cw = Math.min(bs, w - c * bs)
+      const ch = Math.min(bs, h - r * bs)
+      ctx.fillRect(x + c * bs, y + r * bs, cw, ch)
+    }
+  }
+}
+
+export function drawLayer(ctx, layer, sourceImage = null) {
   ctx.save()
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
@@ -10,6 +53,12 @@ export function drawLayer(ctx, layer) {
     ctx.strokeStyle = layer.color
     ctx.lineWidth = layer.stroke
     ctx.strokeRect(layer.x, layer.y, layer.w, layer.h)
+    if (Number.isFinite(layer.n)) {
+      const r = layer.r || Math.max(14, layer.stroke * 5)
+      drawBadge(ctx, layer.x, layer.y, r, layer.n, layer.color)
+    }
+  } else if (layer.type === 'mosaic') {
+    drawMosaic(ctx, layer, sourceImage)
   } else if (layer.type === 'arrow') {
     const { x1, y1, x2, y2, stroke } = layer
     const angle = Math.atan2(y2 - y1, x2 - x1)
@@ -28,15 +77,7 @@ export function drawLayer(ctx, layer) {
     ctx.closePath()
     ctx.fill()
   } else if (layer.type === 'label') {
-    ctx.fillStyle = layer.color
-    ctx.beginPath()
-    ctx.arc(layer.x, layer.y, layer.r, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = '#FFFFFF'
-    ctx.font = `700 ${Math.round(layer.r * 1.15)}px ${FONT}`
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(String(layer.n), layer.x, layer.y + layer.r * 0.04)
+    drawBadge(ctx, layer.x, layer.y, layer.r, layer.n, layer.color)
   } else if (layer.type === 'text') {
     ctx.font = `${layer.weight} ${layer.size}px ${FONT}`
     ctx.textBaseline = 'alphabetic'
@@ -49,9 +90,9 @@ export function drawLayer(ctx, layer) {
   ctx.restore()
 }
 
-export function drawLayers(ctx, layers) {
+export function drawLayers(ctx, layers, sourceImage = null) {
   for (const layer of layers) {
-    if (!layer.hidden) drawLayer(ctx, layer)
+    if (!layer.hidden) drawLayer(ctx, layer, sourceImage)
   }
 }
 
@@ -61,8 +102,24 @@ export function drawSelection(ctx, layer) {
   ctx.strokeStyle = '#1B1A17'
   ctx.lineWidth = Math.max(2, (layer.stroke ?? 3) * 0.6)
   ctx.setLineDash([8, 6])
-  if (layer.type === 'rect') {
+  if (layer.type === 'rect' || layer.type === 'mosaic') {
     ctx.strokeRect(layer.x - 4, layer.y - 4, layer.w + 8, layer.h + 8)
+    ctx.setLineDash([])
+    const hs = Math.max(10, Math.round((layer.stroke ?? 3) * 3.4))
+    const half = hs / 2
+    const corners = [
+      [layer.x, layer.y],
+      [layer.x + layer.w, layer.y],
+      [layer.x, layer.y + layer.h],
+      [layer.x + layer.w, layer.y + layer.h],
+    ]
+    ctx.fillStyle = '#FFFFFF'
+    ctx.strokeStyle = '#1B1A17'
+    ctx.lineWidth = Math.max(2, (layer.stroke ?? 3) * 0.65)
+    for (const [cx, cy] of corners) {
+      ctx.fillRect(cx - half, cy - half, hs, hs)
+      ctx.strokeRect(cx - half, cy - half, hs, hs)
+    }
   } else if (layer.type === 'label') {
     ctx.beginPath()
     ctx.arc(layer.x, layer.y, layer.r + 5, 0, Math.PI * 2)
@@ -87,6 +144,6 @@ export async function flattenToPng(image, layers) {
   canvas.height = image.naturalHeight
   const ctx = canvas.getContext('2d')
   ctx.drawImage(image, 0, 0)
-  drawLayers(ctx, layers)
+  drawLayers(ctx, layers, image)
   return new Promise((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('导出图片失败'))), 'image/png'))
 }

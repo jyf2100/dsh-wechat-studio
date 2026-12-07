@@ -10,20 +10,36 @@ export function defaultsFor(width, height) {
   return { stroke: Math.max(3, Math.round(short / 240)), r: Math.max(14, Math.round(short / 36)), size: Math.max(18, Math.round(short / 22)) }
 }
 
+export const STROKE_SCALES = [0.7, 1, 1.55]
+
 export function createCanvasState({ width, height, layers = [] }) {
-  return { width, height, defaults: defaultsFor(width, height), layers, selectedId: null, color: ANNOTATION_COLORS[0], past: [], future: [], pendingSnapshot: null }
+  return { width, height, defaults: defaultsFor(width, height), layers, selectedId: null, color: ANNOTATION_COLORS[0], strokeScale: 1, past: [], future: [], pendingSnapshot: null }
 }
 
 export function nextLabelNumber(layers) {
-  return layers.filter(layer => layer.type === 'label').reduce((max, layer) => Math.max(max, layer.n), 0) + 1
+  return layers
+    .filter(layer => (layer.type === 'label' || layer.type === 'rect') && Number.isFinite(layer.n))
+    .reduce((max, layer) => Math.max(max, layer.n), 0) + 1
 }
 
 function withLayer(state, layer) {
   const d = state.defaults
+  const stroke = Math.max(2, Math.round(d.stroke * (state.strokeScale ?? 1)))
   const color = layer.color ?? state.color
-  if (layer.type === 'rect' || layer.type === 'arrow') return { stroke: d.stroke, ...layer, color }
+  if (layer.type === 'rect') {
+    const { numbered, ...rest } = layer
+    if (numbered || Number.isFinite(rest.n)) {
+      return { stroke, r: d.r, n: nextLabelNumber(state.layers), ...rest, color }
+    }
+    return { stroke, ...rest, color }
+  }
+  if (layer.type === 'arrow') return { stroke, ...layer, color }
   if (layer.type === 'label') return { r: d.r, n: nextLabelNumber(state.layers), ...layer, color }
   if (layer.type === 'text') return { size: d.size, weight: 600, text: '', ...layer, color }
+  if (layer.type === 'mosaic') {
+    const blockSize = Math.max(10, Math.round(Math.min(state.width, state.height) / 64))
+    return { blockSize, ...layer }
+  }
   throw new Error(`unknown layer type ${layer.type}`)
 }
 
@@ -70,6 +86,14 @@ export function canvasReducer(state, action) {
       if (!state.selectedId) return next
       return canvasReducer(next, { type: 'update', id: state.selectedId, patch: { color: action.color } })
     }
+    case 'stroke-scale': {
+      const scale = Number(action.scale) || 1
+      const next = { ...state, strokeScale: scale }
+      const sel = state.layers.find(l => l.id === state.selectedId)
+      if (!sel || (sel.type !== 'rect' && sel.type !== 'arrow')) return next
+      const stroke = Math.max(2, Math.round(state.defaults.stroke * scale))
+      return canvasReducer(next, { type: 'update', id: sel.id, patch: { stroke } })
+    }
     case 'undo': {
       if (!state.past.length) return state
       return { ...state, layers: state.past.at(-1), past: state.past.slice(0, -1), future: [state.layers, ...state.future], selectedId: null }
@@ -88,9 +112,12 @@ export function hitTest(layers, x, y, slop = 8) {
     const layer = layers[i]
     if (layer.hidden) continue
     if (layer.type === 'rect') {
+      if (Number.isFinite(layer.n) && Math.hypot(x - layer.x, y - layer.y) <= (layer.r ?? 16) + slop) return layer
       const inside = x >= layer.x - slop && x <= layer.x + layer.w + slop && y >= layer.y - slop && y <= layer.y + layer.h + slop
       const deep = x > layer.x + slop && x < layer.x + layer.w - slop && y > layer.y + slop && y < layer.y + layer.h - slop
       if (inside && !deep) return layer
+    } else if (layer.type === 'mosaic') {
+      if (x >= layer.x - slop && x <= layer.x + layer.w + slop && y >= layer.y - slop && y <= layer.y + layer.h + slop) return layer
     } else if (layer.type === 'label') {
       if (Math.hypot(x - layer.x, y - layer.y) <= layer.r + slop) return layer
     } else if (layer.type === 'arrow') {
@@ -104,4 +131,28 @@ export function hitTest(layers, x, y, slop = 8) {
     }
   }
   return null
+}
+
+export function resizeHandleHit(layer, x, y, radius = 14) {
+  if (!layer || layer.hidden || (layer.type !== 'rect' && layer.type !== 'mosaic')) return null
+  const corners = [
+    ['nw', layer.x, layer.y],
+    ['ne', layer.x + layer.w, layer.y],
+    ['sw', layer.x, layer.y + layer.h],
+    ['se', layer.x + layer.w, layer.y + layer.h],
+  ]
+  for (const [handle, cx, cy] of corners) {
+    if (Math.max(Math.abs(x - cx), Math.abs(y - cy)) <= radius) return handle
+  }
+  return null
+}
+
+export function applyResize(origin, handle, x, y, minSize = 12) {
+  const ax = handle === 'nw' || handle === 'sw' ? origin.x + origin.w : origin.x
+  const ay = handle === 'nw' || handle === 'ne' ? origin.y + origin.h : origin.y
+  const w = Math.max(minSize, Math.abs(x - ax))
+  const h = Math.max(minSize, Math.abs(y - ay))
+  const nx = x < ax ? ax - w : ax
+  const ny = y < ay ? ay - h : ay
+  return { x: nx, y: ny, w, h }
 }
