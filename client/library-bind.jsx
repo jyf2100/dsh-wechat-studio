@@ -1,6 +1,7 @@
 // client/library-bind.jsx
 // 图库绑定对话框：暗房可拖动裁切预览 + 可搜索文章/段落/选题袋列表，把素材复制到文章封面候选、正文插图候选或备稿选题袋。
 import React from 'react'
+import { cleanDisplayTitle } from '../src/article.js'
 import { apiUrl } from './runtime.js'
 import { libraryPost, requestLibraryBlocks, useStudio } from './state.js'
 
@@ -158,7 +159,7 @@ export function BindDialog({ card, onClose }) {
   const filteredArticles = React.useMemo(() => {
     const list = library?.articles ?? []
     if (!normalizedQuery) return list
-    return list.filter(article => String(article.title ?? '').toLowerCase().includes(normalizedQuery))
+    return list.filter(article => cleanDisplayTitle(article.title).toLowerCase().includes(normalizedQuery))
   }, [library, normalizedQuery])
   const filteredBags = React.useMemo(() => {
     const list = library?.bags ?? []
@@ -313,6 +314,7 @@ export function BindDialog({ card, onClose }) {
                 <div className={`ws-lib-alist${target === 'inline' ? ' is-compact' : ''}`} role="radiogroup" aria-label="选择文章">
                   {filteredArticles.map(article => {
                     const checked = articleId === article.id
+                    const displayTitle = cleanDisplayTitle(article.title)
                     return (
                       <label key={article.id} className={`ws-lib-arow${checked ? ' is-on' : ''}`}>
                         <input
@@ -322,7 +324,7 @@ export function BindDialog({ card, onClose }) {
                           checked={checked}
                           onChange={() => setArticleId(article.id)}
                         />
-                        <span className="ws-lib-arow-title" title={article.title}>{article.title}</span>
+                        <span className="ws-lib-arow-title" title={displayTitle}>{displayTitle}</span>
                         {article.updatedAt ? <span className="ws-lib-arow-meta">{shortDate(article.updatedAt)}</span> : null}
                       </label>
                     )

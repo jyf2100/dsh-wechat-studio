@@ -1,6 +1,7 @@
 // dsh-wechat-studio 浏览器半片：侧栏入口 + main 面板。
 import React from 'react'
-import { Icon, Studio } from './app.jsx'
+import iconUrl from '../icon.svg'
+import { Studio } from './app.jsx'
 import { refresh, useStudio } from './state.js'
 import css from './styles.css'
 
@@ -18,8 +19,18 @@ function Panel({ onOpenPlugin }) {
   )
 }
 
-function PanelIcon({ size }) {
-  return <Icon name="doc" size={size} />
+function PanelIcon({ size = 16 }) {
+  return (
+    <img
+      src={iconUrl}
+      width={size}
+      height={size}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+      style={{ display: 'block', width: size, height: size, flexShrink: 0 }}
+    />
+  )
 }
 
 export const inject = ['slots']

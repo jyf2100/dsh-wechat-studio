@@ -1,6 +1,7 @@
 // client/image-canvas.jsx
 // 全屏暗房画布：标注（框选 / 箭头 / 编号 / 文字）、AI 局部重绘（画笔/矩形 mask）、整图改写、前后对比与版本链。
 import React from 'react'
+import { cleanDisplayTitle } from '../src/article.js'
 import { brushRadius, maskDataUrl, paintStrokes, renderMaskOverlay } from './canvas-mask.js'
 import { ANNOTATION_COLORS, applyResize, canvasReducer, createCanvasState, hitTest, nextLabelNumber, resizeHandleHit, STROKE_SCALES } from './canvas-model.js'
 import { drawLayers, drawSelection, flattenToPng } from './canvas-render.js'
@@ -869,7 +870,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     return {
       assetId: applyPop.assetId,
       heading,
-      articleTitle: card.articleTitle || '这篇文章',
+      articleTitle: cleanDisplayTitle(card.articleTitle) || '这篇文章',
       liveUrl: apiUrl(liveItem.url),
       liveVer,
       targetUrl: apiUrl(targetItem.url),
@@ -889,7 +890,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
           <span className="ws-canvas-vsep" aria-hidden="true" />
           <div className="ws-canvas-title">
             <b>{kindLabel}</b>
-            <span>{card.articleTitle || card.lead.title || '散页素材'}</span>
+            <span>{cleanDisplayTitle(card.articleTitle || card.lead.title) || '散页素材'}</span>
           </div>
         </div>
         <div className="ws-canvas-tabs" role="tablist" aria-label="精修方式">

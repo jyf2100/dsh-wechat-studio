@@ -3539,8 +3539,8 @@ function ArticleInfoPane({ article, cloudinaryReady, unsavedCount = 0 }) {
           {showTitles ? '收起候选' : '换标题'}
         </button> : null}
       </div>
-      <p className="ws-side-title">{article.title || '还没有标题'}</p>
-      {article.title ? <span className="ws-pp-title-count">{article.title.length} 字</span> : null}
+      <p className="ws-side-title">{cleanDisplayTitle(article.title) || '还没有标题'}</p>
+      {article.title ? <span className="ws-pp-title-count">{cleanDisplayTitle(article.title).length} 字</span> : null}
       {showTitles || !article.title ? <div className="ws-sec ws-side-candidates">
         <div className="ws-sec-head">
           <h3 className="ws-pane-title">标题候选</h3>
@@ -3553,7 +3553,7 @@ function ArticleInfoPane({ article, cloudinaryReady, unsavedCount = 0 }) {
           <button type="button" key={item.text} className={`ws-choice ws-title-choice ${item.recommended ? 'is-recommended' : ''} ${item.text === article.title ? 'is-on' : ''}`}
             aria-pressed={item.text === article.title} disabled={busy} onClick={async () => { if (await act('title/pick', { text: item.text })) setShowTitles(false) }}>
             {item.recommended ? <span className="ws-title-recommendation"><Icon name="spark" size={13} />主推</span> : null}
-            <span>{item.text}</span>
+            <span>{cleanDisplayTitle(item.text)}</span>
             {item.recommended && item.reason ? <small>{item.reason}</small> : null}
           </button>
         ))}
@@ -3746,7 +3746,7 @@ function Switcher({ data }) {
   const terms = query.normalize('NFKC').trim().toLowerCase().split(/\s+/).filter(Boolean)
   const results = data.articles.filter(item => {
     if (item.archivedAt) return false
-    const title = item.title.normalize('NFKC').toLowerCase()
+    const title = cleanDisplayTitle(item.title).normalize('NFKC').toLowerCase()
     return terms.every(term => title.includes(term))
   })
   const close = () => { setOpen(false); setQuery('') }
@@ -3774,7 +3774,7 @@ function Switcher({ data }) {
     }}>
       <button type="button" className="ws-switch-btn" ref={trigger} aria-expanded={open} aria-controls={open ? panelId : undefined}
         onClick={() => open ? close() : setOpen(true)}>
-        <span>{current?.title || current?.topic || '未命名文章'}</span><Icon name="down" size={14} />
+        <span>{cleanDisplayTitle(current?.title || current?.topic) || '未命名文章'}</span><Icon name="down" size={14} />
       </button>
       {menuMounted ? (
         <div className={`ws-menu ws-draft-picker${menuClosing ? ' is-closing' : ''}`} id={panelId} role="region" aria-label="查找文章">
@@ -3791,9 +3791,10 @@ function Switcher({ data }) {
             {results.map(item => {
               const date = new Date(item.updatedAt)
               const edited = Number.isNaN(date.getTime()) ? '' : draftDate.format(date)
+              const displayTitle = cleanDisplayTitle(item.title)
               return (
                 <button type="button" key={item.id} className={item.id === current?.id ? 'is-on' : ''} aria-current={item.id === current?.id ? 'true' : undefined} onClick={() => pick(item)}>
-                  <div className="ws-draft-result"><span title={item.title}>{item.title}</span><small>{[edited, `${item.chars} 字`].filter(Boolean).join(' · ')}</small></div>
+                  <div className="ws-draft-result"><span title={displayTitle}>{displayTitle}</span><small>{[edited, `${item.chars} 字`].filter(Boolean).join(' · ')}</small></div>
                   {item.id === current?.id ? <Icon name="check" size={14} /> : null}
                 </button>
               )
@@ -4135,7 +4136,7 @@ function ReimportDialog({ article }) {
         <div className="ws-dialog-head">
           <div>
             <h2 className="ws-dialog-title">{isBlank ? '导入 Markdown' : '重新导入 Markdown'}</h2>
-            <p className="ws-muted ws-small">{isBlank ? `导入到「${article.title || '未命名文章'}」` : `覆盖到「${article.title || '未命名文章'}」`}</p>
+            <p className="ws-muted ws-small">{isBlank ? `导入到「${cleanDisplayTitle(article.title) || '未命名文章'}」` : `覆盖到「${cleanDisplayTitle(article.title) || '未命名文章'}」`}</p>
           </div>
           <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={Boolean(busy)} onClick={close}><Icon name="close" /></button>
         </div>
@@ -4145,7 +4146,7 @@ function ReimportDialog({ article }) {
           {incomingTitle && incomingTitle !== article.title ? (
             <label className="ws-reimport-title-option">
               <input type="checkbox" checked={updateTitle} disabled={locked} onChange={event => changeUpdateTitle(event.target.checked)} />
-              <span><b>同时更新标题</b><small>{article.title || '无标题'} → {incomingTitle}</small></span>
+              <span><b>同时更新标题</b><small>{cleanDisplayTitle(article.title) || '无标题'} → {cleanDisplayTitle(incomingTitle)}</small></span>
             </label>
           ) : null}
         </div>
