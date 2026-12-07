@@ -372,14 +372,29 @@ function CustomEditor({ text, onText, canApply, busy, onApply, onCancel }) {
 const PART = { copy: null, draft: null, banner: 'banner', body: 'body' }
 const WHAT = { copy: '全文', banner: '横幅', body: '正文' }
 
+function parseReviewStats(raw) {
+  if (!raw) return []
+  const items = String(raw)
+    .split(/[，,]/)
+    .map(part => part.trim())
+    .filter(Boolean)
+    .map(part => {
+      const m = part.match(/^(.+?)\s+(\d+)$/)
+      return m ? { label: m[1].trim(), count: Number(m[2]) } : { label: part, count: null }
+    })
+  const nonZero = items.filter(item => item.count === null || item.count > 0)
+  return nonZero.length ? nonZero : items
+}
+
 function SendSection({ info, ready, legacy, summary, open, queued, flash, drafting, onRequest, onToggle, onConfirm, onLook, confirmRef, hasBanner }) {
   const gated = Boolean(queued)
   const review = info?.review
-  const groups = review ? [
-    ['复制前确认', review.before],
-    ['到公众号编辑器处理', review.videos],
-    ['排版提示', review.notes],
-  ] : []
+  const beforeItems = review?.before ?? []
+  const videoItems = review?.videos ?? []
+  const noteItems = review?.notes ?? []
+  const statItems = React.useMemo(() => parseReviewStats(review?.stats), [review?.stats])
+  const summaryDetail = summary.text.replace(/^自查\s*·\s*/, '')
+  const allClear = Boolean(review && !summary.expandable && !summary.dot)
   return (
     <section className="ws-lp-section ws-lp-send" aria-label="发出去">
       <button type="button" className={`ws-lp-copy${gated ? ' is-secondary' : ''}`} disabled={!ready} onClick={() => onRequest('copy')}>
@@ -396,42 +411,111 @@ function SendSection({ info, ready, legacy, summary, open, queued, flash, drafti
         ]} />
       </div>
       {legacy ? null : (
-        <div className="ws-lp-review">
+        <div className={`ws-lp-review${open ? ' is-open' : ''}${summary.dot ? ' has-alert' : ''}${allClear ? ' is-clear' : ''}`}>
           <button type="button" className={`ws-lp-review-row${summary.expandable ? '' : ' is-quiet'}`} aria-expanded={summary.expandable ? open : undefined}
             disabled={!ready || !summary.expandable} onClick={onToggle}>
-            {summary.dot ? <i className="ws-lp-dot" aria-hidden="true" /> : null}
-            <span>{summary.text}</span>
-            {summary.expandable ? <span className="ws-lp-chev" aria-hidden="true">›</span> : null}
-          </button>
-          <div className="ws-lp-review-list" aria-live="polite">
-            {open ? (
-              <>
-                {groups.map(([title, items]) => (items.length ? (
-                  <div key={title} className="ws-lp-review-group">
-                    <h4>{title}</h4>
-                    <ul>
-                      {items.map((item, index) => (
-                        <li key={`${title}-${index}`}>
-                          {title === '到公众号编辑器处理' ? (
-                            <>
-                              <span>插入视频：{item}</span>
-                              <button type="button" className="ws-lp-text" disabled={!ready} onClick={() => onLook(index)}>在预览里看</button>
-                            </>
-                          ) : <span>{item}</span>}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null))}
-                {review?.stats ? <p className="ws-lp-review-stats">{review.stats}</p> : null}
-                {queued ? (
-                  <button type="button" ref={confirmRef} className="ws-lp-confirm" disabled={!ready || (queued.kind === 'draft' && drafting)} onClick={onConfirm}>
-                    {queued.kind === 'draft' ? '确认并推送草稿箱' : '确认并复制全文'}
-                  </button>
-                ) : null}
-              </>
+            <i className={`ws-lp-dot${summary.dot ? ' is-warn' : allClear ? ' is-ok' : ' is-note'}`} aria-hidden="true" />
+            <span className="ws-lp-review-title">
+              <b>自查</b>
+              <span className="ws-lp-review-sub">{summaryDetail}</span>
+            </span>
+            {summary.expandable ? (
+              <svg className="ws-lp-chev" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M4.5 6.25 8 9.75l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
             ) : null}
-          </div>
+          </button>
+          {summary.expandable ? (
+            <div className="ws-lp-review-collapse" data-open={open ? 'true' : 'false'} aria-live="polite">
+              <div className="ws-lp-review-list">
+                {open ? (
+                  <>
+                    {beforeItems.length ? (
+                      <div className="ws-lp-review-group">
+                        <div className="ws-lp-review-ghead">
+                          <h4>复制前确认</h4>
+                          <span className="ws-lp-review-badge is-warn">{beforeItems.length}</span>
+                        </div>
+                        <ul className="ws-lp-review-alerts">
+                          {beforeItems.map((item, index) => (
+                            <li key={`before-${index}`}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+
+                    {videoItems.length ? (
+                      <div className="ws-lp-review-group">
+                        <div className="ws-lp-review-ghead">
+                          <h4>到公众号编辑器插视频</h4>
+                          <span className="ws-lp-review-badge">{videoItems.length}</span>
+                          <span className="ws-lp-review-ghint">点击定位</span>
+                        </div>
+                        <ul className="ws-lp-review-videos">
+                          {videoItems.map((item, index) => (
+                            <li key={`video-${index}`}>
+                              <button
+                                type="button"
+                                className="ws-lp-review-vitem"
+                                disabled={!ready}
+                                title={`定位到视频占位：${item}`}
+                                onClick={() => onLook(index)}
+                              >
+                                <span className="ws-lp-review-vidx">{String(index + 1).padStart(2, '0')}</span>
+                                <span className="ws-lp-review-vname">{item}</span>
+                                <span className="ws-lp-review-vgo" aria-hidden="true">
+                                  <span>定位</span>
+                                  <svg viewBox="0 0 16 16" width="12" height="12">
+                                    <path d="M3.5 8h9M9 4.5 12.5 8 9 11.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                                  </svg>
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+
+                    {noteItems.length ? (
+                      <div className="ws-lp-review-group">
+                        <div className="ws-lp-review-ghead">
+                          <h4>排版提示</h4>
+                        </div>
+                        <ul className="ws-lp-review-notes">
+                          {noteItems.map((item, index) => (
+                            <li key={`note-${index}`}>
+                              <svg className="ws-lp-review-nico" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+                                <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.35" />
+                                <path d="M8 7.2v3.6M8 5.1h.01" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
+                              </svg>
+                              <span>{item}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+
+                    {statItems.length ? (
+                      <dl className="ws-lp-review-stats" aria-label="版面统计">
+                        {statItems.map((item, index) => (
+                          <div key={`stat-${index}`}>
+                            <dt>{item.label}</dt>
+                            {item.count !== null ? <dd>{item.count}</dd> : null}
+                          </div>
+                        ))}
+                      </dl>
+                    ) : null}
+
+                    {queued ? (
+                      <button type="button" ref={confirmRef} className="ws-lp-confirm" disabled={!ready || (queued.kind === 'draft' && drafting)} onClick={onConfirm}>
+                        {queued.kind === 'draft' ? '确认并推送草稿箱' : '确认并复制全文'}
+                      </button>
+                    ) : null}
+                  </>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
         </div>
       )}
       {legacy ? <p className="ws-lp-note">这份排版是旧版本，重启 DSH 后可用</p> : null}

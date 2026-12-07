@@ -126,8 +126,9 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
   const [textDraft, setTextDraft] = React.useState(null)
 
   // Phase 4: AI 局部重绘 / 整图改写 / 对比状态
-  const [strokes, setStrokes] = React.useState([])
-  const [maskRedo, setMaskRedo] = React.useState([])
+  const [maskHistory, setMaskHistory] = React.useState({ strokes: [], redo: [] })
+  const strokes = maskHistory.strokes
+  const maskRedo = maskHistory.redo
   const [maskCoverage, setMaskCoverage] = React.useState(0)
   const [restoredMask, setRestoredMask] = React.useState(initialEdit?.mode === 'inpaint' ? (initialEdit.mask || null) : null)
   const [restoredMaskImg, setRestoredMaskImg] = React.useState(null)
@@ -270,7 +271,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
         afterLabel: ORIGIN_LABELS[activeJob.kind] || '新版本',
         position: 50,
       })
-      setStrokes([])
+      setMaskHistory({ strokes: [], redo: [] })
       setRestoredMask(null)
       setInstruction('')
       setActiveJobMeta(null)
@@ -374,21 +375,14 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
       if (mod && event.key.toLowerCase() === 'z') {
         event.preventDefault()
         if (tab === 'inpaint') {
-          if (event.shiftKey) {
-            setMaskRedo(prev => {
-              if (!prev.length) return prev
-              const [next, ...rest] = prev
-              setStrokes(s => [...s, next])
-              return rest
-            })
-          } else {
-            setStrokes(prev => {
-              if (!prev.length) return prev
-              const last = prev[prev.length - 1]
-              setMaskRedo(r => [last, ...r])
-              return prev.slice(0, -1)
-            })
-          }
+          setMaskHistory(prev => {
+            if (event.shiftKey) {
+              if (!prev.redo.length) return prev
+              return { strokes: [...prev.strokes, prev.redo[0]], redo: prev.redo.slice(1) }
+            }
+            if (!prev.strokes.length) return prev
+            return { strokes: prev.strokes.slice(0, -1), redo: [prev.strokes[prev.strokes.length - 1], ...prev.redo] }
+          })
         } else {
           dispatch({ type: event.shiftKey ? 'redo' : 'undo' })
         }
@@ -579,26 +573,21 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
   }
 
   const clearMask = () => {
-    setStrokes([])
-    setMaskRedo([])
+    setMaskHistory({ strokes: [], redo: [] })
     setRestoredMask(null)
   }
 
   const undoMask = () => {
-    setStrokes(prev => {
-      if (!prev.length) return prev
-      const last = prev[prev.length - 1]
-      setMaskRedo(r => [last, ...r])
-      return prev.slice(0, -1)
+    setMaskHistory(prev => {
+      if (!prev.strokes.length) return prev
+      return { strokes: prev.strokes.slice(0, -1), redo: [prev.strokes[prev.strokes.length - 1], ...prev.redo] }
     })
   }
 
   const redoMask = () => {
-    setMaskRedo(prev => {
-      if (!prev.length) return prev
-      const [next, ...rest] = prev
-      setStrokes(s => [...s, next])
-      return rest
+    setMaskHistory(prev => {
+      if (!prev.redo.length) return prev
+      return { strokes: [...prev.strokes, prev.redo[0]], redo: prev.redo.slice(1) }
     })
   }
 
@@ -607,15 +596,14 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     event.currentTarget.setPointerCapture(event.pointerId)
     updateBrushCursor(event)
     const p = toImage(event, maskCanvasRef.current)
-    setMaskRedo([])
     if (maskMode === 'rect') {
       maskDrag.current = { mode: 'rect', from: p }
-      setStrokes(prev => [...prev, { rect: { x: p.x, y: p.y, w: 1, h: 1 } }])
+      setMaskHistory(prev => ({ strokes: [...prev.strokes, { rect: { x: p.x, y: p.y, w: 1, h: 1 } }], redo: [] }))
     } else {
       const r = brushRadius(state.width, state.height, brushScale)
       const erase = maskMode === 'eraser'
       maskDrag.current = { mode: erase ? 'eraser' : 'brush', r }
-      setStrokes(prev => [...prev, { points: [[p.x, p.y]], r, ...(erase ? { erase: true } : {}) }])
+      setMaskHistory(prev => ({ strokes: [...prev.strokes, { points: [[p.x, p.y]], r, ...(erase ? { erase: true } : {}) }], redo: [] }))
     }
   }
 
@@ -626,12 +614,12 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     if (maskDrag.current.mode === 'rect') {
       const { from } = maskDrag.current
       const rect = { x: Math.min(from.x, p.x), y: Math.min(from.y, p.y), w: Math.abs(p.x - from.x), h: Math.abs(p.y - from.y) }
-      setStrokes(prev => [...prev.slice(0, -1), { rect }])
+      setMaskHistory(prev => ({ ...prev, strokes: [...prev.strokes.slice(0, -1), { rect }] }))
     } else {
-      setStrokes(prev => {
-        const last = prev[prev.length - 1]
+      setMaskHistory(prev => {
+        const last = prev.strokes[prev.strokes.length - 1]
         if (!last?.points) return prev
-        return [...prev.slice(0, -1), { ...last, points: [...last.points, [p.x, p.y]] }]
+        return { ...prev, strokes: [...prev.strokes.slice(0, -1), { ...last, points: [...last.points, [p.x, p.y]] }] }
       })
     }
   }
@@ -706,7 +694,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
   const submitEdit = async event => {
     event.preventDefault()
     if (!assetId || !state || !instruction.trim() || submittingEdit || activeJob) return
-    if (tab === 'inpaint' && !strokes.length && !restoredMask) return
+    if (tab === 'inpaint' && !strokes.some(stroke => !stroke.erase) && !restoredMask) return
     setSubmittingEdit(true)
     const submittedAssetId = assetId
     try {
@@ -732,8 +720,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     const nextBaseId = item.baseAssetId || id
     setCompare(null)
     setApplyPop(null)
-    setStrokes([])
-    setMaskRedo([])
+    setMaskHistory({ strokes: [], redo: [] })
     setRestoredMask(null)
     setAssetId(id)
     setBaseAssetId(nextBaseId)
@@ -826,7 +813,8 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
   const ar = state ? state.width / state.height : 1.6
   const kindLabel = KIND_LABELS[cardKind(card)] || '图片'
   const isDeveloping = Boolean(activeJob && activeJob.status === 'running')
-  const hasMask = Boolean((strokes.length || restoredMask) && (maskCoverage > 0 || (!strokes.length && restoredMask)))
+  const hasMask = Boolean(strokes.some(stroke => !stroke.erase) || restoredMask)
+  const maskCoverageText = maskCoverage > 0 ? `${maskCoverage.toFixed(1)}%` : '< 0.1%'
   const brushPx = state ? brushRadius(state.width, state.height, brushScale) * 2 : Math.round(brushScale * 56)
   const currentItem = chainItems.find(item => item.kind === 'asset' && item.ref?.assetId === assetId) ?? null
   const topApplyId = compare?.afterAssetId || (currentItem && currentItem.origin !== 'snapshot' ? assetId : null)
@@ -1213,7 +1201,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
                 {tab === 'annotate'
                   ? (state.layers.length ? `已添加 ${state.layers.length} 个标注 · 双击文字改字 · Delete 删除选中` : '拖拽框选、点按编号，存为新版本不改原图')
                   : tab === 'inpaint'
-                    ? (hasMask ? `遮罩 ${maskCoverage.toFixed(1)}% · B 画笔 · E 橡皮 · R 框选 · [ / ] 调笔刷` : '涂抹要改的区域，遮罩外的像素保持原样 · B 画笔 · E 橡皮 · R 框选')
+                    ? (hasMask ? `遮罩 ${maskCoverageText} · B 画笔 · E 橡皮 · R 框选 · [ / ] 调笔刷` : '涂抹要改的区域，遮罩外的像素保持原样 · B 画笔 · E 橡皮 · R 框选')
                     : '保持构图与比例，在右侧写整体改法'}
               </span>
             </div>
@@ -1227,7 +1215,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
             <div className="ws-canvas-rail-head">
               <h3>{tab === 'inpaint' ? '这一块改成' : '整张改成'}</h3>
               <span className={`ws-canvas-ai-status${tab === 'inpaint' && hasMask ? ' is-ready' : ''}`}>
-                {tab === 'inpaint' ? (hasMask ? `遮罩 ${maskCoverage.toFixed(1)}%` : '未涂抹') : '整图'}
+                {tab === 'inpaint' ? (hasMask ? `遮罩 ${maskCoverageText}` : '未涂抹') : '整图'}
               </span>
             </div>
             <div className="ws-canvas-ai-body">
