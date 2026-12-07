@@ -1,7 +1,7 @@
 // test/library-model.test.js
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildLibrarySections, cardKind, groupByChain, matchesQuery } from '../client/library-model.js'
+import { buildLibrarySections, cardKind, groupByChain, matchesQuery, plainTitle, splitArticleCards } from '../client/library-model.js'
 
 const cover = (id, inUse, createdAt, articleId = 'a1') => ({
   key: `cover:${articleId}:${id}`, chainKey: `cover:${articleId}:${id}`, kind: 'cover', inUse, createdAt,
@@ -77,6 +77,26 @@ test('类型筛选与平铺', () => {
   const covers = buildLibrarySections(items, { kind: 'cover', query: '', layout: 'flat', historyOpen: new Set() })
   assert.equal(covers.length, 1)
   assert.deepEqual(covers[0].cards.map(card => card.chainKey), ['cover:a1:c3', 'cover:a1:c2', 'cover:a1:c1'])
+})
+
+test('plainTitle 去掉 Markdown 转义，保留普通反斜杠', () => {
+  assert.equal(plainTitle('写了一堆 AGENTS\\.md，Agent 照样出 Bug'), '写了一堆 AGENTS.md，Agent 照样出 Bug')
+  assert.equal(plainTitle('\\*重点\\* \\[链接\\]'), '*重点* [链接]')
+  assert.equal(plainTitle('C:\\Users'), 'C:\\Users')
+  assert.equal(plainTitle(null), '')
+})
+
+test('splitArticleCards：在用封面做主图，历史候选单列（收起或展开都能拿到）', () => {
+  const closed = buildLibrarySections(items, { kind: 'all', query: '', layout: 'article', historyOpen: new Set() })
+  const a1 = splitArticleCards(closed.find(section => section.id === 'a1'))
+  assert.deepEqual(a1.hero.map(card => card.chainKey), ['cover:a1:c2'])
+  assert.deepEqual(a1.strip.map(card => card.chainKey), ['inline:a1:d1'])
+  assert.deepEqual(a1.history.map(card => card.chainKey).sort(), ['cover:a1:c1', 'cover:a1:c3'])
+
+  const open = buildLibrarySections(items, { kind: 'all', query: '', layout: 'article', historyOpen: new Set(['a1']) })
+  const a1Open = splitArticleCards(open.find(section => section.id === 'a1'))
+  assert.equal(a1Open.hero.length, 1)
+  assert.equal(a1Open.history.length, 2)
 })
 
 test('没有结果时返回空数组', () => {

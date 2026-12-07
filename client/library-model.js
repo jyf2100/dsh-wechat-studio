@@ -9,6 +9,12 @@ export const LIBRARY_FILTERS = [
 ]
 export const KIND_LABELS = { cover: '封面', inline: '插图', body: '正文图', asset: '素材' }
 
+// 稿件标题有时带 Markdown 转义（如 AGENTS\.md），展示前还原成原字符
+const MD_ESCAPE = /\\([\\`*_{}[\]()#+\-.!|<>~])/g
+export function plainTitle(value) {
+  return String(value ?? '').replace(MD_ESCAPE, '$1')
+}
+
 const byTime = (a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))
 
 export function groupByChain(items) {
@@ -42,6 +48,20 @@ export function cardKind(card) {
   if (['cover', 'inline', 'body'].includes(prefix)) return prefix
   const bound = card.versions?.find(item => item.kind && item.kind !== 'asset')
   return bound ? bound.kind : 'asset'
+}
+
+// 展册版面：在用封面做主图，正文插图与正文图排胶片条，未在用的封面归入历史候选
+export function splitArticleCards(section) {
+  const hero = []
+  const strip = []
+  const history = []
+  for (const card of section?.cards ?? []) {
+    if (cardKind(card) !== 'cover') strip.push(card)
+    else if (card.inUse) hero.push(card)
+    else history.push(card)
+  }
+  for (const card of section?.hiddenCards ?? []) history.push(card)
+  return { hero, strip, history }
 }
 
 export function matchesQuery(card, query) {
