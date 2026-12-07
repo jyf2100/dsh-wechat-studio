@@ -14855,9 +14855,24 @@ body[data-ds-dark-theme] .ws-lib {
 .ws-lib-gmeta {
   display: flex;
   align-items: baseline;
-  gap: 18px;
+  gap: 14px;
   font-size: 12px;
   color: var(--ink3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ws-lib-gmeta .ws-lib-st-ok {
+  color: var(--ok);
+}
+.ws-lib-seal {
+  font-family: var(--dh-serif, 'Songti SC', serif);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink2);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  padding: 0 5px;
+  letter-spacing: .12em;
   white-space: nowrap;
 }
 .ws-lib-gsub {
@@ -14869,6 +14884,15 @@ body[data-ds-dark-theme] .ws-lib {
 .ws-lib-gsub span + span::before {
   content: '·';
   margin: 0 8px;
+}
+.ws-lib-gsub-btn {
+  color: var(--ink2);
+  border-bottom: 1px solid var(--line);
+  transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+.ws-lib-gsub-btn:hover {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
 }
 
 /* 印样网格（justified contact sheet） */
@@ -15332,14 +15356,39 @@ body[data-ds-dark-theme] .ws-lib-plate.is-broken {
   border-radius: 1px;
   box-shadow: 0 0 0 1px var(--lib-sheet);
   margin-left: -8px;
-  filter: saturate(.6);
+  filter: saturate(.65);
+  transition: transform var(--dur-fast) var(--ease-out), filter var(--dur-fast) ease, opacity var(--dur-fast) ease;
 }
 .ws-lib-fold-strip img:first-child { margin-left: 0; }
+.ws-lib-fold:hover .ws-lib-fold-strip img {
+  filter: saturate(1);
+  transform: translateY(-1px);
+}
+.ws-lib-fold.is-open .ws-lib-fold-strip img {
+  opacity: .55;
+}
 .ws-lib-fold::after {
   content: '';
   flex: 1;
   height: 1px;
   background: var(--hair);
+}
+.ws-lib-fold-wrap.is-top {
+  margin: -6px 0 22px;
+}
+.ws-lib-fold-wrap.is-top .ws-lib-fold {
+  margin-top: 0;
+}
+.ws-lib-history-drawer {
+  margin-top: 18px;
+  animation: ws-view-in var(--dur-base) var(--ease-out) both;
+}
+.ws-lib-fold-wrap.is-top .ws-lib-history-drawer {
+  padding-bottom: 18px;
+  border-bottom: 1px dashed var(--hair);
+}
+.ws-lib-more {
+  margin-top: 46px;
 }
 
 /* 空状态与页尾 */
@@ -15438,7 +15487,8 @@ body[data-ds-dark-theme] .ws-lib-plate.is-broken {
   background: var(--lib-stage);
   background-image: radial-gradient(var(--lib-stage-dot) 1px, transparent 1px);
   background-size: 18px 18px;
-  padding: 36px;
+  padding: 28px 36px;
+  min-height: 240px;
   display: grid;
   place-items: center;
   overflow: auto;
@@ -15462,24 +15512,89 @@ body[data-ds-dark-theme] .ws-lib-plate.is-broken {
 .ws-lib-lb-board img {
   display: block;
   max-width: min(860px, calc(100vw - 140px));
-  max-height: calc(100dvh - 260px);
+  max-height: calc(100dvh - 280px);
   width: auto;
   height: auto;
 }
 .ws-lib-lb-foot {
-  padding: 14px 20px;
+  padding: 12px 20px 14px;
   border-top: 1px solid var(--hair);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   font-size: 12px;
   color: var(--ink3);
+  background: var(--lib-sheet);
+}
+.ws-lib-lb-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+}
+.ws-lib-lb-meta-main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-lib-lb-meta-ops {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.ws-lib-lb-chars {
+  font-family: var(--lib-mono);
+  font-size: 11px;
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
+.ws-lib-lb-meta-ops .ws-lib-ulink.is-copied {
+  color: var(--ok);
+  border-bottom-color: color-mix(in srgb, var(--ok) 45%, transparent);
+}
+.ws-lib-lb-prompt-box {
+  width: 100%;
+  padding: 9px 13px;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--bg);
+  text-align: left;
+  transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+.ws-lib-lb-prompt-box.is-clamped {
+  cursor: pointer;
+}
+.ws-lib-lb-prompt-box.is-clamped:hover {
+  border-color: color-mix(in srgb, var(--ink) 28%, var(--line));
+}
+.ws-lib-lb-prompt-box.is-clamped .ws-lib-lb-prompt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.ws-lib-lb-prompt-box.is-open {
+  max-height: min(210px, 30dvh);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  border-color: var(--line);
+  animation: ws-view-in var(--dur-fast) var(--ease-out) both;
 }
 .ws-lib-lb-prompt {
+  margin: 0;
   font-family: var(--dh-serif, 'Songti SC', serif);
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--ink2);
-  line-height: 1.6;
+  line-height: 1.72;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 /* 后续 Phase 2/3/4 复用工具类 */
@@ -16789,11 +16904,16 @@ body[data-ds-dark-theme] .ws-canvas {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
 }
 .ws-canvas-rail-head {
+  flex: none;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  gap: 8px;
   padding: 16px 18px 12px;
   border-bottom: 1px solid var(--hair);
 }
@@ -16806,12 +16926,137 @@ body[data-ds-dark-theme] .ws-canvas {
 }
 .ws-canvas-rail-head span { font-family: var(--lib-mono); font-size: 11px; color: var(--ink3); }
 .ws-canvas-versions {
-  flex: 1;
-  overflow: auto;
+  flex: none;
+  max-height: 44%;
+  overflow-y: auto;
   padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.ws-canvas-layers-sec {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hair);
+  padding-bottom: 18px;
+}
+.ws-canvas-layers-head {
+  border-bottom: 0;
+  padding: 16px 18px 10px;
+}
+.ws-canvas-layers-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.ws-canvas-layers-all {
+  font-size: 12px;
+  color: var(--ink2);
+}
+.ws-canvas-layers {
+  display: flex;
+  flex-direction: column;
+  margin: 0 14px;
+  border-top: 1px solid var(--hair);
+}
+.ws-canvas-layer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--hair);
+  color: var(--ink2);
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease, opacity var(--dur-fast) ease;
+}
+.ws-canvas-layer:hover { background: var(--row-hover); color: var(--ink); }
+.ws-canvas-layer.is-on { background: var(--rail-on, var(--hover)); color: var(--ink); }
+.ws-canvas-layer.is-hidden .ws-canvas-layer-pick { opacity: .45; }
+.ws-canvas-layer-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+  font-size: 13px;
+  text-align: left;
+}
+.ws-canvas-layer-ico {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ws-canvas-layer-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-canvas-layer-ops {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.ws-canvas-layer-eye,
+.ws-canvas-layer-del {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--ink3);
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease, color var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+.ws-canvas-layer:hover .ws-canvas-layer-eye,
+.ws-canvas-layer:hover .ws-canvas-layer-del,
+.ws-canvas-layer.is-on .ws-canvas-layer-eye,
+.ws-canvas-layer.is-on .ws-canvas-layer-del,
+.ws-canvas-layer-eye.is-off,
+.ws-canvas-layer-eye:focus-visible,
+.ws-canvas-layer-del:focus-visible {
+  opacity: 1;
+}
+.ws-canvas-layer-eye svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ws-canvas-layer-eye:hover { background: var(--hover); color: var(--ink); }
+.ws-canvas-layer-del { font-size: 15px; line-height: 1; }
+.ws-canvas-layer-del:hover { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+.ws-canvas-layers-empty {
+  margin: 4px 18px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink3);
+}
+.ws-canvas-callnote {
+  margin: 14px 14px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hair);
+  border-radius: 5px;
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ink3);
+}
+.ws-canvas-callnote b {
+  font-weight: 600;
+  color: var(--ink2);
 }
 .ws-canvas-ver {
   border: 1px solid var(--hair);

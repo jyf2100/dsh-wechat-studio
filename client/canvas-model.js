@@ -41,8 +41,14 @@ export function canvasReducer(state, action) {
     }
     case 'update': {
       const layers = state.layers.map(layer => (layer.id === action.id ? { ...layer, ...action.patch } : layer))
-      if (action.transient) return { ...state, layers, pendingSnapshot: state.pendingSnapshot ?? state.layers }
-      return { ...state, ...record(state), layers }
+      const selectedId = action.patch?.hidden && state.selectedId === action.id ? null : state.selectedId
+      if (action.transient) return { ...state, layers, selectedId, pendingSnapshot: state.pendingSnapshot ?? state.layers }
+      return { ...state, ...record(state), layers, selectedId }
+    }
+    case 'toggle-all-hidden': {
+      const hidden = Boolean(action.hidden)
+      const layers = state.layers.map(layer => ({ ...layer, hidden }))
+      return { ...state, ...record(state), layers, selectedId: hidden ? null : state.selectedId }
     }
     case 'commit': {
       if (!state.pendingSnapshot) return state
@@ -80,6 +86,7 @@ export function canvasReducer(state, action) {
 export function hitTest(layers, x, y, slop = 8) {
   for (let i = layers.length - 1; i >= 0; i--) {
     const layer = layers[i]
+    if (layer.hidden) continue
     if (layer.type === 'rect') {
       const inside = x >= layer.x - slop && x <= layer.x + layer.w + slop && y >= layer.y - slop && y <= layer.y + layer.h + slop
       const deep = x > layer.x + slop && x < layer.x + layer.w - slop && y > layer.y + slop && y < layer.y + layer.h - slop

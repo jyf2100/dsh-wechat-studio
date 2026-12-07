@@ -120,7 +120,13 @@ export function buildLibraryView({ articles, assets, jobs, problems }) {
     counts,
     jobs: jobs ?? [],
     failedArticles: problems ?? 0,
-    articles: active.map(article => ({ id: article.id, title: titles.get(article.id), updatedAt: article.updatedAt ?? '' }))
+    articles: active.map(article => ({
+      id: article.id,
+      title: titles.get(article.id),
+      updatedAt: article.updatedAt ?? '',
+      scheduledFor: article.scheduledFor ?? null,
+      publishedAt: article.publishedAt ?? null,
+    }))
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))),
   }
 }

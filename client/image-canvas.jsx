@@ -255,10 +255,12 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     if (!canvas || !state) return
     const ctx = canvas.getContext('2d')
     ctx.clearRect(0, 0, canvas.width, canvas.height)
-    drawLayers(ctx, state.layers)
-    const selected = state.layers.find(layer => layer.id === state.selectedId)
+    const editingId = textDraft?.editId ?? null
+    const visibleLayers = editingId ? state.layers.filter(layer => layer.id !== editingId) : state.layers
+    drawLayers(ctx, visibleLayers)
+    const selected = visibleLayers.find(layer => layer.id === state.selectedId)
     if (selected) drawSelection(ctx, selected)
-  }, [state])
+  }, [state, textDraft?.editId])
 
   React.useEffect(() => {
     const canvas = maskCanvasRef.current
@@ -280,8 +282,15 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
   }, [strokes, restoredMaskImg, state, tab])
 
   React.useEffect(() => {
-    if (textDraft) textInputRef.current?.focus({ preventScroll: true })
-  }, [textDraft])
+    if (!textDraft) return
+    const id = requestAnimationFrame(() => {
+      const input = textInputRef.current
+      if (!input) return
+      input.focus({ preventScroll: true })
+      if (textDraft.editId) input.select()
+    })
+    return () => cancelAnimationFrame(id)
+  }, [textDraft?.key])
 
   React.useEffect(() => {
     const onKeyDown = event => {
@@ -373,19 +382,49 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     }
   }
 
+  const openTextEditor = layer => {
+    if (!layer || layer.type !== 'text') return
+    if (layer.hidden) dispatch({ type: 'update', id: layer.id, patch: { hidden: false } })
+    dispatch({ type: 'select', id: layer.id })
+    setTextDraft({ key: Date.now(), editId: layer.id, x: layer.x, y: layer.y, text: layer.text ?? '' })
+  }
+
   const commitTextDraft = () => {
     if (!textDraft) return
     const text = textDraft.text.trim()
-    if (text) dispatch({ type: 'add', layer: { type: 'text', x: textDraft.x, y: textDraft.y, text } })
+    if (textDraft.editId) {
+      if (!text) dispatch({ type: 'remove', id: textDraft.editId })
+      else {
+        const prev = state?.layers.find(layer => layer.id === textDraft.editId)
+        if (prev && prev.text !== text) dispatch({ type: 'update', id: textDraft.editId, patch: { text } })
+      }
+    } else if (text) {
+      dispatch({ type: 'add', layer: { type: 'text', x: textDraft.x, y: textDraft.y, text } })
+    }
     setTextDraft(null)
+  }
+
+  const onCanvasDoubleClick = event => {
+    if (!state || tab !== 'annotate' || compare) return
+    const p = toImage(event, overlayRef.current)
+    const hit = hitTest(state.layers, p.x, p.y)
+    if (hit?.type === 'text') {
+      event.preventDefault()
+      openTextEditor(hit)
+    }
   }
 
   // 标注画布指针交互
   const onPointerDown = event => {
     if (!state || tab !== 'annotate' || compare) return
     if (textDraft) commitTextDraft()
-    event.currentTarget.setPointerCapture(event.pointerId)
     const p = toImage(event, overlayRef.current)
+    if (tool === 'text') {
+      event.preventDefault()
+      setTextDraft({ key: Date.now(), x: p.x, y: p.y, text: '' })
+      return
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
     if (tool === 'select') {
       const hit = hitTest(state.layers, p.x, p.y)
       dispatch({ type: 'select', id: hit?.id ?? null })
@@ -394,10 +433,6 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     }
     if (tool === 'label') {
       dispatch({ type: 'add', layer: { type: 'label', x: p.x, y: p.y } })
-      return
-    }
-    if (tool === 'text') {
-      setTextDraft({ x: p.x, y: p.y, text: '' })
       return
     }
     const layer = tool === 'rect'
@@ -915,6 +950,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onPointerCancel={onPointerUp}
+                onDoubleClick={onCanvasDoubleClick}
               />
               {tab === 'inpaint' ? (
                 <canvas
@@ -930,20 +966,23 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
               ) : null}
               {textDraft ? (
                 <input
+                  key={textDraft.key}
                   ref={textInputRef}
                   type="text"
                   className="ws-canvas-text-input"
                   style={{
-                    left: `${(textDraft.x / state.width) * 100}%`,
-                    top: `${(textDraft.y / state.height) * 100}%`,
+                    left: `${Math.min(78, Math.max(2, (textDraft.x / state.width) * 100))}%`,
+                    top: `${Math.min(90, Math.max(4, (textDraft.y / state.height) * 100))}%`,
                   }}
                   value={textDraft.text}
                   placeholder="输入标注文字，回车确认"
+                  onPointerDown={event => event.stopPropagation()}
                   onChange={event => setTextDraft(prev => prev && { ...prev, text: event.target.value })}
                   onBlur={commitTextDraft}
                   onKeyDown={event => {
+                    if (event.isComposing || event.keyCode === 229) return
                     if (event.key === 'Enter') { event.preventDefault(); commitTextDraft() }
-                    if (event.key === 'Escape') { event.preventDefault(); setTextDraft(null) }
+                    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setTextDraft(null) }
                   }}
                 />
               ) : null}
@@ -961,7 +1000,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
               <span>{state.width} × {state.height} px</span>
               <span>
                 {tab === 'annotate'
-                  ? (state.layers.length ? `已添加 ${state.layers.length} 个标注 · Delete 删除选中` : '拖拽框选、点按编号，存为新版本不改原图')
+                  ? (state.layers.length ? `已添加 ${state.layers.length} 个标注 · 双击文字改字 · Delete 删除选中` : '拖拽框选、点按编号，存为新版本不改原图')
                   : tab === 'inpaint'
                     ? (hasMask ? `${strokes.length ? `已涂抹 ${strokes.length} 笔` : '已恢复上次涂抹区域'} · [ / ] 调笔刷大小` : '在画面上涂出要改的区域，区域外像素保持原样')
                     : '保持构图与比例，在右侧写整体改法'}
@@ -1052,6 +1091,107 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
             )
           })}
         </ul>
+
+        {tab === 'annotate' && state ? (
+          <section className="ws-canvas-layers-sec" aria-label="标注图层">
+            <div className="ws-canvas-rail-head ws-canvas-layers-head">
+              <div className="ws-canvas-layers-title">
+                <h3>图层</h3>
+                <span>{state.layers.length} 个</span>
+              </div>
+              {state.layers.length > 0 ? (() => {
+                const allHidden = state.layers.every(l => l.hidden)
+                return (
+                  <button
+                    type="button"
+                    className="ws-lib-ulink ws-canvas-layers-all"
+                    onClick={() => dispatch({ type: 'toggle-all-hidden', hidden: !allHidden })}
+                  >
+                    {allHidden ? '全部显示' : '全部隐藏'}
+                  </button>
+                )
+              })() : null}
+            </div>
+
+            {state.layers.length > 0 ? (() => {
+              const typeCount = { rect: 0, arrow: 0, label: 0, text: 0 }
+              return (
+                <ul className="ws-canvas-layers">
+                  {state.layers.map(layer => {
+                    typeCount[layer.type] = (typeCount[layer.type] || 0) + 1
+                    const label = layer.type === 'rect'
+                      ? `框 ${typeCount.rect}`
+                      : layer.type === 'arrow'
+                        ? (typeCount.arrow > 1 ? `箭头 ${typeCount.arrow}` : '箭头')
+                        : layer.type === 'label'
+                          ? `编号 ${layer.n}`
+                          : (layer.text?.trim() || '文字标注')
+                    const isSelected = state.selectedId === layer.id
+                    const iconColor = layer.color === '#FFFFFF' ? 'var(--ink2)' : (layer.color || 'var(--dh-terracotta)')
+                    return (
+                      <li key={layer.id} className={`ws-canvas-layer${isSelected ? ' is-on' : ''}${layer.hidden ? ' is-hidden' : ''}`}>
+                        <button
+                          type="button"
+                          className="ws-canvas-layer-pick"
+                          onClick={() => {
+                            if (layer.hidden) dispatch({ type: 'update', id: layer.id, patch: { hidden: false } })
+                            dispatch({ type: 'select', id: layer.id })
+                            setTool('select')
+                          }}
+                          onDoubleClick={layer.type === 'text' ? () => openTextEditor(layer) : undefined}
+                        >
+                          <svg className="ws-canvas-layer-ico" viewBox="0 0 24 24" style={{ stroke: iconColor }} aria-hidden="true">
+                            {layer.type === 'rect' ? <rect x="4" y="6" width="16" height="12" rx="1" /> : null}
+                            {layer.type === 'arrow' ? <path d="M5 19L19 5M10 5h9v9" /> : null}
+                            {layer.type === 'label' ? <><circle cx="12" cy="12" r="8" /><path d="M12 8.5v7" /></> : null}
+                            {layer.type === 'text' ? <path d="M5 6V4h14v2M12 4v16M9 20h6" /> : null}
+                          </svg>
+                          <span className="ws-canvas-layer-name" title={label}>{label}</span>
+                        </button>
+                        <div className="ws-canvas-layer-ops">
+                          <button
+                            type="button"
+                            className={`ws-canvas-layer-eye${layer.hidden ? ' is-off' : ''}`}
+                            aria-label={layer.hidden ? `显示${label}` : `隐藏${label}`}
+                            aria-pressed={Boolean(layer.hidden)}
+                            title={layer.hidden ? '显示图层' : '隐藏图层'}
+                            onClick={() => dispatch({ type: 'update', id: layer.id, patch: { hidden: !layer.hidden } })}
+                          >
+                            {layer.hidden ? (
+                              <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10.5 10.5 0 0 1 12 5c6 0 10 7 10 7a18 18 0 0 1-3.4 4.3M6.6 6.6C4 8.4 2 12 2 12s4 7 10 7c1.4 0 2.7-.3 3.9-.8" />
+                              </svg>
+                            ) : (
+                              <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" />
+                                <circle cx="12" cy="12" r="3" />
+                              </svg>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            className="ws-canvas-layer-del"
+                            aria-label={`删除${label}`}
+                            title="删除图层"
+                            onClick={() => dispatch({ type: 'remove', id: layer.id })}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )
+            })() : (
+              <p className="ws-canvas-layers-empty">在左侧选框选、箭头、编号或文字，在图上画出来就会列在这里。</p>
+            )}
+
+            <p className="ws-canvas-callnote">
+              标注是图层，<b>本地合图、不调模型</b>。图层会跟着版本一起保存，下次打开还能接着改字、挪框。
+            </p>
+          </section>
+        ) : null}
       </aside>
     </div>
   )

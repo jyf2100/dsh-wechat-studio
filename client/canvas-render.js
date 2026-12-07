@@ -50,10 +50,13 @@ export function drawLayer(ctx, layer) {
 }
 
 export function drawLayers(ctx, layers) {
-  for (const layer of layers) drawLayer(ctx, layer)
+  for (const layer of layers) {
+    if (!layer.hidden) drawLayer(ctx, layer)
+  }
 }
 
 export function drawSelection(ctx, layer) {
+  if (!layer || layer.hidden) return
   ctx.save()
   ctx.strokeStyle = '#1B1A17'
   ctx.lineWidth = Math.max(2, (layer.stroke ?? 3) * 0.6)

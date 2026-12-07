@@ -12,6 +12,8 @@ import { confirmAction, copyText, libraryPost, loadInlineStyles, loadLibrary, re
 const ZH_DIGITS = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九']
 const ZH_DAYS = ['日', '一', '二', '三', '四', '五', '六']
 const JOB_ASPECT_AR = { cover: 2.35, inline: 1.777, square: 1, portrait: 0.75 }
+const ARTICLE_PAGE_SIZE = 6
+const FLAT_PAGE_SIZE = 48
 
 function zhNumber(n) {
   const value = Math.max(0, Math.floor(Number(n) || 0))
@@ -54,6 +56,33 @@ function shortDateTime(iso) {
   const hh = String(d.getHours()).padStart(2, '0')
   const mi = String(d.getMinutes()).padStart(2, '0')
   return `${mm}/${dd} ${hh}:${mi}`
+}
+
+function articleStatusInfo(meta, fallbackUpdatedAt) {
+  if (meta?.publishedAt) {
+    const when = shortDate(meta.publishedAt)
+    return { text: when ? `已发布 · ${when}` : '已发布', tone: 'muted' }
+  }
+  if (meta?.scheduledFor) {
+    const when = shortDateTime(meta.scheduledFor)
+    return { text: when ? `已排期 · ${when}` : '已排期', tone: 'ok' }
+  }
+  const updatedAt = meta?.updatedAt || fallbackUpdatedAt
+  if (!updatedAt) return { text: '在写', tone: 'muted' }
+  const d = new Date(updatedAt)
+  if (!Number.isNaN(d.getTime())) {
+    const now = new Date()
+    const sameDay = d.getFullYear() === now.getFullYear()
+      && d.getMonth() === now.getMonth()
+      && d.getDate() === now.getDate()
+    if (sameDay) {
+      const hh = String(d.getHours()).padStart(2, '0')
+      const mi = String(d.getMinutes()).padStart(2, '0')
+      return { text: `在写 · 今天 ${hh}:${mi}`, tone: 'muted' }
+    }
+  }
+  const when = shortDate(updatedAt)
+  return { text: when ? `在写 · ${when} 改过` : '在写', tone: 'muted' }
 }
 
 function initialAspect(card) {
@@ -112,6 +141,8 @@ function usePoll(active, fn, ms) {
 
 export function LibraryView() {
   const library = useStudio(s => s.library)
+  const studioArticles = useStudio(s => s.data?.articles ?? [])
+  const currentArticleId = useStudio(s => s.data?.current?.id ?? null)
   const error = useStudio(s => s.libraryError)
   const inlineStyles = useStudio(s => s.inlineStyles?.styles ?? [])
   const [kind, setKind] = React.useState('all')
@@ -120,6 +151,8 @@ export function LibraryView() {
   const [historyOpen, setHistoryOpen] = React.useState(() => new Set())
   const [showAllHistory, setShowAllHistory] = React.useState(false)
   const [freeOpen, setFreeOpen] = React.useState(true)
+  const [articleLimit, setArticleLimit] = React.useState(ARTICLE_PAGE_SIZE)
+  const [flatLimit, setFlatLimit] = React.useState(FLAT_PAGE_SIZE)
   const [brokenKeys, setBrokenKeys] = React.useState(() => new Set())
   const [onlyBroken, setOnlyBroken] = React.useState(false)
   const [lightbox, setLightbox] = React.useState(null)
@@ -130,6 +163,11 @@ export function LibraryView() {
   const [dragOver, setDragOver] = React.useState(false)
   const searchRef = React.useRef(null)
   const uploadInputRef = React.useRef(null)
+
+  React.useEffect(() => {
+    setArticleLimit(ARTICLE_PAGE_SIZE)
+    setFlatLimit(FLAT_PAGE_SIZE)
+  }, [kind, query, layout, onlyBroken])
 
   React.useEffect(() => {
     loadLibrary()
@@ -521,36 +559,79 @@ export function LibraryView() {
               </section>
             ) : null}
 
-            {sections.map(section => {
-              const isLoose = section.id === 'assets'
-              const isFlat = section.id === 'flat'
-              if (!isLoose && !isFlat) articleOrdinal += 1
-              const ordinal = isLoose ? '00' : String(articleOrdinal).padStart(2, '0')
+            {(() => {
+              const articleMetaById = new Map()
+              for (const a of library?.articles ?? []) articleMetaById.set(a.id, a)
+              for (const a of studioArticles) {
+                const prev = articleMetaById.get(a.id)
+                articleMetaById.set(a.id, prev ? { ...prev, ...a } : a)
+              }
+              const deskSource = studioArticles.length ? studioArticles : (library?.articles ?? [])
+              const activeUnpublished = deskSource.filter(a => !a.archivedAt && !a.publishedAt)
+              const deskArticleId = activeUnpublished.find(a => a.id === currentArticleId)?.id ?? activeUnpublished[0]?.id ?? null
+              const looseSections = sections.filter(s => s.id === 'assets')
+              const flatSections = sections.filter(s => s.id === 'flat')
+              const articleSections = sections.filter(s => s.id !== 'assets' && s.id !== 'flat')
+              const visibleArticleSections = articleSections.slice(0, articleLimit)
+              const remainingArticles = Math.max(0, articleSections.length - visibleArticleSections.length)
+              const visibleFlatSections = flatSections.map(s => (s.cards.length > flatLimit ? { ...s, cards: s.cards.slice(0, flatLimit) } : s))
+              const remainingFlatCards = flatSections.reduce((sum, s) => sum + Math.max(0, s.cards.length - flatLimit), 0)
+              const renderedSections = [...looseSections, ...visibleFlatSections, ...visibleArticleSections]
               return (
-                <LibrarySection
-                  key={section.id}
-                  section={section}
-                  ordinal={ordinal}
-                  isLoose={isLoose}
-                  isFlat={isFlat}
-                  runningJobs={isLoose ? runningJobs : []}
-                  collapsed={isLoose && !freeOpen}
-                  onToggleCollapsed={isLoose ? () => setFreeOpen(open => !open) : null}
-                  onOnlyAssets={isLoose ? () => { setKind('asset'); setOnlyBroken(false) } : null}
-                  globalHistoryOpen={globalHistoryOpen}
-                  historyOpen={historyOpen.has(section.id)}
-                  onToggleHistory={() => toggleHistory(section.id)}
-                  catalogNos={stats.catalogNos}
-                  brokenKeys={brokenKeys}
-                  onMarkBroken={markBroken}
-                  onPreview={setLightbox}
-                  onRefine={card => { setCanvasEdit(null); setCanvasCard(card) }}
-                  onImg2Img={lead => setDrawer({ reference: lead })}
-                  onBind={setBindCard}
-                  onDelete={handleDeleteAsset}
-                />
+                <>
+                  {renderedSections.map(section => {
+                    const isLoose = section.id === 'assets'
+                    const isFlat = section.id === 'flat'
+                    if (!isLoose && !isFlat) articleOrdinal += 1
+                    const ordinal = isLoose ? '00' : String(articleOrdinal).padStart(2, '0')
+                    return (
+                      <LibrarySection
+                        key={section.id}
+                        section={section}
+                        ordinal={ordinal}
+                        isLoose={isLoose}
+                        isFlat={isFlat}
+                        articleMeta={!isLoose && !isFlat ? (articleMetaById.get(section.id) ?? null) : null}
+                        isDesk={!isLoose && !isFlat && section.id === deskArticleId}
+                        runningJobs={isLoose ? runningJobs : []}
+                        collapsed={isLoose && !freeOpen}
+                        onToggleCollapsed={isLoose ? () => setFreeOpen(open => !open) : null}
+                        onOnlyAssets={isLoose ? () => { setKind('asset'); setOnlyBroken(false) } : null}
+                        globalHistoryOpen={globalHistoryOpen}
+                        historyOpen={historyOpen.has(section.id)}
+                        onToggleHistory={() => toggleHistory(section.id)}
+                        catalogNos={stats.catalogNos}
+                        brokenKeys={brokenKeys}
+                        onMarkBroken={markBroken}
+                        onPreview={setLightbox}
+                        onRefine={card => { setCanvasEdit(null); setCanvasCard(card) }}
+                        onImg2Img={lead => setDrawer({ reference: lead })}
+                        onBind={setBindCard}
+                        onDelete={handleDeleteAsset}
+                      />
+                    )
+                  })}
+                  {remainingArticles > 0 ? (
+                    <button
+                      type="button"
+                      className="ws-lib-fold ws-lib-more"
+                      onClick={() => setArticleLimit(n => n + ARTICLE_PAGE_SIZE)}
+                    >
+                      <span>更早的 {remainingArticles} 篇　按文章继续往下翻 ↓</span>
+                    </button>
+                  ) : null}
+                  {remainingFlatCards > 0 ? (
+                    <button
+                      type="button"
+                      className="ws-lib-fold ws-lib-more"
+                      onClick={() => setFlatLimit(n => n + FLAT_PAGE_SIZE)}
+                    >
+                      <span>更早的 {remainingFlatCards} 张　继续往下翻 ↓</span>
+                    </button>
+                  ) : null}
+                </>
               )
-            })}
+            })()}
           </>
         )}
 
@@ -638,7 +719,7 @@ function DevelopingCard({ job }) {
 }
 
 function LibrarySection({
-  section, ordinal, isLoose, isFlat, runningJobs,
+  section, ordinal, isLoose, isFlat, articleMeta, isDesk, runningJobs,
   collapsed, onToggleCollapsed, onOnlyAssets,
   globalHistoryOpen, historyOpen, onToggleHistory,
   catalogNos, brokenKeys, onMarkBroken, onPreview,
@@ -658,7 +739,65 @@ function LibrarySection({
     return parts
   }, [isArticle, section.cards, section.hiddenCovers])
 
-  const updatedText = isArticle && section.updatedAt ? `${shortDate(section.updatedAt)} 改过` : ''
+  const statusInfo = isArticle ? articleStatusInfo(articleMeta, section.updatedAt) : null
+
+  const splitHistory = isArticle && !globalHistoryOpen && historyOpen
+  const mainCards = React.useMemo(
+    () => (splitHistory ? section.cards.filter(c => !(cardKind(c) === 'cover' && !c.inUse)) : section.cards),
+    [splitHistory, section.cards],
+  )
+  const historyCards = React.useMemo(() => {
+    if (!isArticle || globalHistoryOpen) return []
+    if (historyOpen) return section.cards.filter(c => cardKind(c) === 'cover' && !c.inUse)
+    return section.hiddenCards ?? []
+  }, [isArticle, globalHistoryOpen, historyOpen, section.cards, section.hiddenCards])
+
+  const showHistoryFold = isArticle && !collapsed && !globalHistoryOpen && historyCards.length > 0
+  const foldAtTop = showHistoryFold && mainCards.length > 4
+
+  const historyFoldBlock = showHistoryFold ? (
+    <div className={`ws-lib-fold-wrap${foldAtTop ? ' is-top' : ''}`}>
+      <button
+        type="button"
+        className={`ws-lib-fold${historyOpen ? ' is-open' : ''}`}
+        aria-expanded={historyOpen}
+        onClick={onToggleHistory}
+      >
+        <span className="ws-lib-fold-strip" aria-hidden="true">
+          {historyCards.slice(0, 4).map(card => (
+            <img key={card.chainKey} src={apiUrl(card.lead.url)} alt="" loading="lazy" decoding="async" />
+          ))}
+        </span>
+        <span>
+          {historyOpen
+            ? `收起 ${historyCards.length} 张历史封面候选　↑`
+            : `另有 ${historyCards.length} 张历史封面候选　展开 ↓`}
+        </span>
+      </button>
+
+      {historyOpen ? (
+        <div className="ws-lib-history-drawer">
+          <div className="ws-lib-sheet is-history">
+            {historyCards.map(card => (
+              <LibraryCard
+                key={card.chainKey}
+                card={card}
+                catalogNo={catalogNos.get(card.chainKey) ?? '0000'}
+                broken={Boolean(card.lead.broken) || brokenKeys.has(card.lead.key)}
+                onMarkBroken={onMarkBroken}
+                onPreview={onPreview}
+                onRefine={onRefine}
+                onImg2Img={onImg2Img}
+                onBind={onBind}
+                onDelete={onDelete}
+                showArticleTitle={false}
+              />
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  ) : null
 
   return (
     <section className={`ws-lib-group${isLoose ? ' is-loose' : ''}`} aria-label={section.title || '全部印样'}>
@@ -680,23 +819,38 @@ function LibrarySection({
               </>
             ) : (
               <>
-                {updatedText ? <span>{updatedText}</span> : null}
+                {statusInfo ? (
+                  <span className={statusInfo.tone === 'ok' ? 'ws-lib-st-ok' : undefined}>{statusInfo.text}</span>
+                ) : null}
+                {isDesk ? <span className="ws-lib-seal">案头</span> : null}
                 <button type="button" className="ws-lib-ulink" onClick={() => openArticleInPaper(section.id)}>去稿面</button>
               </>
             )}
           </div>
           {breakdown.length > 0 ? (
             <div className="ws-lib-gsub">
-              {breakdown.map(text => <span key={text}>{text}</span>)}
+              {breakdown.map(text => (
+                showHistoryFold && text.startsWith('历史候选 ') ? (
+                  <span key={text}>
+                    <button type="button" className="ws-lib-gsub-btn" aria-expanded={historyOpen} onClick={onToggleHistory}>
+                      {text}
+                    </button>
+                  </span>
+                ) : (
+                  <span key={text}>{text}</span>
+                )
+              ))}
             </div>
           ) : null}
         </header>
       ) : null}
 
+      {foldAtTop ? historyFoldBlock : null}
+
       {collapsed ? null : (
         <div className="ws-lib-sheet">
           {runningJobs.map(job => <DevelopingCard key={job.id} job={job} />)}
-          {section.cards.map(card => (
+          {mainCards.map(card => (
             <LibraryCard
               key={card.chainKey}
               card={card}
@@ -714,27 +868,7 @@ function LibrarySection({
         </div>
       )}
 
-      {isArticle && !collapsed && !globalHistoryOpen && (section.hiddenCovers > 0 || (historyOpen && section.cards.some(c => cardKind(c) === 'cover' && !c.inUse))) ? (
-        <button
-          type="button"
-          className="ws-lib-fold"
-          aria-pressed={historyOpen}
-          onClick={onToggleHistory}
-        >
-          {section.hiddenCards?.length > 0 ? (
-            <span className="ws-lib-fold-strip" aria-hidden="true">
-              {section.hiddenCards.slice(0, 4).map(card => (
-                <img key={card.chainKey} src={apiUrl(card.lead.url)} alt="" loading="lazy" decoding="async" />
-              ))}
-            </span>
-          ) : null}
-          <span>
-            {section.hiddenCovers > 0
-              ? `另有 ${section.hiddenCovers} 张历史封面候选　展开 ↓`
-              : '收起历史封面候选 ↑'}
-          </span>
-        </button>
-      ) : null}
+      {!foldAtTop ? historyFoldBlock : null}
     </section>
   )
 }
@@ -863,7 +997,11 @@ function LibraryLightbox({ card, catalogNo, onClose, onRefine, onImg2Img, onBind
   const isRemoteBody = kind === 'body' && /^https?:/.test(lead.url)
   const title = cardTitle(card)
   const confirmOpen = Boolean(useStudio(s => s.confirmDialog))
+  const [promptOpen, setPromptOpen] = React.useState(false)
+  const [copiedPrompt, setCopiedPrompt] = React.useState(false)
   const dialogRef = React.useRef(null)
+  const promptText = String(lead.prompt ?? '').trim()
+  const isLongPrompt = promptText.length > 110 || promptText.includes('\n')
 
   React.useEffect(() => {
     const previous = document.activeElement
@@ -941,9 +1079,6 @@ function LibraryLightbox({ card, catalogNo, onClose, onRefine, onImg2Img, onBind
             {!isRemoteBody ? (
               <a className="ws-lib-btn is-line" href={apiUrl(`${lead.url}${lead.url.includes('?') ? '&' : '?'}download=1`)} download>下载原图</a>
             ) : null}
-            {lead.prompt ? (
-              <button type="button" className="ws-lib-btn is-line" onClick={() => copyText(lead.prompt, '已复制提示词')}>复制提示词</button>
-            ) : null}
             {isAsset ? <button type="button" className="ws-lib-btn is-line" onClick={() => onDelete(card)}>删除</button> : null}
             <button type="button" className="ws-lib-lb-close" aria-label="关闭预览" onClick={onClose}>×</button>
           </div>
@@ -954,12 +1089,55 @@ function LibraryLightbox({ card, catalogNo, onClose, onRefine, onImg2Img, onBind
           </div>
         </div>
         <footer className="ws-lib-lb-foot">
-          <span>
-            {card.articleTitle ? `所属稿件：${card.articleTitle}` : '未绑定到文章'}
-            {lead.createdAt ? ` · ${shortDateTime(lead.createdAt)}` : ''}
-            {lead.model ? ` · ${lead.model}` : ''}
-          </span>
-          {lead.prompt ? <p className="ws-lib-lb-prompt">{lead.prompt}</p> : null}
+          <div className="ws-lib-lb-meta">
+            <span className="ws-lib-lb-meta-main" title={card.articleTitle || ''}>
+              {card.articleTitle ? `所属稿件：${card.articleTitle}` : '未绑定到文章'}
+              {lead.createdAt ? ` · ${shortDateTime(lead.createdAt)}` : ''}
+              {lead.model ? ` · ${lead.model}` : ''}
+            </span>
+            {promptText ? (
+              <div className="ws-lib-lb-meta-ops">
+                <span className="ws-lib-lb-chars">{promptText.length.toLocaleString('en-US')} 字</span>
+                {isLongPrompt ? (
+                  <button
+                    type="button"
+                    className="ws-lib-ulink"
+                    aria-expanded={promptOpen}
+                    onClick={() => setPromptOpen(v => !v)}
+                  >
+                    {promptOpen ? '收起提示词 ↑' : '展开提示词 ↓'}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={`ws-lib-ulink${copiedPrompt ? ' is-copied' : ''}`}
+                  onClick={() => {
+                    copyText(promptText, '已复制提示词')
+                    setCopiedPrompt(true)
+                    setTimeout(() => setCopiedPrompt(false), 1600)
+                  }}
+                >
+                  {copiedPrompt ? '已复制 ✓' : '复制提示词'}
+                </button>
+              </div>
+            ) : null}
+          </div>
+          {promptText ? (
+            isLongPrompt && !promptOpen ? (
+              <button
+                type="button"
+                className="ws-lib-lb-prompt-box is-clamped"
+                onClick={() => setPromptOpen(true)}
+                title="点击展开完整提示词"
+              >
+                <span className="ws-lib-lb-prompt">{promptText}</span>
+              </button>
+            ) : (
+              <div className={`ws-lib-lb-prompt-box${isLongPrompt ? ' is-open' : ''}`}>
+                <p className="ws-lib-lb-prompt">{promptText}</p>
+              </div>
+            )
+          ) : null}
         </footer>
       </div>
     </div>
