@@ -129,3 +129,36 @@ test('library/annotate 通过 JSON body 保存最多 200 个标注与 baseAssetI
   assert.equal(item.annotations.length, 200)
   assert.equal(item.baseAssetId, base.body.uploadedAssetId)
 })
+
+test('library/import 对 WebP 远程正文图返回 needsTranscode，snapshot 上传去重并被后续 import 复用', async () => {
+  const { PNG } = await import('pngjs')
+  const png = PNG.sync.write({ width: 2, height: 2, data: Buffer.alloc(16, 120) })
+  const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(16)])
+  const { request, article } = await setupLibrary({
+    fetchImpl: async () => new Response(webp, { headers: { 'content-type': 'image/webp' } }),
+  })
+  const ref = { kind: 'body', articleId: article.id, blockId: article.blocks[1].id, index: 0 }
+
+  const imported = await request('library/import', { ref })
+  assert.equal(imported.status, 200, imported.body.error)
+  assert.equal(imported.body.needsTranscode, true)
+  assert.equal(imported.body.mimeType, 'image/webp')
+  assert.equal(imported.body.dataUrl, `data:image/webp;base64,${webp.toString('base64')}`)
+
+  const badNoParent = await request('library/upload?origin=snapshot', png)
+  assert.equal(badNoParent.status, 400)
+
+  const q = new URLSearchParams({ origin: 'snapshot', parent: JSON.stringify(ref) })
+  const firstUpload = await request(`library/upload?${q}`, png)
+  assert.equal(firstUpload.status, 200, firstUpload.body.error)
+  assert.ok(firstUpload.body.uploadedAssetId)
+
+  const duplicateUpload = await request(`library/upload?${q}`, png)
+  assert.equal(duplicateUpload.status, 200, duplicateUpload.body.error)
+  assert.equal(duplicateUpload.body.uploadedAssetId, firstUpload.body.uploadedAssetId)
+
+  const reused = await request('library/import', { ref })
+  assert.equal(reused.status, 200, reused.body.error)
+  assert.equal(reused.body.assetId, firstUpload.body.uploadedAssetId)
+  assert.equal(reused.body.needsTranscode, undefined)
+})

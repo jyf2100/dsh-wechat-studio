@@ -6,7 +6,7 @@ import { addAssetRecord, assertAssetId, findAsset, LIBRARY_LIMITS, LIBRARY_MIME,
 import { applyAsset } from './library-apply.js'
 import { bindAsset, preflightBindTarget } from './library-bind.js'
 import { getLibraryJobMask, listLibraryJobs as jobsOf, startLibraryEdit, startLibraryGeneration, validateGenerateInput } from './library-jobs.js'
-import { readRefImage } from './library-refs.js'
+import { readRefImageOrRaw } from './library-refs.js'
 
 export function isLibraryPath(path) {
   return path === 'library' || path.startsWith('library/')
@@ -97,11 +97,18 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
   if (path === 'library/upload') {
     const buffer = await helpers.readBuffer(req, LIBRARY_LIMITS.maxBytes)
     const origin = url.searchParams.get('origin') ?? 'upload'
-    if (!['upload', 'refine'].includes(origin)) return helpers.json(res, 400, { error: '素材来源无效。' })
+    if (!['upload', 'refine', 'snapshot'].includes(origin)) return helpers.json(res, 400, { error: '素材来源无效。' })
     const parentRef = parseParentParam(url.searchParams.get('parent'))
     const annotations = parseAnnotationsParam(url.searchParams.get('annotations'))
+    const libraryStore = libraryStoreFor(store)
+    if (origin === 'snapshot') {
+      if (!parentRef || parentRef.kind === 'asset') return helpers.json(res, 400, { error: '快照缺少有效的原图引用。' })
+      const chainKey = refKey(parentRef)
+      const existing = (await libraryStore.read()).assets.find(item => item.origin === 'snapshot' && item.chainKey === chainKey)
+      if (existing) return helpers.json(res, 200, { ...(await libraryView(deps)), uploadedAssetId: existing.id })
+    }
     const file = await saveLibraryFile(store.root, buffer)
-    const record = await libraryStoreFor(store).update(state => addAssetRecord(state, { file, origin, parentRef, annotations }))
+    const record = await libraryStore.update(state => addAssetRecord(state, { file, origin, parentRef, annotations }))
     return helpers.json(res, 200, { ...(await libraryView(deps)), uploadedAssetId: record.id })
   }
   const body = await helpers.readJson(req, path === 'library/edit' ? 10_000_000 : undefined)
@@ -117,8 +124,15 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
       const existing = (await libraryStore.read()).assets.find(item => item.origin === 'snapshot' && item.chainKey === chainKey)
       if (existing) return helpers.json(res, 200, { assetId: existing.id, library: await libraryView(deps) })
       const [state, library] = await Promise.all([store.read(), libraryStore.read()])
-      const buffer = await readRefImage({ root: store.root, articles: state.articles, library, fetchImpl: deps.fetchImpl }, body.ref)
-      const file = await saveLibraryFile(store.root, buffer)
+      const fetched = await readRefImageOrRaw({ root: store.root, articles: state.articles, library, fetchImpl: deps.fetchImpl }, body.ref)
+      if (!fetched.format && fetched.mimeType) {
+        return helpers.json(res, 200, {
+          needsTranscode: true,
+          mimeType: fetched.mimeType,
+          dataUrl: `data:${fetched.mimeType};base64,${fetched.buffer.toString('base64')}`,
+        })
+      }
+      const file = await saveLibraryFile(store.root, fetched.buffer)
       const record = await libraryStore.update(next => addAssetRecord(next, { file, origin: 'snapshot', parentRef: body.ref }))
       return helpers.json(res, 200, { assetId: record.id, library: await libraryView(deps) })
     }

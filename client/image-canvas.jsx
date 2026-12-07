@@ -225,6 +225,22 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     setLoading(false)
   }, [])
 
+  const transcodeDataUrlToPngBlob = async dataUrl => {
+    const img = new Image()
+    img.decoding = 'async'
+    img.src = dataUrl
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    const ctx = canvas.getContext('2d')
+    if (!ctx || !canvas.width || !canvas.height) throw new Error('无法解码这张图片。')
+    ctx.drawImage(img, 0, 0)
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+    if (!blob) throw new Error('图片转码失败。')
+    return blob
+  }
+
   React.useEffect(() => {
     let alive = true
     const open = async () => {
@@ -234,9 +250,26 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
       if (!id) {
         const res = await postJson('library/import', { ref: card.lead.ref })
         if (!alive) return
-        setState({ library: res.library })
-        id = res.assetId
-        baseId = res.assetId
+        if (res.needsTranscode && res.dataUrl) {
+          const pngBlob = await transcodeDataUrlToPngBlob(res.dataUrl)
+          if (!alive) return
+          const uploaded = await uploadLibraryImage(pngBlob, {
+            origin: 'snapshot',
+            parent: JSON.stringify(card.lead.ref),
+          })
+          if (!alive) return
+          if (!uploaded?.uploadedAssetId) {
+            onClose()
+            return
+          }
+          if (res.mimeType === 'image/gif') toast('动图已取首帧进入画布，精修保存后为静态图片')
+          id = uploaded.uploadedAssetId
+          baseId = uploaded.uploadedAssetId
+        } else {
+          setState({ library: res.library })
+          id = res.assetId
+          baseId = res.assetId
+        }
         layers = []
         setAssetId(id)
         setBaseAssetId(baseId)

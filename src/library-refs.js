@@ -24,7 +24,30 @@ export function bodySource(article, blockId, index) {
   return { block, src: found.src }
 }
 
-async function fetchRemote(url, fetchImpl) {
+export function detectTranscodableImageMime(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null
+  if (buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') return 'image/webp'
+  const head6 = buffer.toString('ascii', 0, 6)
+  if (head6 === 'GIF87a' || head6 === 'GIF89a') return 'image/gif'
+  if (buffer.toString('ascii', 4, 8) === 'ftyp') {
+    const brand = buffer.toString('ascii', 8, 12)
+    if (brand === 'avif' || brand === 'avis') return 'image/avif'
+  }
+  if (buffer.length >= 26 && buffer[0] === 0x42 && buffer[1] === 0x4d) return 'image/bmp'
+  return null
+}
+
+function classifyImageBuffer(buffer, { allowTranscode = false } = {}) {
+  const format = detectImageFormat(buffer)
+  if (format) return { buffer, format, mimeType: null }
+  if (allowTranscode) {
+    const mimeType = detectTranscodableImageMime(buffer)
+    if (mimeType) return { buffer, format: null, mimeType }
+  }
+  throw Object.assign(new Error('这张图片不是 PNG 或 JPEG，暂时不能精修。'), { status: 400 })
+}
+
+async function fetchRemote(url, fetchImpl = fetch, options = {}) {
   if (!/^https:\/\//i.test(url)) throw Object.assign(new Error('只支持 https 图片链接。'), { status: 400 })
   const res = await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(30_000) })
   if (!res.ok) throw Object.assign(new Error(`图片下载失败（${res.status}），链接可能已失效。`), { status: 409 })
@@ -32,28 +55,31 @@ async function fetchRemote(url, fetchImpl) {
   if (declared > LIBRARY_LIMITS.maxBytes) throw Object.assign(new Error('图片超过 24 MB。'), { status: 400 })
   const buffer = Buffer.from(await res.arrayBuffer())
   if (buffer.length > LIBRARY_LIMITS.maxBytes) throw Object.assign(new Error('图片超过 24 MB。'), { status: 400 })
-  if (!detectImageFormat(buffer)) throw Object.assign(new Error('这张图片不是 PNG 或 JPEG，暂时不能精修。'), { status: 400 })
-  return buffer
+  return classifyImageBuffer(buffer, options)
 }
 
-/** @param {{ root: string, articles: object[], library: object, fetchImpl: Function }} ctx */
-export async function readRefImage(ctx, ref) {
+/** @param {{ root: string, articles: object[], library: object, fetchImpl?: Function }} ctx */
+export async function readRefImageOrRaw(ctx, ref) {
   switch (ref?.kind) {
     case 'asset': {
       const asset = findAsset(ctx.library, ref.assetId)
-      return readLibraryFile(ctx.root, asset.id, asset.format)
+      const buffer = await readLibraryFile(ctx.root, asset.id, asset.format)
+      return { buffer, format: asset.format, mimeType: null }
     }
     case 'cover': {
       const article = article404(ctx.articles, ref.articleId)
       const run = coverRuns(article).find(item => item.images?.some(image => image.id === ref.imageId))
       if (!run) throw Object.assign(new Error('这篇文章没有这张封面。'), { status: 404 })
-      return readCover(ctx.root, ref.imageId, run.format ?? 'png')
+      const format = run.format ?? 'png'
+      const buffer = await readCover(ctx.root, ref.imageId, format)
+      return { buffer, format, mimeType: null }
     }
     case 'inline': {
       const article = article404(ctx.articles, ref.articleId)
       const diagram = article.inlineDiagrams?.find(item => item.id === ref.diagramId)
       if (!diagram?.assetId) throw Object.assign(new Error('这条插图还没有生成图片。'), { status: 404 })
-      return readInlineImage(ctx.root, diagram.assetId, 'png')
+      const buffer = await readInlineImage(ctx.root, diagram.assetId, 'png')
+      return { buffer, format: 'png', mimeType: null }
     }
     case 'body': {
       const article = article404(ctx.articles, ref.articleId)
@@ -61,14 +87,20 @@ export async function readRefImage(ctx, ref) {
       const prep = PREP_RE.exec(src)
       if (prep) {
         const { buffer } = await readPrepAsset(ctx.root, prep[1].toLowerCase(), prep[2].toLowerCase())
-        if (!detectImageFormat(buffer)) throw Object.assign(new Error('这张图片不是 PNG 或 JPEG，暂时不能精修。'), { status: 400 })
-        return buffer
+        return classifyImageBuffer(buffer, { allowTranscode: true })
       }
-      return fetchRemote(src, ctx.fetchImpl)
+      return fetchRemote(src, ctx.fetchImpl, { allowTranscode: true })
     }
     default:
       throw Object.assign(new Error('无效的图片引用。'), { status: 400 })
   }
+}
+
+/** @param {{ root: string, articles: object[], library: object, fetchImpl?: Function }} ctx */
+export async function readRefImage(ctx, ref) {
+  const result = await readRefImageOrRaw(ctx, ref)
+  if (!result.format) throw Object.assign(new Error('这张图片不是 PNG 或 JPEG，暂时不能精修。'), { status: 400 })
+  return result.buffer
 }
 
 export function toDataUrl(buffer) {

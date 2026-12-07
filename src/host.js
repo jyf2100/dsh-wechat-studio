@@ -3017,7 +3017,7 @@ export function requestRejection(ctx, req) {
 export function createHandler(ctx, {
   store = new Store(),
   prepStore = new JsonStore(store.root, { file: 'prep.json', empty: PREP_EMPTY }),
-  fetchImpl,
+  fetchImpl = fetch,
   getAuthCtx,
   isolateSelection = false,
   selectionFile = null,
