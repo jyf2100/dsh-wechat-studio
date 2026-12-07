@@ -1,8 +1,8 @@
 import React from 'react'
-import { SlidingTabs } from './motion.jsx'
+import { SlidingTabs, usePresence } from './motion.jsx'
 import { prepAct, toast } from './state.js'
 import { getHostKind } from './runtime.js'
-import { noteDisplayText } from './prep-model.js'
+import { bagTimetable, noteDisplayText } from './prep-model.js'
 import { PrepIcon, prepAssetUrl, formatRelativeTime, extractImageFromTransfer } from './prep-shared.jsx'
 
 const NOTE_FILTER_TABS = [
@@ -12,6 +12,222 @@ const NOTE_FILTER_TABS = [
 ]
 
 const bagLabel = bag => (bag.type === 'sponsored' ? `商单 · ${bag.title}` : bag.title)
+
+// 投递单：代替原生 <select>，和交稿时刻表同一套语言（日期、商印、倒计时）。
+// 宿主只提供 react，没有 react-dom，所以弹层不走 portal，就地绝对定位，空间不够时向上翻。
+export function BagTargetPicker({ bags, targetBag, onChange, disabled, lead = '放进', onPicked }) {
+  const [open, setOpen] = React.useState(false)
+  const [activeKey, setActiveKey] = React.useState(null) // null = 纸条，其余为袋子 id
+  const [openNow, setOpenNow] = React.useState(() => Date.now())
+  const [pos, setPos] = React.useState(null)
+  const presence = usePresence(open)
+  const wrapRef = React.useRef(null)
+  const btnRef = React.useRef(null)
+  const popRef = React.useRef(null)
+  const listId = React.useId()
+  // 倒计时按打开那一刻的时间算；跨午夜后重开弹层会拿到新值
+  const rows = React.useMemo(() => bagTimetable(bags, openNow).rows, [bags, openNow])
+  const count = rows.length + 1
+  const indexOf = id => (id === null ? 0 : Math.max(0, rows.findIndex(row => row.bag.id === id) + 1))
+  const selectedIndex = indexOf(targetBag?.id ?? null)
+  // 弹层开着时袋子可能被删掉或换序，活动项按 id 找，找不到就落回「纸条」
+  const activeIndex = indexOf(activeKey)
+
+  const place = React.useCallback(() => {
+    const btn = btnRef.current
+    if (!btn) return
+    const rect = btn.getBoundingClientRect()
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const width = Math.min(360, vw - 24)
+    const wanted = Math.min(372, 104 + rows.length * 42)
+    const below = vh - rect.bottom - 16
+    const above = rect.top - 16
+    const up = below < wanted && above > below
+    const shift = Math.min(0, vw - 12 - (rect.left - 10 + width))
+    setPos({
+      left: -10 + shift,
+      width,
+      maxHeight: Math.max(150, Math.min(372, up ? above : below)),
+      up,
+    })
+  }, [rows.length])
+
+  const close = React.useCallback(returnFocus => {
+    setOpen(false)
+    if (returnFocus) btnRef.current?.focus({ preventScroll: true })
+  }, [])
+
+  const show = () => {
+    if (disabled) return
+    setOpenNow(Date.now())
+    place()
+    setActiveKey(targetBag?.id ?? null)
+    setOpen(true)
+  }
+
+  const pick = index => {
+    const row = index > 0 ? rows[index - 1] : null
+    if (index > 0 && !row) return
+    onChange(row ? row.bag.id : null)
+    setOpen(false)
+    if (onPicked) onPicked()
+    else btnRef.current?.focus({ preventScroll: true })
+  }
+
+  React.useEffect(() => {
+    if (!open) return undefined
+    const dismiss = event => {
+      if (wrapRef.current?.contains(event.target)) return
+      close(false)
+    }
+    const reflow = () => place()
+    document.addEventListener('pointerdown', dismiss, true)
+    window.addEventListener('resize', reflow)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss, true)
+      window.removeEventListener('resize', reflow)
+    }
+  }, [open, close, place])
+
+  // 弹层比 open 晚一拍挂载（usePresence），挂上之后再把焦点交给它
+  const popMounted = open && presence.mounted && Boolean(pos)
+  React.useEffect(() => {
+    if (popMounted) popRef.current?.focus({ preventScroll: true })
+  }, [popMounted])
+
+  React.useEffect(() => {
+    if (!popMounted) return
+    popRef.current?.querySelector(`[data-index="${activeIndex}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [popMounted, activeIndex])
+
+  React.useEffect(() => {
+    if (disabled && open) close(false)
+  }, [disabled, open, close])
+
+  const onListKeyDown = event => {
+    event.stopPropagation()
+    if (event.nativeEvent.isComposing) return
+    const keyAt = index => (index === 0 ? null : rows[index - 1]?.bag.id ?? null)
+    const move = next => { event.preventDefault(); setActiveKey(keyAt((next + count) % count)) }
+    switch (event.key) {
+      case 'ArrowDown': move(activeIndex + 1); break
+      case 'ArrowUp': move(activeIndex - 1); break
+      case 'Home': move(0); break
+      case 'End': move(count - 1); break
+      case 'Enter':
+      case ' ':
+        event.preventDefault()
+        pick(activeIndex)
+        break
+      case 'Escape':
+      case 'Tab':
+        event.preventDefault()
+        close(true)
+        break
+      default:
+    }
+  }
+
+  const optionId = index => `${listId}-o${index}`
+  const isSponsoredTarget = targetBag?.type === 'sponsored'
+
+  return (
+    <span ref={wrapRef} className="ws-prep-target-wrap">
+      <button
+        ref={btnRef}
+        type="button"
+        className={`ws-prep-cap-target ws-prep-target${open ? ' is-open' : ''}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        aria-label={`${lead}：${targetBag ? bagLabel(targetBag) : '纸条'}`}
+        disabled={disabled}
+        onClick={() => (open ? close(false) : show())}
+        onKeyDown={event => {
+          if (open) {
+            onListKeyDown(event)
+            return
+          }
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            show()
+          }
+        }}
+      >
+        <span className="ws-prep-target-lead" aria-hidden="true">{lead}</span>
+        <span className="ws-prep-target-value" aria-hidden="true">
+          {isSponsoredTarget ? <i className="ws-prep-seal">商</i> : null}
+          <b>{targetBag ? targetBag.title : '纸条'}</b>
+        </span>
+        <PrepIcon name="down" size={12} />
+      </button>
+      {presence.mounted && pos ? (
+        <div
+          ref={popRef}
+          id={listId}
+          className={`ws-prep-target-pop${pos.up ? ' is-up' : ''}${presence.closing ? ' is-closing' : ''}`}
+          style={{ left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
+          role="listbox"
+          tabIndex={-1}
+          aria-label={`${lead}哪里`}
+          aria-activedescendant={optionId(activeIndex)}
+          onKeyDown={onListKeyDown}
+        >
+          <div className="ws-prep-target-head" aria-hidden="true">
+            <span>{lead}</span>
+            <small>↑↓ 挑 · ⏎ 定</small>
+          </div>
+          <div
+            id={optionId(0)}
+            data-index={0}
+            role="option"
+            aria-selected={selectedIndex === 0}
+            className={`ws-prep-target-opt is-loose${activeIndex === 0 ? ' is-active' : ''}${selectedIndex === 0 ? ' is-selected' : ''}`}
+            onPointerMove={() => activeIndex !== 0 && setActiveKey(null)}
+            onClick={() => pick(0)}
+          >
+            <span className="ws-prep-target-when" aria-hidden="true">—</span>
+            <span className="ws-prep-target-name">
+              <b>纸条</b>
+              <small>先散放着，回头再归袋</small>
+            </span>
+          </div>
+          {rows.length ? (
+            <>
+              <div className="ws-prep-target-sep" aria-hidden="true"><span>选题袋</span><i /></div>
+              {rows.map((row, i) => {
+                const index = i + 1
+                const { bag, clock } = row
+                return (
+                  <div
+                    key={bag.id}
+                    id={optionId(index)}
+                    data-index={index}
+                    role="option"
+                    aria-selected={selectedIndex === index}
+                    className={`ws-prep-target-opt is-${row.tone}${activeIndex === index ? ' is-active' : ''}${selectedIndex === index ? ' is-selected' : ''}`}
+                    onPointerMove={() => activeIndex !== index && setActiveKey(bag.id)}
+                    onClick={() => pick(index)}
+                  >
+                    <span className="ws-prep-target-when" aria-hidden="true">{clock ? clock.day : '未定'}</span>
+                    <span className="ws-prep-target-name">
+                      {bag.type === 'sponsored' ? <><i className="ws-prep-seal" aria-hidden="true">商</i><span className="ws-sr-only">商单 </span></> : null}
+                      <b>{bag.title}</b>
+                    </span>
+                    {row.label ? <span className="ws-prep-target-left">{row.label}</span> : null}
+                  </div>
+                )
+              })}
+            </>
+          ) : (
+            <p className="ws-prep-target-empty">还没有在攒料的选题袋。</p>
+          )}
+        </div>
+      ) : null}
+    </span>
+  )
+}
 
 export function CaptureBox({
   inputRef,
@@ -109,20 +325,15 @@ export function CaptureBox({
             e.target.value = ''
           }}
         />
-        <label className="ws-prep-cap-target">
-          <span className="ws-prep-cap-target-text" aria-hidden="true">放进 <b>{targetBag ? targetBag.title : '纸条'}</b></span>
-          <PrepIcon name="down" size={12} />
-          <select
-            aria-label="投递目标"
-            value={targetBag?.id ?? ''}
-            disabled={capturing}
-            onChange={e => onTargetChange(e.target.value || null)}
-          >
-            <option value="">纸条</option>
-            {bags.map(bag => <option key={bag.id} value={bag.id}>{bagLabel(bag)}</option>)}
-          </select>
-        </label>
-        <span className="ws-prep-cap-hint" aria-hidden="true">Shift+⏎ 换行</span>
+        <BagTargetPicker
+          bags={bags}
+          targetBag={targetBag}
+          disabled={capturing}
+          onChange={onTargetChange}
+          onPicked={() => inputRef.current?.focus({ preventScroll: true })}
+        />
+
+        <span className="ws-prep-cap-hint" aria-hidden="true">⇧⏎ 换行</span>
         <button
           type="button"
           className="ws-prep-cap-submit"
@@ -130,6 +341,7 @@ export function CaptureBox({
           onClick={onSubmit}
         >
           {capturing ? '记录中…' : targetBag ? '投递' : '记下'}
+          {capturing ? null : <kbd aria-hidden="true">⏎</kbd>}
         </button>
       </div>
     </section>
@@ -293,10 +505,6 @@ export function NoteRow({
           onChange={() => onToggleSelect(note.id)}
         />
       </label>
-
-      <i className="ws-prep-note-kind" aria-hidden="true">
-        {note.kind === 'link' ? '链' : note.kind === 'image' ? '图' : '文'}
-      </i>
 
       <div className="ws-prep-note-main">
         {note.kind === 'image' && note.image ? (

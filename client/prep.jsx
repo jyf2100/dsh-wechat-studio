@@ -5,6 +5,7 @@ import { usePresence } from './motion.jsx'
 import { summarizePrep } from './prep-model.js'
 import { copyText, openPrepBag, prepAct, setQuickCaptureOpen, toast, uploadPrepAsset, useStudio } from './state.js'
 import { PrepIcon, quickShortcutLabel, prepAssetUrl, extractImageFromTransfer, validateImageFile, useFilePreview, ImageLightbox } from './prep-shared.jsx'
+import { BagTargetPicker } from './prep-notes.jsx'
 
 export { PrepView } from './prep-page.jsx'
 export { BagDrawer } from './prep-drawer.jsx'
@@ -84,6 +85,8 @@ export function QuickCaptureModal() {
   React.useEffect(() => {
     if (!open) return undefined
     const onKey = event => {
+      // 投递单弹层开着时，Esc 只收起弹层（只认本弹窗内的，免得被页面其他弹层挡住）
+      if (event.key === 'Escape' && modalRef.current?.querySelector('.ws-prep-target-pop:not(.is-closing)')) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
@@ -231,19 +234,15 @@ export function QuickCaptureModal() {
               e.target.value = ''
             }}
           />
-          <label className="ws-prep-cap-target">
-            <span className="ws-prep-cap-target-text" aria-hidden="true">投递至 <b>{targetBag ? targetBag.title : '纸条'}</b></span>
-            <PrepIcon name="down" size={12} />
-            <select
-              aria-label="投递目标"
-              value={targetBagId ?? ''}
-              disabled={submitting}
-              onChange={e => setTargetBagId(e.target.value || null)}
-            >
-              <option value="">纸条</option>
-              {capsules.map(bag => <option key={bag.id} value={bag.id}>{bag.type === 'sponsored' ? `商单 · ${bag.title}` : bag.title}</option>)}
-            </select>
-          </label>
+          <BagTargetPicker
+            bags={capsules}
+            targetBag={targetBag}
+            disabled={submitting}
+            lead="投递至"
+            onChange={setTargetBagId}
+            onPicked={() => inputRef.current?.focus({ preventScroll: true })}
+          />
+
           <span className="ws-muted ws-small ws-grow">Enter 记下 · Shift+Enter 换行 · Esc 关闭</span>
           <button type="button" className="ws-prep-btn is-ghost" disabled={submitting} onClick={close}>取消</button>
           <button

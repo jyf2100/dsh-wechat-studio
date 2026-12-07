@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import {
   bagDue,
   bagSnippet,
+  bagTimetable,
   briefEmpty,
   formatDueCountdown,
   isEditableTarget,
@@ -12,6 +13,7 @@ import {
   parseSellingPointBlocks,
   prepDateline,
   prepOverview,
+  prepShortDate,
   summarizeExtractedBrief,
   summarizePrep,
 } from '../client/prep-model.js'
@@ -300,6 +302,46 @@ test('bagDue 覆盖过期、今天、3 天内、远期、无日期和坏日期',
   }
 })
 
+test('bagTimetable 同日只写一次日期、换月才写月份、逾期后插今天线', () => {
+  const now = new Date(2026, 11, 7, 9)
+  const bag = (id, targetDate) => ({ id, targetDate })
+  const { rows, todayIndex } = bagTimetable([
+    bag('a', '2026-11-30'),
+    bag('b', '2026-12-03'),
+    bag('c', '2026-12-07'),
+    bag('d', '2026-12-08'),
+    bag('e', '2026-12-08'),
+    bag('f', '2027-01-02'),
+    bag('g', null),
+    bag('h', ''),
+  ], now)
+  assert.deepEqual(rows.map(r => [r.bag.id, r.label, r.tone, r.showDate, r.showMonth]), [
+    ['a', '逾期 7 天', 'bad', true, true],
+    ['b', '逾期 4 天', 'bad', true, true],
+    ['c', '今天交', 'bad', true, false],
+    ['d', '剩 1 天', 'strong', true, false],
+    ['e', '剩 1 天', 'strong', false, false],
+    ['f', '剩 26 天', 'normal', true, true],
+    ['g', '', 'muted', true, false],
+    ['h', '', 'muted', false, false],
+  ])
+  assert.deepEqual(rows[1].clock, { key: '2026-12-03', day: '03', month: '12月', weekday: '周四', diff: -4 })
+  assert.equal(todayIndex, 2)
+})
+
+test('bagTimetable 没有逾期或全部逾期时不插今天线', () => {
+  const now = new Date(2026, 11, 7, 9)
+  assert.equal(bagTimetable([{ targetDate: '2026-12-09' }, { targetDate: null }], now).todayIndex, -1)
+  assert.equal(bagTimetable([{ targetDate: '2026-12-01' }, { targetDate: '2026-12-02' }], now).todayIndex, -1)
+  assert.deepEqual(bagTimetable(null, now), { rows: [], todayIndex: -1 })
+})
+
+test('prepShortDate 输出月/日，坏值为空', () => {
+  assert.equal(prepShortDate(new Date(2026, 11, 6, 15).toISOString()), '12/06')
+  assert.equal(prepShortDate('garbage'), '')
+  assert.equal(prepShortDate(null), '')
+})
+
 test('briefEmpty 只有四项都空才算空', () => {
   assert.equal(briefEmpty(null), true)
   assert.equal(briefEmpty({ partner: ' ', sellingPoints: '', mustInclude: [], taboo: [] }), true)
@@ -316,8 +358,14 @@ test('bagSnippet 商单取卖点、选题取第一条料、截图料、空状态
     { text: '30 秒出纪要', bad: false })
   assert.deepEqual(bagSnippet({ type: 'topic', notes: [{ kind: 'text', text: '置顶那条', pinned: true }] }),
     { text: '置顶那条', bad: false })
-  assert.deepEqual(bagSnippet({ type: 'topic', notes: [{ kind: 'image', text: '', image: { name: 'a.png' } }] }),
-    { text: '[截图] a.png', bad: false })
+  assert.deepEqual(bagSnippet({ type: 'topic', notes: [{ kind: 'image', text: '', image: { name: '选题草图.png' } }] }),
+    { text: '截图 · 选题草图', bad: false })
+  for (const name of ['library-0de5339e', 'Screenshot 2026-12-01 at 10.00.png', 'image.png', '', undefined]) {
+    assert.deepEqual(bagSnippet({ type: 'topic', notes: [{ kind: 'image', text: '', image: { name } }] }),
+      { text: '一张截图', bad: false })
+  }
+  assert.deepEqual(bagSnippet({ type: 'topic', notes: [{ kind: 'image', text: '8种卡片类型', image: { name: 'library-0de5339e' } }] }),
+    { text: '8种卡片类型', bad: false })
   assert.deepEqual(bagSnippet({ type: 'topic', notes: [] }),
     { text: '还没有料，点开加一条，或把右边的纸条拖进来。', bad: false })
 })

@@ -224,11 +224,66 @@ export function bagDue(targetDate, now = Date.now()) {
   return { primary: `剩 ${diff} 天`, date, tone: diff <= 3 ? 'strong' : 'normal' }
 }
 
+function bagClock(targetDate, now) {
+  if (!formatDueCountdown(targetDate, now).label) return null
+  const target = parseDay(targetDate)
+  const nowDate = now instanceof Date ? now : new Date(now)
+  return {
+    key: String(targetDate),
+    day: String(target.getDate()).padStart(2, '0'),
+    month: `${target.getMonth() + 1}月`,
+    weekday: WEEKDAYS[target.getDay()],
+    diff: Math.round((target.getTime() - parseDay(dayKey(nowDate)).getTime()) / DAY_MS),
+  }
+}
+
+/**
+ * 交稿时刻表：把已按交稿日排好的活跃袋子排成行。
+ * 同一天只在第一行写日期，月份只在换月时写；逾期与未逾期之间插一条「今天」分隔线。
+ * @returns {{ rows: Array<{ bag: object, clock: object | null, label: string, tone: 'bad'|'strong'|'normal'|'muted', showDate: boolean, showMonth: boolean }>, todayIndex: number }}
+ */
+export function bagTimetable(bags, now = Date.now()) {
+  const list = Array.isArray(bags) ? bags : []
+  let prevKey = null
+  let lastMonth = ''
+  const rows = list.map(bag => {
+    const clock = bagClock(bag?.targetDate, now)
+    const key = clock ? clock.key : '-'
+    const showDate = key !== prevKey
+    prevKey = key
+    const showMonth = Boolean(clock && showDate && clock.month !== lastMonth)
+    if (clock && showDate) lastMonth = clock.month
+    if (!clock) return { bag, clock, label: '', tone: 'muted', showDate, showMonth }
+    const { diff } = clock
+    if (diff < 0) return { bag, clock, label: `逾期 ${-diff} 天`, tone: 'bad', showDate, showMonth }
+    if (diff === 0) return { bag, clock, label: '今天交', tone: 'bad', showDate, showMonth }
+    return { bag, clock, label: `剩 ${diff} 天`, tone: diff <= 3 ? 'strong' : 'normal', showDate, showMonth }
+  })
+  const firstOpen = rows.findIndex(row => !row.clock || row.clock.diff >= 0)
+  return { rows, todayIndex: firstOpen > 0 ? firstOpen : -1 }
+}
+
+/** ISO 时间转 '12/06'，坏值返回空串。 */
+export function prepShortDate(iso) {
+  const ts = Date.parse(String(iso ?? ''))
+  if (!Number.isFinite(ts)) return ''
+  const d = new Date(ts)
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`
+}
+
 /** 要点卡四项都空才算空。 */
 export function briefEmpty(brief) {
   const text = v => String(v ?? '').trim()
   const list = v => Array.isArray(v) && v.length > 0
   return !text(brief?.partner) && !text(brief?.sellingPoints) && !list(brief?.mustInclude) && !list(brief?.taboo)
+}
+
+// 截图文件名多是 library-0de5339e、Screenshot 2026-… 这类机器名，展示时换成人话。
+function imageNoteLabel(name) {
+  const base = String(name ?? '').trim().replace(/\.[a-z0-9]{2,5}$/i, '')
+  if (!base) return '一张截图'
+  if (/(^|[-_ ])[0-9a-f]{6,}$/i.test(base) || /^(image|img|screenshot|screen shot|截屏|屏幕截图|剪贴板)/i.test(base)) return '一张截图'
+  return `截图 · ${base}`
 }
 
 /** 袋子卡片上的一句摘要；bag 是 summarizePrep 输出的活跃袋（notes 已排序）。 */
@@ -240,8 +295,8 @@ export function bagSnippet(bag) {
   }
   const first = Array.isArray(bag?.notes) ? bag.notes[0] : null
   if (!first) return { text: '还没有料，点开加一条，或把右边的纸条拖进来。', bad: false }
-  if (first.kind === 'image') return { text: `[截图] ${first.image?.name || ''}`.trim(), bad: false }
   const text = String(first.text || first.link?.url || '').trim()
+  if (first.kind === 'image' && !text) return { text: imageNoteLabel(first.image?.name), bad: false }
   return { text: text || '（空纸条）', bad: false }
 }
 

@@ -1,6 +1,6 @@
 import React from 'react'
 import { usePresence } from './motion.jsx'
-import { bagDue, bagSnippet, isEditableTarget, prepDateline, summarizePrep } from './prep-model.js'
+import { bagDue, bagSnippet, bagTimetable, isEditableTarget, prepDateline, prepShortDate, summarizePrep } from './prep-model.js'
 import { EditorialColophon, EditorialMasthead, ProofBar } from './editorial-chrome.jsx'
 import { loadPrep, prepAct, refresh, setState, toast, uploadPrepAsset, useStudio } from './state.js'
 import { getHostKind } from './runtime.js'
@@ -283,6 +283,7 @@ export function PrepView({ data }) {
     else if (d.primary === '今天交') dueTodayCount += 1
     else if (d.tone === 'strong') dueSoonCount += 1
   }
+  const timetable = bagTimetable(summary.activeBags, now)
   const freeNotesCount = fullSummary?.counts?.freeNotes ?? 0
   const hasProofItems = Boolean(urgentSponsored || overdueCount > 0 || dueTodayCount > 0 || dueSoonCount > 0 || freeNotesCount > 0)
   const historyLabel = [
@@ -409,73 +410,95 @@ export function PrepView({ data }) {
           <section className="ws-prep-bags" aria-label="选题袋">
             <div className="ws-prep-head">
               <h2>选题袋 <span>{summary.activeBags.length}</span></h2>
-              <span className="ws-prep-head-hint">{draggingNoteId ? '拖到某一袋上松手' : '按交稿日排'}</span>
+              {draggingNoteId ? <span className="ws-prep-head-hint">拖到某一袋上松手</span> : null}
             </div>
 
             {summary.activeBags.length > 0 ? (
               <ul className="ws-prep-bag-list">
-                {summary.activeBags.map(bag => {
+                {timetable.rows.map((row, index) => {
+                  const { bag, clock } = row
                   const isSponsored = bag.type === 'sponsored'
-                  const due = bagDue(bag.targetDate, now)
                   const snippet = bagSnippet(bag)
                   const isDropTarget = dropBagId === bag.id
                   const partner = String(bag.brief?.partner ?? '').trim()
                   const mustCount = bag.brief?.mustInclude?.length ?? 0
                   const tabooCount = bag.brief?.taboo?.length ?? 0
                   const limits = isSponsored
-                    ? [mustCount ? `必带 ${mustCount} 项` : '', tabooCount ? `红线 ${tabooCount} 项` : ''].filter(Boolean).join(' · ')
+                    ? [mustCount ? `必带 ${mustCount}` : '', tabooCount ? `红线 ${tabooCount}` : ''].filter(Boolean).join(' · ')
                     : ''
+                  const dateText = clock ? `${clock.month}${Number(clock.day)}日 ${clock.weekday}` : '没定日子'
                   return (
-                    <li key={bag.id}>
-                      <button
-                        type="button"
-                        data-tab={isSponsored ? '合作' : '自选'}
-                        className={`ws-prep-bag${isSponsored ? ' is-sponsored' : ''}${isDropTarget ? ' is-drop' : ''}`}
-                        onClick={() => setState({ activeBagId: bag.id })}
-                        onDragOver={e => {
-                          if (!draggingNoteId && !e.dataTransfer.types.includes('application/x-ws-prep-note')) return
-                          e.preventDefault()
-                          e.dataTransfer.dropEffect = 'move'
-                          if (dropBagId !== bag.id) setDropBagId(bag.id)
-                        }}
-                        onDragLeave={e => {
-                          if (!e.currentTarget.contains(e.relatedTarget) && dropBagId === bag.id) {
+                    <React.Fragment key={bag.id}>
+                      {index === timetable.todayIndex ? (
+                        <li className="ws-prep-tt-today" aria-hidden="true">
+                          <span>今天</span>
+                          <i />
+                        </li>
+                      ) : null}
+                      <li className={row.showDate ? 'is-new-date' : 'is-same-date'}>
+                        <button
+                          type="button"
+                          className={`ws-prep-bag is-${row.tone}${isSponsored ? ' is-sponsored' : ''}${isDropTarget ? ' is-drop' : ''}`}
+                          onClick={() => setState({ activeBagId: bag.id })}
+                          onDragOver={e => {
+                            if (!draggingNoteId && !e.dataTransfer.types.includes('application/x-ws-prep-note')) return
+                            e.preventDefault()
+                            e.dataTransfer.dropEffect = 'move'
+                            if (dropBagId !== bag.id) setDropBagId(bag.id)
+                          }}
+                          onDragLeave={e => {
+                            if (!e.currentTarget.contains(e.relatedTarget) && dropBagId === bag.id) {
+                              setDropBagId(null)
+                            }
+                          }}
+                          onDrop={e => {
+                            if (!draggingNoteId && !e.dataTransfer.types.includes('application/x-ws-prep-note')) return
+                            e.preventDefault()
+                            const noteId = e.dataTransfer.getData('application/x-ws-prep-note') || draggingNoteId
                             setDropBagId(null)
-                          }
-                        }}
-                        onDrop={e => {
-                          if (!draggingNoteId && !e.dataTransfer.types.includes('application/x-ws-prep-note')) return
-                          e.preventDefault()
-                          const noteId = e.dataTransfer.getData('application/x-ws-prep-note') || draggingNoteId
-                          setDropBagId(null)
-                          setDraggingNoteId(null)
-                          if (noteId) void assignNoteToBag(noteId, bag)
-                        }}
-                      >
-                        {due.tone === 'bad' ? (
-                          <span className="ws-prep-stamp" aria-hidden="true">
-                            {due.primary === '今天交' ? <>今日<br />交</> : <>已过<br />期</>}
+                            setDraggingNoteId(null)
+                            if (noteId) void assignNoteToBag(noteId, bag)
+                          }}
+                        >
+                          <span className="ws-prep-bag-when">
+                            {row.showDate ? (
+                              clock ? (
+                                <>
+                                  <b aria-hidden="true">{clock.day}</b>
+                                  <small aria-hidden="true">{row.showMonth ? `${clock.month} ` : ''}{clock.weekday}</small>
+                                </>
+                              ) : <b className="is-none" aria-hidden="true">未定</b>
+                            ) : null}
+                            <span className="ws-sr-only">{dateText}</span>
                           </span>
-                        ) : null}
-                        <span className={`ws-prep-bag-due is-${due.tone}`}>
-                          <span className="ws-prep-bag-due-main">
-                            {due.tone === 'bad' ? <i className="ws-prep-dot" aria-hidden="true" /> : null}
-                            {due.primary}
+                          <span className="ws-prep-bag-main">
+                            {isSponsored ? (
+                              <span className="ws-prep-bag-kicker">
+                                <i className="ws-prep-seal" aria-hidden="true">商</i>
+                                <span>{partner ? <><span className="ws-sr-only">商单 </span>{partner}</> : '商单'}</span>
+                                {limits ? <em>{limits}</em> : null}
+                              </span>
+                            ) : null}
+                            <span className="ws-prep-bag-name">{bag.title}</span>
+                            {isSponsored || bag.noteCount > 0 ? (
+                              <span className={`ws-prep-bag-line${snippet.bad ? ' is-bad' : ''}`}>{snippet.text}</span>
+                            ) : null}
                           </span>
-                          {due.date ? <span className="ws-prep-bag-due-date">{due.date}</span> : null}
-                        </span>
-                        <span className="ws-prep-bag-main">
-                          <span className="ws-prep-bag-kind">
-                            {isSponsored ? (partner ? `商单 · ${partner}` : '商单') : '选题'}
-                            {due.date ? <span className="ws-prep-bag-kind-date"> · {due.date}</span> : null}
+                          <span className="ws-prep-bag-side">
+                            {isDropTarget ? (
+                              <span className="ws-prep-bag-drop">松手放进这袋</span>
+                            ) : (
+                              <>
+                                {row.label ? <span className="ws-prep-bag-left">{row.label}</span> : null}
+                                <span className={`ws-prep-bag-count${bag.noteCount ? '' : ' is-empty'}`}>
+                                  {bag.noteCount ? `料 ${bag.noteCount}` : '空袋'}
+                                </span>
+                              </>
+                            )}
                           </span>
-                          <span className="ws-prep-bag-name">{bag.title}</span>
-                          <span className={`ws-prep-bag-line${snippet.bad ? ' is-bad' : ''}`}>{snippet.text}</span>
-                          {limits ? <span className="ws-prep-bag-limits">{limits}</span> : null}
-                        </span>
-                        <span className="ws-prep-bag-count">{isDropTarget ? '松手放进这袋' : `料 ${bag.noteCount} 条`}</span>
-                      </button>
-                    </li>
+                        </button>
+                      </li>
+                    </React.Fragment>
                   )
                 })}
               </ul>
@@ -490,11 +513,12 @@ export function PrepView({ data }) {
             {historyCount > 0 ? (
               <button
                 type="button"
-                className="ws-prep-past-toggle"
+                className="ws-prep-past-toggle ws-prep-archive-toggle"
                 aria-expanded={showHistory}
                 onClick={() => setHistoryOpen(v => !v)}
               >
-                {historyLabel}
+                <span className="ws-prep-archive-label">存档</span>
+                <span className="ws-prep-archive-text">{historyLabel}</span>
                 <PrepIcon name="down" size={12} />
               </button>
             ) : null}
@@ -508,10 +532,13 @@ export function PrepView({ data }) {
                       {summary.promotedBags.map(bag => (
                         <li key={bag.id} className="ws-prep-past-row">
                           <button type="button" className="ws-prep-past-open" onClick={() => setState({ activeBagId: bag.id })}>
+                            <span className="ws-prep-past-when">{prepShortDate(bag.promotedAt || bag.updatedAt)}</span>
                             <b>{bag.title}</b>
-                            <small className={bag.linkedArticleStatus === 'deleted' ? 'is-bad' : ''}>
-                              {bag.linkedArticleStatus === 'archived' ? '稿件已归档' : bag.linkedArticleStatus === 'deleted' ? '原稿已删除' : '已成稿'}
-                            </small>
+                            {bag.linkedArticleStatus === 'archived' || bag.linkedArticleStatus === 'deleted' ? (
+                              <small className={bag.linkedArticleStatus === 'deleted' ? 'is-bad' : ''}>
+                                {bag.linkedArticleStatus === 'archived' ? '稿件已归档' : '原稿已删除'}
+                              </small>
+                            ) : null}
                             <small>{bag.noteCount} 条料</small>
                           </button>
                           {bag.linkedArticleStatus === 'active' ? (
@@ -548,6 +575,7 @@ export function PrepView({ data }) {
                       {summary.archivedBags.map(bag => (
                         <li key={bag.id} className="ws-prep-past-row">
                           <button type="button" className="ws-prep-past-open" onClick={() => setState({ activeBagId: bag.id })}>
+                            <span className="ws-prep-past-when">{prepShortDate(bag.archivedAt || bag.updatedAt)}</span>
                             <b>{bag.title}</b>
                             <small>{bag.noteCount} 条料</small>
                           </button>
