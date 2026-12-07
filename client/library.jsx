@@ -14,6 +14,19 @@ const ZH_DAYS = ['日', '一', '二', '三', '四', '五', '六']
 const JOB_ASPECT_AR = { cover: 2.35, inline: 1.777, square: 1, portrait: 0.75 }
 const ARTICLE_PAGE_SIZE = 6
 const FLAT_PAGE_SIZE = 48
+const ARTICLE_COLLAPSE_THRESHOLD = 4
+const ARTICLE_PREVIEW_COUNT = 3
+
+function hiddenCardsLabel(cards) {
+  const counts = { cover: 0, inline: 0, body: 0, asset: 0 }
+  for (const card of cards) counts[cardKind(card)] += 1
+  const parts = []
+  if (counts.inline) parts.push(`${counts.inline} 张插图`)
+  if (counts.body) parts.push(`${counts.body} 张正文图`)
+  if (counts.cover) parts.push(`${counts.cover} 张封面`)
+  if (counts.asset) parts.push(`${counts.asset} 张素材`)
+  return parts.length ? parts.join('、') : `${cards.length} 张印样`
+}
 
 function zhNumber(n) {
   const value = Math.max(0, Math.floor(Number(n) || 0))
@@ -149,6 +162,7 @@ export function LibraryView() {
   const [query, setQuery] = React.useState('')
   const [layout, setLayout] = React.useState('article')
   const [historyOpen, setHistoryOpen] = React.useState(() => new Set())
+  const [expandedArticles, setExpandedArticles] = React.useState(() => new Set())
   const [showAllHistory, setShowAllHistory] = React.useState(false)
   const [freeOpen, setFreeOpen] = React.useState(true)
   const [articleLimit, setArticleLimit] = React.useState(ARTICLE_PAGE_SIZE)
@@ -274,6 +288,12 @@ export function LibraryView() {
   }, [library, kind, query, layout, historyOpen, showAllHistory, onlyBroken, brokenKeys])
 
   const toggleHistory = id => setHistoryOpen(prev => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
+  const toggleArticleExpanded = id => setExpandedArticles(prev => {
     const next = new Set(prev)
     if (next.has(id)) next.delete(id)
     else next.add(id)
@@ -600,6 +620,9 @@ export function LibraryView() {
                         globalHistoryOpen={globalHistoryOpen}
                         historyOpen={historyOpen.has(section.id)}
                         onToggleHistory={() => toggleHistory(section.id)}
+                        expanded={expandedArticles.has(section.id)}
+                        onToggleExpanded={() => toggleArticleExpanded(section.id)}
+                        forceExpand={Boolean(query.trim()) || onlyBroken}
                         catalogNos={stats.catalogNos}
                         brokenKeys={brokenKeys}
                         onMarkBroken={markBroken}
@@ -722,6 +745,7 @@ function LibrarySection({
   section, ordinal, isLoose, isFlat, articleMeta, isDesk, runningJobs,
   collapsed, onToggleCollapsed, onOnlyAssets,
   globalHistoryOpen, historyOpen, onToggleHistory,
+  expanded, onToggleExpanded, forceExpand,
   catalogNos, brokenKeys, onMarkBroken, onPreview,
   onRefine, onImg2Img, onBind, onDelete,
 }) {
@@ -752,52 +776,16 @@ function LibrarySection({
     return section.hiddenCards ?? []
   }, [isArticle, globalHistoryOpen, historyOpen, section.cards, section.hiddenCards])
 
+  const canCollapse = isArticle && !collapsed && !forceExpand && mainCards.length > ARTICLE_COLLAPSE_THRESHOLD
+  const isExpanded = !canCollapse || expanded
+  const visibleMainCards = isExpanded ? mainCards : mainCards.slice(0, ARTICLE_PREVIEW_COUNT)
+  const hiddenMainCards = isExpanded ? [] : mainCards.slice(ARTICLE_PREVIEW_COUNT)
+  const previewThumbs = hiddenMainCards
+    .filter(card => card.lead?.url && !card.lead.broken && !brokenKeys.has(card.lead.key))
+    .slice(0, 5)
+
   const showHistoryFold = isArticle && !collapsed && !globalHistoryOpen && historyCards.length > 0
-  const foldAtTop = showHistoryFold && mainCards.length > 4
-
-  const historyFoldBlock = showHistoryFold ? (
-    <div className={`ws-lib-fold-wrap${foldAtTop ? ' is-top' : ''}`}>
-      <button
-        type="button"
-        className={`ws-lib-fold${historyOpen ? ' is-open' : ''}`}
-        aria-expanded={historyOpen}
-        onClick={onToggleHistory}
-      >
-        <span className="ws-lib-fold-strip" aria-hidden="true">
-          {historyCards.slice(0, 4).map(card => (
-            <img key={card.chainKey} src={apiUrl(card.lead.url)} alt="" loading="lazy" decoding="async" />
-          ))}
-        </span>
-        <span>
-          {historyOpen
-            ? `收起 ${historyCards.length} 张历史封面候选　↑`
-            : `另有 ${historyCards.length} 张历史封面候选　展开 ↓`}
-        </span>
-      </button>
-
-      {historyOpen ? (
-        <div className="ws-lib-history-drawer">
-          <div className="ws-lib-sheet is-history">
-            {historyCards.map(card => (
-              <LibraryCard
-                key={card.chainKey}
-                card={card}
-                catalogNo={catalogNos.get(card.chainKey) ?? '0000'}
-                broken={Boolean(card.lead.broken) || brokenKeys.has(card.lead.key)}
-                onMarkBroken={onMarkBroken}
-                onPreview={onPreview}
-                onRefine={onRefine}
-                onImg2Img={onImg2Img}
-                onBind={onBind}
-                onDelete={onDelete}
-                showArticleTitle={false}
-              />
-            ))}
-          </div>
-        </div>
-      ) : null}
-    </div>
-  ) : null
+  const showRibbon = canCollapse || showHistoryFold
 
   return (
     <section className={`ws-lib-group${isLoose ? ' is-loose' : ''}`} aria-label={section.title || '全部印样'}>
@@ -829,33 +817,29 @@ function LibrarySection({
           </div>
           {breakdown.length > 0 ? (
             <div className="ws-lib-gsub">
-              {breakdown.map(text => (
-                showHistoryFold && text.startsWith('历史候选 ') ? (
-                  <span key={text}>
-                    <button type="button" className="ws-lib-gsub-btn" aria-expanded={historyOpen} onClick={onToggleHistory}>
-                      {text}
-                    </button>
-                  </span>
-                ) : (
-                  <span key={text}>{text}</span>
-                )
-              ))}
+              {breakdown.map(text => <span key={text}>{text}</span>)}
+              {canCollapse && isExpanded ? (
+                <span>
+                  <button type="button" className="ws-lib-gsub-btn" aria-expanded="true" onClick={onToggleExpanded}>
+                    收起至 {ARTICLE_PREVIEW_COUNT} 张 ↑
+                  </button>
+                </span>
+              ) : null}
             </div>
           ) : null}
         </header>
       ) : null}
 
-      {foldAtTop ? historyFoldBlock : null}
-
       {collapsed ? null : (
         <div className="ws-lib-sheet">
           {runningJobs.map(job => <DevelopingCard key={job.id} job={job} />)}
-          {mainCards.map(card => (
+          {visibleMainCards.map((card, idx) => (
             <LibraryCard
               key={card.chainKey}
               card={card}
               catalogNo={catalogNos.get(card.chainKey) ?? '0000'}
               broken={Boolean(card.lead.broken) || brokenKeys.has(card.lead.key)}
+              revealed={canCollapse && isExpanded && idx >= ARTICLE_PREVIEW_COUNT}
               onMarkBroken={onMarkBroken}
               onPreview={onPreview}
               onRefine={onRefine}
@@ -868,12 +852,86 @@ function LibrarySection({
         </div>
       )}
 
-      {!foldAtTop ? historyFoldBlock : null}
+      {showRibbon ? (
+        <div className="ws-lib-fold-wrap">
+          <div className="ws-lib-ribbon">
+            {canCollapse ? (
+              <button
+                type="button"
+                className={`ws-lib-fold is-overflow${isExpanded ? ' is-open' : ''}`}
+                aria-expanded={isExpanded}
+                onClick={onToggleExpanded}
+              >
+                {!isExpanded && previewThumbs.length > 0 ? (
+                  <span className="ws-lib-fold-strip is-fan" aria-hidden="true">
+                    {previewThumbs.map(card => (
+                      <img key={card.chainKey} src={apiUrl(card.lead.url)} alt="" loading="lazy" decoding="async" />
+                    ))}
+                  </span>
+                ) : null}
+                <span className="ws-lib-fold-text">
+                  {isExpanded ? (
+                    <>已展开全部 {mainCards.length} 张<em>收起至 {ARTICLE_PREVIEW_COUNT} 张 ↑</em></>
+                  ) : (
+                    <>其余 {hiddenCardsLabel(hiddenMainCards)}<em>展开全部 ↓</em></>
+                  )}
+                </span>
+              </button>
+            ) : null}
+
+            {canCollapse && showHistoryFold ? <span className="ws-lib-ribbon-line" aria-hidden="true" /> : null}
+
+            {showHistoryFold ? (
+              <button
+                type="button"
+                className={`${canCollapse ? 'ws-lib-fold-side' : 'ws-lib-fold'}${historyOpen ? ' is-open' : ''}`}
+                aria-expanded={historyOpen}
+                onClick={onToggleHistory}
+              >
+                <span className="ws-lib-fold-strip" aria-hidden="true">
+                  {historyCards.slice(0, canCollapse ? 3 : 4).map(card => (
+                    <img key={card.chainKey} src={apiUrl(card.lead.url)} alt="" loading="lazy" decoding="async" />
+                  ))}
+                </span>
+                <span className="ws-lib-fold-text">
+                  {canCollapse
+                    ? (historyOpen ? '收起历史封面 ↑' : `历史封面 ${historyCards.length} ↓`)
+                    : (historyOpen
+                      ? <>收起 {historyCards.length} 张历史封面候选<em>↑</em></>
+                      : <>另有 {historyCards.length} 张历史封面候选<em>展开 ↓</em></>) }
+                </span>
+              </button>
+            ) : null}
+          </div>
+
+          {showHistoryFold && historyOpen ? (
+            <div className="ws-lib-history-drawer">
+              <div className="ws-lib-sheet is-history">
+                {historyCards.map(card => (
+                  <LibraryCard
+                    key={card.chainKey}
+                    card={card}
+                    catalogNo={catalogNos.get(card.chainKey) ?? '0000'}
+                    broken={Boolean(card.lead.broken) || brokenKeys.has(card.lead.key)}
+                    onMarkBroken={onMarkBroken}
+                    onPreview={onPreview}
+                    onRefine={onRefine}
+                    onImg2Img={onImg2Img}
+                    onBind={onBind}
+                    onDelete={onDelete}
+                    showArticleTitle={false}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   )
 }
 
-function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, onRefine, onImg2Img, onBind, onDelete, showArticleTitle }) {
+function LibraryCard({ card, catalogNo, broken, revealed = false, onMarkBroken, onPreview, onRefine, onImg2Img, onBind, onDelete, showArticleTitle }) {
   const [ar, setAr] = React.useState(() => initialAspect(card))
   const kind = cardKind(card)
   const lead = card.lead
@@ -906,7 +964,7 @@ function LibraryCard({ card, catalogNo, broken, onMarkBroken, onPreview, onRefin
     : cardDescriptor(card, broken)
 
   return (
-    <figure className={`ws-lib-card is-${kind}${stackClass}${broken ? ' is-broken' : ''}`} style={{ '--ar': ar }}>
+    <figure className={`ws-lib-card is-${kind}${stackClass}${broken ? ' is-broken' : ''}${revealed ? ' is-revealed' : ''}`} style={{ '--ar': ar }}>
       <div className="ws-lib-mat">
         {broken ? (
           <div className="ws-lib-plate is-broken" role="img" aria-label="图片链接失效">

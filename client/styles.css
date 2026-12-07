@@ -15609,38 +15609,114 @@ body[data-ds-dark-theme] .ws-lib-plate.is-broken {
   font-style: italic;
 }
 
-/* 历史候选折叠条 */
+/* 统一印样折叠条（多图文章扇形预览 + 历史封面候选） */
+.ws-lib-fold-wrap {
+  margin-top: 22px;
+}
+.ws-lib-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.ws-lib-ribbon-line {
+  flex: 1 1 24px;
+  min-width: 24px;
+  height: 1px;
+  background: var(--hair);
+}
 .ws-lib-fold {
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-top: 22px;
   font-size: 13px;
   color: var(--ink2);
   transition: color var(--dur-fast) ease;
 }
+.ws-lib-ribbon:has(.ws-lib-ribbon-line) .ws-lib-fold {
+  flex: 0 1 auto;
+}
+.ws-lib-ribbon:has(.ws-lib-ribbon-line) .ws-lib-fold::after {
+  display: none;
+}
 .ws-lib-fold:hover { color: var(--ink); }
+.ws-lib-fold-side {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--ink3);
+  transition: color var(--dur-fast) ease;
+}
+.ws-lib-fold-side:hover { color: var(--ink); }
+.ws-lib-fold-text {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+@container (max-width: 680px) {
+  .ws-lib-ribbon-line { display: none; }
+  .ws-lib-ribbon:has(.ws-lib-ribbon-line) .ws-lib-fold { flex: 1 1 100%; }
+  .ws-lib-ribbon:has(.ws-lib-ribbon-line) .ws-lib-fold::after { display: block; }
+  .ws-lib-fold-side { flex: 1 1 100%; }
+  .ws-lib-fold-side::after { content: ''; flex: 1; height: 1px; background: var(--hair); }
+}
+.ws-lib-fold-text em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--ink3);
+  border-bottom: 1px solid transparent;
+  padding-bottom: 1px;
+  transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+.ws-lib-fold:hover .ws-lib-fold-text em,
+.ws-lib-fold-side:hover .ws-lib-fold-text em {
+  color: var(--ink);
+  border-bottom-color: var(--ink3);
+}
 .ws-lib-fold-strip {
   display: flex;
+  align-items: center;
   flex: none;
 }
 .ws-lib-fold-strip img {
   width: 42px;
-  height: 18px;
+  height: 20px;
   object-fit: cover;
-  border-radius: 1px;
-  box-shadow: 0 0 0 1px var(--lib-sheet);
-  margin-left: -8px;
-  filter: saturate(.65);
-  transition: transform var(--dur-fast) var(--ease-out), filter var(--dur-fast) ease, opacity var(--dur-fast) ease;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--lib-sheet), 0 1px 3px rgb(0 0 0 / .14);
+  margin-left: -9px;
+  filter: saturate(.68);
+  transition: transform 200ms var(--ease-out), margin-left 200ms var(--ease-out), filter var(--dur-fast) ease, opacity var(--dur-fast) ease;
 }
 .ws-lib-fold-strip img:first-child { margin-left: 0; }
-.ws-lib-fold:hover .ws-lib-fold-strip img {
+.ws-lib-fold-strip.is-fan img {
+  width: 44px;
+  height: 26px;
+  margin-left: -12px;
+}
+.ws-lib-fold-strip.is-fan img:first-child { margin-left: 0; }
+.ws-lib-fold-strip.is-fan img:nth-child(odd) { transform: rotate(-1.6deg); }
+.ws-lib-fold-strip.is-fan img:nth-child(even) { transform: rotate(1.3deg); }
+.ws-lib-fold:hover .ws-lib-fold-strip.is-fan img {
+  margin-left: -3px;
+  transform: translateY(-1.5px) rotate(0deg);
+  filter: saturate(1);
+}
+.ws-lib-fold:hover .ws-lib-fold-strip.is-fan img:first-child { margin-left: 0; }
+.ws-lib-fold:hover .ws-lib-fold-strip:not(.is-fan) img,
+.ws-lib-fold-side:hover .ws-lib-fold-strip img {
   filter: saturate(1);
   transform: translateY(-1px);
 }
-.ws-lib-fold.is-open .ws-lib-fold-strip img {
+.ws-lib-fold.is-open .ws-lib-fold-strip img,
+.ws-lib-fold-side.is-open .ws-lib-fold-strip img {
   opacity: .55;
 }
 .ws-lib-fold::after {
@@ -15649,21 +15725,15 @@ body[data-ds-dark-theme] .ws-lib-plate.is-broken {
   height: 1px;
   background: var(--hair);
 }
-.ws-lib-fold-wrap.is-top {
-  margin: -6px 0 22px;
-}
-.ws-lib-fold-wrap.is-top .ws-lib-fold {
-  margin-top: 0;
+.ws-lib-card.is-revealed {
+  animation: ws-view-in 200ms var(--ease-out) both;
 }
 .ws-lib-history-drawer {
   margin-top: 18px;
   animation: ws-view-in var(--dur-base) var(--ease-out) both;
 }
-.ws-lib-fold-wrap.is-top .ws-lib-history-drawer {
-  padding-bottom: 18px;
-  border-bottom: 1px dashed var(--hair);
-}
 .ws-lib-more {
+  width: 100%;
   margin-top: 46px;
 }
 
