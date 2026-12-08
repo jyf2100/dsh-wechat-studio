@@ -84,7 +84,7 @@ STYLE NOTES:
 - Strong tonal separation between the outfit and the background to avoid blending
 - No exaggerated facial expressions
 - No author watermark or signature text anywhere
-- Maintain a "professional senior dev sharing a discovery" vibe
+- Maintain a professional senior dev sharing a discovery vibe
 
 ASPECT RATIO: 21:9 (wide cinematic banner format)
 ```
