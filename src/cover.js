@@ -325,7 +325,8 @@ export async function generateGeminiCover(
   }
 }
 
-const OPENAI_TIMEOUT_MS = 180_000
+// 对齐自建网关（t2i_proxy）的单次最长等待 300 秒：2K 编辑实测 140s 量级，180s 会先于网关断开
+const OPENAI_TIMEOUT_MS = 300_000
 const OPENAI_FIXED_SIZE_MODELS = new Set(['gpt-image-1.5', 'gpt-image-1', 'gpt-image-1-mini'])
 const OPENAI_MODERATION_CODES = new Set(['moderation_blocked', 'content_policy_violation', 'safety_system'])
 
