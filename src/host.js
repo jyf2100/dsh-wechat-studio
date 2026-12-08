@@ -47,6 +47,7 @@ import {
   saveCustomCoverStyle,
 } from './custom-cover-styles.js'
 import { END_MARK_STYLE_IDS, IMAGE_FRAME_STYLE_IDS, normalizeEndMark, normalizeImageFrame, STYLES, THEMES, detectionText, renderLayout, resolveLayoutPreferences, themeColors } from './layout.js'
+import { testLocalCheck } from './localcheck.js'
 import { isLibraryPath, routeLibrary } from './library-routes.js'
 import { normalizeHex } from './custom-theme.js'
 import { applyRule, buildInsights, EXPERIMENT_RESULTS, importData, INSIGHTS_EMPTY, previewRule } from './insights.js'
@@ -988,7 +989,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
     },
     fixPlan: (({ picked, skipped }) => ({ count: picked.length, skipped }))(fixPlan(article)),
     sectionSubtitles: summarizeH2Subtitles(article.blocks),
-    chat: article.chat.slice(-40), canUndo: article.history.length > 0, zhuque: article.zhuque, notice: article.notice ?? null,
+    chat: article.chat.slice(-40), canUndo: article.history.length > 0, zhuque: article.zhuque, localCheck: article.localCheck ?? null, notice: article.notice ?? null,
     job: pipeline.job(article.id),
     coverRuns: coverRuns(article).map(run => run.status === 'running' && activeCover?.id !== run.id
       ? { ...run, status: 'interrupted' } : run),
@@ -2436,6 +2437,19 @@ export async function route(deps, req, res) {
       if (!settings.zhuqueKey) throw Object.assign(new Error('还没有设置朱雀 API Key，点右上角的齿轮去设置'), { status: 400 })
       pipeline.detect(article.id, { key: settings.zhuqueKey, endpoint: settings.zhuqueEndpoint, fixedLines: settings.fixedLines })
       return ok()
+    }
+    case 'localCheck/detect': {
+      const article = mustFind(await store.read(), body.id)
+      if (!article.blocks.length) throw Object.assign(new Error('这篇文章还没有正文'), { status: 400 })
+      const settings = await readSettings(store.root)
+      pipeline.localCheck(article.id, { script: settings.detectScript })
+      return ok()
+    }
+    case 'localCheck/test': {
+      // 自检：脚本解析来源 + python3 探测，给设置页「本地检测自检」用。
+      const settings = await readSettings(store.root)
+      const result = await testLocalCheck({ overrideDir: join(store.root, 'skills'), configured: settings.detectScript })
+      return json(res, 200, result)
     }
     case 'insights/match': {
       const key = String(body.key ?? '')

@@ -108,6 +108,8 @@ export function computeDirtyPages(settings, draft) {
   const qualityChanged = Boolean((draft.key ?? '').trim())
     || (draft.endpoint !== null && draft.endpoint !== savedEndpoint)
     || (draft.fixed !== null && draft.fixed !== savedFixed)
+    || (draft.localCheckProvider != null && draft.localCheckProvider !== (settings.localCheckProvider ?? 'both'))
+    || (draft.detectScript != null && draft.detectScript !== (settings.detectScript ?? ''))
   if (qualityChanged) dirty.push('quality')
 
   const savedPreflight = (settings.preflightWords ?? []).join('\n')
@@ -153,6 +155,8 @@ export function buildSettingsPatch(settings, draft) {
   // 只有改过才提交，避免把读到的旧值（可能是作者示例照片）再写一遍
   if (draft.portraitUrl !== null) out.portraitUrl = draft.portraitUrl
   if ((draft.key ?? '').trim()) out.zhuqueKey = draft.key.trim()
+  if (draft.localCheckProvider != null) out.localCheckProvider = draft.localCheckProvider
+  if (draft.detectScript != null) out.detectScript = draft.detectScript.trim()
   out.cloudinary = { ...(draft.cloudinary ?? {}) }
   if (out.cloudinary.apiSecret === '') delete out.cloudinary.apiSecret
   out.mp = { ...(draft.mp ?? {}) }

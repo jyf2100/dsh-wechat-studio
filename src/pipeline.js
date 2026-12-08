@@ -6,6 +6,7 @@ import { BANNER_STYLES, bannerGuide, bannerRules, DEFAULT_BANNER, normalizeSpec 
 import { checkBanner, detectionText } from './layout.js'
 import { removeInlineImages } from './inline-assets.js'
 import { acquireJobLeaseSync, createJobOwner, readActiveJobLeaseSync } from './job-lease.js'
+import { runLocalCheck } from './localcheck.js'
 import { applyReport, markBlocks } from './report.js'
 import {
   SECTION_SUBTITLE_RULES,
@@ -257,7 +258,10 @@ export class Pipeline {
       if (index === -1) throw new Error('这一段已经不在了')
       const block = article.blocks[index]
       const system = `${await loadSkill('humanizer', this.skillsDir)}\n\n---\n\n${await loadSkill('zhuque', this.skillsDir)}\n\n${FIX_RULES}`
-      const score = typeof block.check?.score === 'number' ? `朱雀给它的 AIGC 值是 ${block.check.score}。` : ''
+      const check = block.check
+      const score = check?.source === 'local'
+        ? `本地检测命中：${(check.rules ?? []).map(rule => `${rule.name}×${rule.count}`).join('、') || 'AI 味规则'}。`
+        : typeof check?.score === 'number' ? `朱雀给它的 AIGC 值是 ${check.score}。` : ''
       const user = `# 全文（供你了解上下文，不要改别的段）\n${numbered(article)}\n\n# 要改写的是第 ${index + 1} 段\n${score}\n${block.text}`
       const text = cleanMarkdown(await callModel(this.ctx, { system, user, task: 'fix', maxTokens: 4000 })).replace(/^【\d+】/, '').trim()
       if (!text) throw new Error('模型没有给出改写结果')
@@ -303,7 +307,9 @@ export class Pipeline {
           if (!numbers.length) return
           const parts = numbers.map(n => {
             const check = article.blocks[n - 1].check
-            const note = check?.source === 'api' ? `朱雀判为${check.level === 'ai' ? 'AI 特征' : '疑似 AI'}` : `AIGC 值 ${check?.score}`
+            const note = check?.source === 'local'
+              ? `本地检测命中：${(check.rules ?? []).map(rule => rule.name).join('、') || 'AI 味规则'}`
+              : check?.source === 'api' ? `朱雀判为${check.level === 'ai' ? 'AI 特征' : '疑似 AI'}` : `AIGC 值 ${check?.score}`
             return `【${n}】（${note}）\n${article.blocks[n - 1].text}`
           }).join('\n\n')
           const user = `# 全文（供你了解上下文，只改下面点名的段）\n${numbered(article)}\n\n# 要一起改写的段\n${parts}`
@@ -393,17 +399,22 @@ export class Pipeline {
   }
 
   /** 把一轮检测结果写回文章。检测期间正文被改过的话段落对不上，放弃这次结果。 */
-  commitCheck(articleId, stamp, checked, result, extra = '') {
+  commitCheck(articleId, stamp, checked, result, extra = '', { provider = 'zhuque' } = {}) {
     return this.store.update(state => {
       const target = state.articles.find(a => a.id === articleId)
       if (!target) return
       if (target.updatedAt !== stamp || target.blocks.length !== checked.blocks.length) throw new Error('检测期间稿子被改过，请重新检测一次')
       target.blocks.forEach((block, i) => { block.check = checked.blocks[i].check })
-      target.zhuque = checked.zhuque
-      const head = `朱雀第 ${checked.zhuque.round} 轮：`
+      const record = provider === 'local' ? checked.localCheck : checked.zhuque
+      if (provider === 'local') target.localCheck = checked.localCheck
+      else target.zhuque = checked.zhuque
+      const head = provider === 'local' ? `本地检测第 ${record.round} 轮：` : `朱雀第 ${record.round} 轮：`
       const body = result.flagged ? `${result.flagged} 段要处理，${result.passed} 段通过。` : `${result.passed} 段全部通过。`
-      const loose = result.unmatched ? `另有 ${result.unmatched} 段没对上检测结果，没有下结论。` : ''
-      target.notice = { text: head + body + loose + extra, at: checked.zhuque.lastAt }
+      const loose = [
+        result.unmatched ? `另有 ${result.unmatched} 段没对上检测结果，没有下结论。` : '',
+        result.kept ? `另有 ${result.kept} 段保留了另一方的标记。` : '',
+      ].join('')
+      target.notice = { text: head + body + loose + extra, at: record.lastAt }
       touch(target)
     })
   }
@@ -431,6 +442,18 @@ export class Pipeline {
       if (!mapped.covered.size) throw new Error('朱雀返回的片段和文章段落一段都没对上，这次结果没有采用')
       const result = markBlocks(article, { ...mapped, overall: found.overall }, 'api')
       await this.commitCheck(articleId, stamp, article, result, found.tokens !== null ? `本次用了 ${found.tokens} token。` : '')
+    })
+  }
+
+  /** 本地 AI 味检测：跑内置 detect.py（零 API 依赖），按规则命中标红段落，改写与退回复用朱雀链路。 */
+  localCheck(articleId, { script } = {}) {
+    return this.start(articleId, 'localcheck', '本地检测', async () => {
+      const original = await this.article(articleId)
+      const stamp = original.updatedAt
+      const article = structuredClone(original)
+      const found = await runLocalCheck(article, { script, overrideDir: this.skillsDir })
+      const result = markBlocks(article, { segments: found.segments, summary: found.summary }, 'local')
+      await this.commitCheck(articleId, stamp, article, result, '', { provider: 'local' })
     })
   }
 }

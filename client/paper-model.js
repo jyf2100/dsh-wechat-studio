@@ -27,7 +27,7 @@ export function paperStatus(article) {
   const retest = blocks.filter(b => b.check?.status === 'fixed').length
   if (retest) return pack('muted', `${retest} 段待复测`, '打开质检', 'quality')
   if (!article.title) return pack('muted', '还没有标题', '打开文章信息', 'article')
-  if (!(article.zhuque?.round > 0)) return pack('muted', '还没质检', '打开质检', 'quality')
+  if (!(article.zhuque?.round > 0 || article.localCheck?.round > 0)) return pack('muted', '还没质检', '打开质检', 'quality')
   return pack('ok', '质检通过', '打开质检', 'quality')
 }
 
@@ -66,6 +66,7 @@ export function modelLabel(data, host) {
 }
 
 export function noteLabel(check) {
+  if (check.source === 'local') return check.level === 'ai' ? '本地 AI 味' : '本地 · 人审区'
   const label = check.level === 'ai' ? 'AI 特征' : '疑似 AI'
   return `${label} · ${check.source === 'api' ? `${Math.round(check.score * 100)}%` : `报告 ${check.score}`}`
 }

@@ -22,6 +22,7 @@ import {
   saveSettings,
   setState,
   testChatGPTSub,
+  testLocalCheck,
   testWechat,
   testZhuque,
   toast,
@@ -114,6 +115,9 @@ export function SettingsDialog({ onOpenPlugin }) {
   const [key, setKey] = React.useState('')
   const [endpoint, setEndpoint] = React.useState(null)
   const [fixed, setFixed] = React.useState(null)
+  const [localCheckProvider, setLocalCheckProvider] = React.useState(null)
+  const [detectScript, setDetectScript] = React.useState(null)
+  const [localTest, setLocalTest] = React.useState(null)
   const [preflightWords, setPreflightWords] = React.useState(null)
   const [test, setTest] = React.useState(null)
   const [mp, setMp] = React.useState(null)
@@ -204,6 +208,9 @@ export function SettingsDialog({ onOpenPlugin }) {
     setKey('')
     setEndpoint(null)
     setFixed(null)
+    setLocalCheckProvider(null)
+    setDetectScript(null)
+    setLocalTest(null)
     setPreflightWords(null)
     setTest(null)
     setMp(null)
@@ -226,9 +233,11 @@ export function SettingsDialog({ onOpenPlugin }) {
     key,
     endpoint,
     fixed,
+    localCheckProvider,
+    detectScript,
     preflightWords,
     mp,
-  }), [brand, uiSkin, coverProvider, coverModels, coverKeys, coverBaseUrls, portraitUrl, persona, cloudinary, key, endpoint, fixed, preflightWords, mp])
+  }), [brand, uiSkin, coverProvider, coverModels, coverKeys, coverBaseUrls, portraitUrl, persona, cloudinary, key, endpoint, fixed, localCheckProvider, detectScript, preflightWords, mp])
 
   const dirtyPages = React.useMemo(() => computeDirtyPages(settings, draft), [settings, draft])
   const dirtySet = React.useMemo(() => new Set(dirtyPages), [dirtyPages])
@@ -367,7 +376,7 @@ export function SettingsDialog({ onOpenPlugin }) {
       linkLabel: pMeta.linkLabel,
     },
     { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: '接入 Cloudinary，自动转存飞书插图与本地上传的参考照片。', ready: readiness.byPage.storage, link: 'https://console.cloudinary.com/settings/api-keys', linkLabel: 'Cloudinary 控制台' },
-    { id: 'quality', group: '质检与发布', title: '朱雀质检', icon: 'scan', description: '管理腾讯云 EdgeOne 检测密钥，以及检测前自动排除的固定文案。', ready: readiness.byPage.quality, link: 'https://console.cloud.tencent.com/edgeone', linkLabel: 'EdgeOne 控制台' },
+    { id: 'quality', group: '质检与发布', title: 'AI 味质检', icon: 'scan', description: '管理质检提供方、腾讯云 EdgeOne 检测密钥与本地离线检测脚本。', ready: readiness.byPage.quality, link: 'https://console.cloud.tencent.com/edgeone', linkLabel: 'EdgeOne 控制台' },
     { id: 'preflight', group: '质检与发布', title: '发布体检', icon: 'shield', description: '配置本地发布体检的自定义提醒词，仅做人工复核提示，不阻断发布。' },
     { id: 'mp', group: '质检与发布', title: '公众号凭证', icon: 'key', description: '配置微信公众号 AppID 与 AppSecret，用于一键推送排版至草稿箱。', ready: readiness.byPage.mp, link: 'https://developers.weixin.qq.com/platform', linkLabel: '微信开发者平台' },
     { id: 'about', group: '其他', title: '关于', icon: 'info', description: '公众号成稿台的版本信息、作者与反馈渠道。' },
@@ -382,6 +391,8 @@ export function SettingsDialog({ onOpenPlugin }) {
 
   const endpointValue = endpoint ?? (settings.zhuqueEndpointDefault ? '' : settings.zhuqueEndpoint)
   const fixedValue = fixed ?? settings.fixedLines.join('\n')
+  const localProviderValue = localCheckProvider ?? settings.localCheckProvider ?? 'both'
+  const detectScriptValue = detectScript ?? settings.detectScript ?? ''
   const fixedRuleCount = countFixedLines(fixedValue)
   const preflightWordsValue = preflightWords ?? (settings.preflightWords ?? []).join('\n')
   const parsedPreflightTerms = parsePreflightTerms(preflightWordsValue)
@@ -415,6 +426,10 @@ export function SettingsDialog({ onOpenPlugin }) {
   const runTest = async () => {
     setTest({ running: true })
     setTest(await testZhuque({ zhuqueKey: key.trim(), zhuqueEndpoint: endpointValue }))
+  }
+  const runLocalSelfTest = async () => {
+    setLocalTest({ running: true })
+    setLocalTest(await testLocalCheck())
   }
   const runMpTest = async () => {
     setMpTest({ running: true })
@@ -1208,8 +1223,60 @@ export function SettingsDialog({ onOpenPlugin }) {
               </div>
             </fieldset>
 
-            {/* 5. 朱雀质检 */}
+            {/* 5. AI 味质检 */}
             <fieldset className="ws-st-pane" hidden={page !== 'quality'}>
+              <div className="ws-st-section">
+                <div className="ws-st-field">
+                  <span className="ws-st-label"><span>质检提供方</span></span>
+                  <SlidingTabs activeKey={localProviderValue} className="ws-st-seg" role="radiogroup" aria-label="质检提供方">
+                    {[
+                      { id: 'both', label: '两者都显示' },
+                      { id: 'zhuque', label: '默认朱雀' },
+                      { id: 'local', label: '默认本地' },
+                    ].map(opt => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={localProviderValue === opt.id}
+                        className={localProviderValue === opt.id ? 'is-on' : ''}
+                        onClick={() => setLocalCheckProvider(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </SlidingTabs>
+                </div>
+                <p className="ws-st-note">朱雀要配 EdgeOne API Key；本地检测跑内置的 lieflat 规则脚本（纯 Python，离线、零 Key）。选「默认本地」时质检区只显示本地检测。</p>
+
+                <label className="ws-st-field">
+                  <span className="ws-st-label"><span>本地检测脚本路径（可选）</span></span>
+                  <input
+                    type="text"
+                    value={detectScriptValue}
+                    spellCheck={false}
+                    placeholder="留空使用插件内置的 skills/lieflat/scripts/detect.py"
+                    onChange={e => { setDetectScript(e.target.value); setLocalTest(null) }}
+                  />
+                </label>
+                <p className="ws-st-note">想跟随上游 skill 更新时，填你自己的 detect.py 绝对路径覆盖内置版；脚本只读取检测文本，不联网。</p>
+                <div className="ws-st-action-bar">
+                  <button type="button" className="ws-btn ws-st-btn" disabled={localTest?.running} onClick={runLocalSelfTest}>
+                    {localTest?.running ? '正在自检…' : '本地检测自检'}
+                  </button>
+                  {localTest?.ok ? (
+                    <span className="ws-st-receipt is-ok">
+                      <DialogIcon name="check" size={13} />
+                      <span>python3 {localTest.python3} · 脚本{localTest.origin === 'settings' ? '（设置指定）' : localTest.origin === 'user' ? '（数据目录覆盖）' : '（内置）'}</span>
+                    </span>
+                  ) : null}
+                </div>
+                {localTest?.error ? <p className="ws-st-text-bad">{localTest.error}</p> : null}
+                {localTest?.ok === false && !localTest?.error && !localTest?.python3 ? <p className="ws-st-text-bad">宿主机没有 python3，本地检测不可用；朱雀检测不受影响。</p> : null}
+              </div>
+
+              <div className="ws-st-divider" />
+
               <div className="ws-st-section">
                 <label className="ws-st-field">
                   <span className="ws-st-label">

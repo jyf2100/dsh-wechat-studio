@@ -147,7 +147,7 @@ test('打包的 PDF 引擎无需 Chrome 或 pdftotext 即可提取文字', async
 test('朱雀结果落到段落：标红、通过、噪声带和「越改越差」', () => {
   const article = createArticle({ markdown: MD })
   const first = markBlocks(article, { overall: { human: 60, suspect: 40, ai: null }, segments: [{ block: 1, score: 0.93 }, { block: 3, score: 1 }, { block: 9, score: 0.9 }, { block: 4, score: 0.2 }] })
-  assert.deepEqual(first, { flagged: 1, passed: 1, unmatched: 0, overall: { human: 60, suspect: 40, ai: null } })
+  assert.deepEqual(first, { flagged: 1, passed: 1, unmatched: 0, kept: 0, overall: { human: 60, suspect: 40, ai: null } })
   assert.equal(article.blocks[0].check.status, 'flag')
   assert.equal(article.blocks[0].check.level, 'suspect')
   assert.equal(article.blocks[2].check, null, '代码块不参加质检')

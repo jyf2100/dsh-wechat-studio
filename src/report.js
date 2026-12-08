@@ -140,11 +140,17 @@ const heavier = (a, b) => RANK[a.level] > RANK[b.level] || (a.level === b.level 
 /**
  * 把一轮检测结果落到段落上：标红、通过，或者（对不上的）不下结论。
  * @param {object} article - 文章，会被就地修改。
- * @param {{segments: Array<{block: number, score: number, level?: string}>, covered?: Set<number>, overall?: object, overallDerived?: boolean}} parsed -
+ * @param {{segments: Array<{block: number, score: number, level?: string, rules?: Array}>, covered?: Set<number>, overall?: object, overallDerived?: boolean, summary?: object}} parsed -
  *   标红的段（段号 1 起）。没给 level 的按 AIGC 值算：≥0.5 疑似，≥0.99 AI。给了 covered 时，只有对上了的段才算通过。
+ *   段可带 rules（本地检测的规则明细），最重的段结论照旧，规则列表合并进卡片。
  * @param {'pdf'|'api'} [source] - 结果来自报告 PDF 还是 API。两者的分数含义不同，界面上分开显示。
+ * @param {{provider?: 'zhuque'|'local'}} [options] - 提供方。默认从 source 推断；决定轮次记到
+ *   article.zhuque 还是 article.localCheck。段落已有另一提供方的标红时保留先到标记、不覆盖。
  */
-export function markBlocks(article, parsed, source = 'pdf') {
+export function markBlocks(article, parsed, source = 'pdf', { provider } = {}) {
+  const kind = provider ?? (source === 'local' ? 'local' : 'zhuque')
+  const recordKey = kind === 'local' ? 'localCheck' : 'zhuque'
+  const owns = check => (check?.source === 'local') === (kind === 'local')
   const found = new Map()
   for (const row of parsed.segments.slice(0, 2000)) {
     const index = Number.isInteger(row?.block) ? row.block - 1 : -1
@@ -152,18 +158,26 @@ export function markBlocks(article, parsed, source = 'pdf') {
     const given = row?.level === 'ai' || row?.level === 'suspect' ? row.level : null
     if (!article.blocks[index] || !isCheckable(article.blocks[index].text) || !(score >= 0 && score <= 1)) continue
     if (!given && score < 0.5) continue
-    const hit = { score, level: given ?? (score >= 0.99 ? 'ai' : 'suspect') }
-    if (!found.has(index) || heavier(hit, found.get(index))) found.set(index, hit)
+    const hit = { score, level: given ?? (score >= 0.99 ? 'ai' : 'suspect'), rules: Array.isArray(row?.rules) ? row.rules : [] }
+    const existing = found.get(index)
+    if (!existing || heavier(hit, existing)) found.set(index, { ...hit, rules: [...hit.rules, ...(existing?.rules ?? [])] })
+    else found.set(index, { ...existing, rules: [...existing.rules, ...hit.rules] })
   }
   const covered = parsed.covered instanceof Set ? parsed.covered : null
-  const round = (article.zhuque?.round ?? 0) + 1
+  const round = (article[recordKey]?.round ?? 0) + 1
   let flagged = 0
   let passed = 0
   let unmatched = 0
+  let kept = 0
   article.blocks.forEach((block, index) => {
     if (!isCheckable(block.text)) return
     const hit = found.get(index)
     const before = block.check
+    // 另一提供方先标红的段：保留先到标记，本轮不下结论（含对不上、未命中的情况）
+    if (before?.status === 'flag' && !owns(before)) {
+      kept += 1
+      return
+    }
     if (!hit) {
       if (covered && !covered.has(index)) {
         block.check = null
@@ -177,19 +191,31 @@ export function markBlocks(article, parsed, source = 'pdf') {
     flagged += 1
     // 上一轮改过、这一轮反而更重：提示退回上一版（zhuque skill 第 5 步）
     const worse = before?.status === 'fixed' && typeof before.score === 'number' && Boolean(block.prev) && heavier(hit, { score: before.score, level: before.level ?? 'suspect' })
-    block.check = { status: 'flag', score: Math.round(hit.score * 100) / 100, level: hit.level, source, round, fixes: before?.fixes ?? 0, worse }
+    block.check = { status: 'flag', score: Math.round(hit.score * 100) / 100, level: hit.level, source, round, fixes: before?.fixes ?? 0, worse, ...(hit.rules.length ? { rules: hit.rules } : {}) }
   })
   const num = value => (Number.isFinite(Number(value)) && value !== null ? Number(value) : null)
   const overall = parsed.overall && typeof parsed.overall === 'object' ? { human: num(parsed.overall.human), suspect: num(parsed.overall.suspect), ai: num(parsed.overall.ai) } : null
-  article.zhuque = {
-    round,
-    lastAt: new Date().toISOString(),
-    overall,
-    overallDerived: parsed.overallDerived === true,
-    flagged,
-    passed,
-    source,
+  const lastAt = new Date().toISOString()
+  if (kind === 'zhuque') {
+    article.zhuque = {
+      round,
+      lastAt,
+      overall,
+      overallDerived: parsed.overallDerived === true,
+      flagged,
+      passed,
+      source,
+    }
+  } else {
+    article.localCheck = {
+      round,
+      lastAt,
+      flagged,
+      passed,
+      kept,
+      summary: parsed.summary ?? null,
+    }
   }
-  article.updatedAt = article.zhuque.lastAt
-  return { flagged, passed, unmatched, overall }
+  article.updatedAt = lastAt
+  return { flagged, passed, unmatched, kept, overall: kind === 'zhuque' ? overall : parsed.summary ?? null }
 }

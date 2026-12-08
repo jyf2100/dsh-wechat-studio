@@ -282,7 +282,7 @@ export function readiness(article, { bannerReady = false } = {}) {
   const items = [
     { id: 'body', label: '正文', done: article.blocks.length > 0 },
     { id: 'title', label: '标题', done: Boolean(article.title) },
-    { id: 'quality', label: '质检', done: Boolean(article.zhuque?.round) && !pending },
+    { id: 'quality', label: '质检', done: Boolean(article.zhuque?.round || article.localCheck?.round) && !pending },
     { id: 'cover', label: '封面', done: Boolean(article.cover?.id) },
     { id: 'banner', label: '横幅', done: bannerReady },
   ]
@@ -343,7 +343,7 @@ export function listMeta(article, { bannerReady = false } = {}) {
     archivedAt: article.archivedAt ?? null,
     coverId: article.cover?.id ?? null,
     review: article.blocks.reduce((count, block) => count + Number(['flag', 'fixed'].includes(block.check?.status)), 0),
-    checked: Boolean(article.zhuque?.round),
+    checked: Boolean(article.zhuque?.round || article.localCheck?.round),
     scheduledFor: article.scheduledFor ?? null,
     publishedAt: article.publishedAt ?? null,
     publishMarkedAt: article.publishMarkedAt ?? null,

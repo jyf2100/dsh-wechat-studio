@@ -13,6 +13,7 @@ export const SKILL_NAMES = ['writer', 'headline', 'humanizer', 'zhuque', 'banner
 export const COVER_SKILL_DIR = join(BUNDLED, 'linyuebanzi-cover-banner')
 export const INLINE_DIAGRAM_SKILL_DIR = join(BUNDLED, 'linyuebanzi-inline-diagram')
 export const SVG_CARDS_SKILL_DIR = join(BUNDLED, 'wechat-svg-cards')
+export const LIEFLAT_DETECT_SCRIPT = join(BUNDLED, 'lieflat', 'scripts', 'detect.py')
 
 /** 最近一次模型调用的结果。选了模型不等于能用，比如还没配密钥。 */
 export const modelStatus = { ok: null, error: null }

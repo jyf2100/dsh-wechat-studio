@@ -1193,6 +1193,15 @@ export async function testZhuque(patch) {
   }
 }
 
+/** 本地检测自检：脚本解析来源与 python3 版本。返回 {ok, python3, script, origin, error}。 */
+export async function testLocalCheck() {
+  try {
+    return await request('localCheck/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+  } catch (err) {
+    return { error: err.message }
+  }
+}
+
 /** 试一次公众号凭证。返回 {ok, nickname, headImg} 或 {error}；验证成功后刷新全局状态以同步缓存的公众号头像。 */
 export async function testWechat(patch) {
   try {

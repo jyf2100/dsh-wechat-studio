@@ -86,7 +86,7 @@ function safeAvatarUrl(value) {
   return trimmed
 }
 
-const DEFAULTS = { fixedLines: DEFAULT_FIXED_LINES, preflightWords: [], style: null, theme: null, zhuqueKey: '', zhuqueEndpoint: DEFAULT_ENDPOINT, model: { provider: '', model: '' }, modelSlots: {} }
+const DEFAULTS = { fixedLines: DEFAULT_FIXED_LINES, preflightWords: [], style: null, theme: null, zhuqueKey: '', zhuqueEndpoint: DEFAULT_ENDPOINT, localCheckProvider: 'both', detectScript: '', model: { provider: '', model: '' }, modelSlots: {} }
 
 // 旧版的默认参考图（插件作者本人）。旧版每次保存设置都会把它写进 settings.json，
 // 所以不能只删默认值：保留它，但在页面上提醒不是作者本人的用户换掉。
@@ -160,6 +160,8 @@ function normalizeSettings(raw) {
     preflightWords: cleanPreflightWords(saved.preflightWords) ?? DEFAULTS.preflightWords,
     zhuqueKey: typeof saved.zhuqueKey === 'string' ? saved.zhuqueKey : '',
     zhuqueEndpoint: typeof saved.zhuqueEndpoint === 'string' && saved.zhuqueEndpoint ? saved.zhuqueEndpoint : DEFAULT_ENDPOINT,
+    localCheckProvider: ['zhuque', 'local', 'both'].includes(saved.localCheckProvider) ? saved.localCheckProvider : 'both',
+    detectScript: typeof saved.detectScript === 'string' ? saved.detectScript.trim() : '',
     mp: {
       name: typeof saved.mp?.name === 'string' ? saved.mp.name : '',
       author: typeof saved.mp?.author === 'string'
@@ -235,6 +237,13 @@ export async function updateSettings(root, body) {
   if (cleanPreflightWords(body.preflightWords) !== null) next.preflightWords = cleanPreflightWords(body.preflightWords)
   if (typeof body.zhuqueKey === 'string') next.zhuqueKey = body.zhuqueKey.trim().slice(0, 400)
   if (typeof body.zhuqueEndpoint === 'string') next.zhuqueEndpoint = body.zhuqueEndpoint.trim() ? checkEndpoint(body.zhuqueEndpoint.trim()) : DEFAULT_ENDPOINT
+  if (body.localCheckProvider !== undefined) {
+    if (!['zhuque', 'local', 'both'].includes(body.localCheckProvider)) {
+      throw Object.assign(new Error(`不支持的质检提供方：${body.localCheckProvider}（可选：zhuque、local、both）`), { status: 400 })
+    }
+    next.localCheckProvider = body.localCheckProvider
+  }
+  if (typeof body.detectScript === 'string') next.detectScript = body.detectScript.trim().slice(0, 1000)
   if (body.brand && typeof body.brand === 'object') {
     if (typeof body.brand.author === 'string') {
       const author = brandField(body.brand.author, 32)
@@ -438,6 +447,8 @@ export function publicSettings(settings, chatgptSub = null) {
     zhuqueKeyTail: key ? key.slice(-4) : '',
     zhuqueEndpoint: settings.zhuqueEndpoint,
     zhuqueEndpointDefault: settings.zhuqueEndpoint === DEFAULT_ENDPOINT,
+    localCheckProvider: settings.localCheckProvider ?? 'both',
+    detectScript: settings.detectScript ?? '',
     model: settings.model,
     modelSlots: settings.modelSlots ?? {},
   }

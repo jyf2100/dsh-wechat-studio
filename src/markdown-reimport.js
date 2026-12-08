@@ -97,6 +97,7 @@ export function applyMarkdownReimport(article, plan) {
     article.summary = ''
     article.titles = []
     article.zhuque = { round: 0, lastAt: null }
+    article.localCheck = { round: 0, lastAt: null, flagged: 0, passed: 0, kept: 0, summary: null }
     article.imageImport = null
   }
   if (plan.finalTitle !== article.title) {

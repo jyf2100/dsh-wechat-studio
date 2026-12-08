@@ -1870,7 +1870,10 @@ function Annotation({ block, job, number }) {
       <p className="ws-note-title">第 {number} 段 · {noteLabel(check)}</p>
       {check.worse ? <p className="ws-note-text">改完分数反而升了，建议退回上一版的写法。</p>
         : check.fixes >= 2 ? <p className="ws-note-text">这一段已经改过两轮。建议你用自己平时说话的方式重说一遍，点正文就能直接改。</p>
-        : check.source !== 'api' && check.score < 0.6 ? <p className="ws-note-text">0.5–0.6 是噪声带，每次重测都会浮动，可以不改。</p> : null}
+        : check.source === 'local' && check.level === 'suspect' ? <p className="ws-note-text">拟人化喻体属人审区：像不像只有读的人知道，自己判断要不要换写法。</p>
+        : check.source !== 'api' && check.source !== 'local' && check.score < 0.6 ? <p className="ws-note-text">0.5–0.6 是噪声带，每次重测都会浮动，可以不改。</p> : null}
+      {check.source === 'local' && Array.isArray(check.rules) && check.rules.length
+        ? <p className="ws-note-text">{check.rules.map(rule => `${rule.name} ×${rule.count}：『${rule.excerpt}』`).join('；')}</p> : null}
       <div className="ws-note-actions">
         {compare}
         {check.worse && block.hasPrev ? <button type="button" className="ws-note-btn is-main" onClick={() => act('block/revert', { blockId: block.id })}>退回上一版</button>
@@ -3645,14 +3648,17 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
   const fileRef = React.useRef(null)
   const [over, setOver] = React.useState(false)
   const busy = Boolean(article.job)
+  const provider = useStudio(s => s.settings)?.localCheckProvider ?? 'both'
   const zhuque = article.zhuque ?? { round: 0 }
+  const local = article.localCheck ?? { round: 0 }
   const overall = zhuque.overall && [['人工', zhuque.overall.human], ['疑似', zhuque.overall.suspect], ['AI', zhuque.overall.ai]].filter(([, value]) => value !== null && value !== undefined)
   const metricNote = zhuque.source === 'api'
     ? 'API 分类置信度与 PDF 报告得分含义不同，不直接比较。'
     : `${zhuque.overallDerived ? '总体占比按 PDF 片段计算；' : ''}报告得分是所属片段的分数，不与 API 分类置信度直接比较。`
   const flagCount = article.blocks.filter(block => block.check?.status === 'flag').length
   const retestCount = article.blocks.filter(block => block.check?.status === 'fixed').length
-  const verdict = flagCount ? `${flagCount} 段待处理` : retestCount ? `${retestCount} 段待复测` : !zhuque.round ? '还没检测' : '这一轮都通过了'
+  const verdict = flagCount ? `${flagCount} 段待处理` : retestCount ? `${retestCount} 段待复测` : !zhuque.round && !local.round ? '还没检测' : '这一轮都通过了'
+  const localRules = local.round && local.summary ? (local.summary.rules ?? []).filter(rule => rule.grade === 'A' || rule.grade === 'B').slice(0, 3) : null
   const hasFix = Boolean(article.fixPlan?.count)
   const drop = event => {
     event.preventDefault()
@@ -3661,6 +3667,7 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
   }
   return (
     <>
+      {provider !== 'local' ? (
       <section className="ws-sec ws-quality-ai">
         <h2 className="ws-pane-title">AI 味检测 · 朱雀{zhuque.round ? `第 ${zhuque.round} 轮` : ''}</h2>
         <p className="ws-pp-verdict">{verdict}</p>
@@ -3692,6 +3699,21 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
         </details>
         <p className="ws-muted ws-small">不保证具体分数，结果以朱雀为准。</p>
       </section>
+      ) : null}
+      {provider !== 'zhuque' ? (
+      <section className="ws-sec ws-quality-local">
+        <h2 className="ws-pane-title">AI 味检测 · 本地{local.round ? `第 ${local.round} 轮` : ''}</h2>
+        <p className="ws-pp-verdict">{verdict}</p>
+        {provider === 'local' ? <FixAll article={article} /> : null}
+        <button type="button" className="ws-btn is-wide" disabled={busy || !article.blocks.length} onClick={() => act('localCheck/detect')}>
+          <Icon name="scan" />{article.job?.kind === 'localcheck' ? '正在检测…' : local.round ? '再检测一轮' : '本地检测'}
+        </button>
+        {localRules?.length ? <p className="ws-muted ws-small">命中规则：{localRules.map(rule => `${rule.name} ×${rule.count}`).join('、')}</p>
+          : local.round ? <p className="ws-muted ws-small">本轮没有 A/B 级命中。</p> : null}
+        {provider === 'local' ? <ReviewQueue article={article} target={reviewTarget} onJump={id => onReviewJump(id, true)} /> : null}
+        <p className="ws-muted ws-small">离线规则检测（lieflat），无需任何 Key：A/B 级命中标红，拟人化喻体只提示，已否决规则不计。正文不足 500 汉字测不了。</p>
+      </section>
+      ) : null}
       <PreflightPane preflight={article.preflight} unsavedCount={unsavedCount} onReviewJump={onReviewJump} />
     </>
   )

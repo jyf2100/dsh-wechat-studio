@@ -6,6 +6,8 @@ import { basename, dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { skillSources } from './ai.js'
 import { createArticle, listMeta, splitMarkdown, toMarkdown } from './article.js'
+import { runLocalCheck } from './localcheck.js'
+import { markBlocks } from './report.js'
 import { createStandaloneCtx, resolveStandaloneLlmConfig } from './cli-llm.js'
 import { COVER_FORMATS, COVER_PROVIDERS, COVER_RESOLUTIONS, providerFormats, providerMeta } from './cover-options.js'
 import { buildCoverPromptRequest } from './cover-prompt.js'
@@ -88,7 +90,7 @@ const HELP_TEXT = `wechat-studio v${VERSION} — 微信公众号成稿台 CLI（
   check <file.md|->              零成本发布防踩坑体检（媒体/占位/标题/商单外链/文字墙/合规词）
   layout <file.md|->             将 Markdown 排成公众号 HTML 页面
   svg-card <kind>                渲染单张公众号 SMIL 动画 SVG 卡片
-  detect <file.md|->             调用朱雀文本检测并定位标红段落
+  detect <file.md|->             AI 味文本检测并定位标红段（--provider zhuque|local，local 离线免 Key）
   cover [file.md|-]              生成 2.35:1 公众号封面（支持 --prompt-only / --prompt-file）
   draft <push|verify>            校验公众号凭证或将排版后的文章推送到草稿箱
   settings <get|set>             查看或更新工作区配置（作者/标语/默认排版/体检词/凭证）
@@ -132,6 +134,7 @@ const SUB_HELP = {
 
   detect: `用法: wechat-studio detect <file.md|-> [options]
 选项:
+  --provider <p>     检测提供方（zhuque | local，默认 zhuque；local 为离线本地检测，无需 Key）
   --key <key>        朱雀 API Key（默认读环境变量或工作区设置）
   --endpoint <url>   自定义 EdgeOne 网关地址（仅支持 https://）
   --data-dir <path>  指定工作区目录
@@ -653,21 +656,45 @@ async function handleDetect(argv, io, secrets) {
   const { values, positionals } = parseSubcommandArgs(argv, {
     key: { type: 'string' },
     endpoint: { type: 'string' },
+    provider: { type: 'string' },
   })
   if (values.help) return emitSuccess(io, values.json, { help: SUB_HELP.detect }, SUB_HELP.detect)
-  const usage = '用法：wechat-studio detect <file.md|-> [--key <key>] [--endpoint <url>]'
+  const usage = '用法：wechat-studio detect <file.md|-> [--provider zhuque|local] [--key <key>] [--endpoint <url>]'
   assertPositionals(positionals, 1, usage)
   const file = positionals[0]
   if (!file) throw new UsageError(usage)
   const dataDir = resolveDataDir(values, io.env)
   const [markdown, settings] = await Promise.all([readTextFile(file, 'Markdown 文件', io), readSettings(dataDir)])
+  const provider = values.provider ?? 'zhuque'
+  if (provider !== 'zhuque' && provider !== 'local') {
+    throw new UsageError(`不支持的检测提供方：${provider}（可选：zhuque、local）`)
+  }
   const key = String(values.key ?? io.env[ENV_ZHUQUE_KEY] ?? settings.zhuqueKey ?? '').trim()
   if (key) secrets.push(key)
-  if (!key) throw new UsageError(`缺少朱雀 API Key，请通过 --key、环境变量 ${ENV_ZHUQUE_KEY} 或工作区设置配置。`)
   const endpoint = String(values.endpoint ?? settings.zhuqueEndpoint ?? DEFAULT_ENDPOINT).trim() || DEFAULT_ENDPOINT
   const article = createArticle({ markdown })
   const text = await detectionText(markdown, settings.fixedLines)
   const metrics = analyzeSyntaxMetrics(text)
+  if (provider === 'local') {
+    const found = await runLocalCheck(article, { overrideDir: join(dataDir, 'skills'), configured: settings.detectScript })
+    markBlocks(article, { segments: found.segments, summary: found.summary }, 'local')
+    const flagged = article.blocks
+      .map((block, index) => ({ block: index + 1, status: block.check?.status, level: block.check?.level, score: block.check?.score ?? null, rules: block.check?.rules ?? [] }))
+      .filter(row => row.status === 'flag')
+    const payload = {
+      provider: 'local',
+      script: found.script,
+      scriptOrigin: found.origin,
+      summary: found.summary,
+      flagged,
+      flaggedBlocks: flagged.length,
+      totalBlocks: article.blocks.length,
+      metrics,
+    }
+    const human = `本地检测完成：标红 ${flagged.length} 段（A 级命中 ${found.summary.aHits} 处 / B 级 ${found.summary.bHits} 处）`
+    return emitSuccess(io, values.json, payload, human)
+  }
+  if (!key) throw new UsageError(`缺少朱雀 API Key，请通过 --key、环境变量 ${ENV_ZHUQUE_KEY} 或工作区设置配置。`)
   const result = await detect(text, { key, endpoint, fetchImpl: io.fetchImpl })
   const mapped = mapSegments(article, result.segments)
   const flaggedSegments = result.segments
