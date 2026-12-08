@@ -990,6 +990,9 @@ test('OpenAI（GPT Image）：选项约束、Base URL 规范化、文生图、�
   await assert.rejects(generateOpenAICover('p', baseOpts, errReply(403, { error: { message: 'Your organization must be verified to use the model.' } })), /组织验证/)
   await assert.rejects(generateOpenAICover('p', baseOpts, errReply(403, { error: { message: 'Access denied' } })), /无权调用该模型/)
   await assert.rejects(generateOpenAICover('p', baseOpts, errReply(404, { error: { code: 'model_not_found', message: 'No such model' } })), /不存在|暂不可用/)
+  // 自建网关缺路由（如 images/edits 未实现）返回 404 + 普通 error 字符串：按网关缺路由提示，并带出端点
+  await assert.rejects(generateOpenAICover('p', baseOpts, errReply(404, { error: 'not found' })), /网关返回 404.*images\/generations/)
+  await assert.rejects(generateOpenAICover('p', baseOpts, errReply(404, {})), /网关返回 404/)
   await assert.rejects(generateOpenAICover('p', baseOpts, errReply(429, { error: { code: 'insufficient_quota', message: 'Quota' } })), /余额或配额不足/)
   await assert.rejects(generateOpenAICover('p', baseOpts, errReply(429, { error: { code: 'rate_limit_exceeded', message: 'Slow down' } })), /速率限制/)
   await assert.rejects(generateOpenAICover('p', baseOpts, errReply(400, { error: { code: 'moderation_blocked', message: 'Blocked' } })), /内容安全审核/)

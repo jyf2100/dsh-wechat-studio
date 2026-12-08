@@ -350,7 +350,7 @@ function openaiRequestId(body, res, apiKey) {
   ].map(value => providerDetail(value, 120, apiKey)).find(Boolean) ?? ''
 }
 
-function openaiErrorMessage({ status, body, model, requestId, apiKey, subject = '封面' }) {
+function openaiErrorMessage({ status, body, model, requestId, apiKey, subject = '封面', endpoint = '' }) {
   const code = providerDetail(body?.error?.code, 120, apiKey)
   const type = providerDetail(body?.error?.type, 120, apiKey)
   const message = providerDetail(body?.error?.message, 400, apiKey)
@@ -365,6 +365,11 @@ function openaiErrorMessage({ status, body, model, requestId, apiKey, subject = 
     return 'OpenAI 鉴权失败或无权调用该模型，请检查密钥与组织权限。' + requestSuffix
   }
   if (status === 404 || code === 'model_not_found') {
+    // 自建网关缺 images/edits 这类路由时同样返回 404，且往往只带一个普通 error 字符串：
+    // 没有错误码和错误信息时按「网关缺路由」提示，避免被误读成模型不存在
+    if (!code && !message) {
+      return `网关返回 404，这个接口不存在：${endpoint}。网关可能没有实现该生图/改图路由（images/generations、images/edits）；可改用不带参考图的生成，或在网关侧补齐该路由。` + requestSuffix
+    }
     return `OpenAI 模型 ${model} 不存在或当前账号暂不可用，请切换其他模型。` + requestSuffix
   }
   if (code === 'insufficient_quota' || code === 'billing_hard_limit_reached') {
@@ -465,7 +470,7 @@ export async function generateOpenAICover(
   if (!res.ok) {
     const body = await res.json().catch(() => null)
     const requestId = openaiRequestId(body, res, apiKey)
-    throw new Error(openaiErrorMessage({ status: res.status, body, model, requestId, apiKey, subject }))
+    throw new Error(openaiErrorMessage({ status: res.status, body, model, requestId, apiKey, subject, endpoint }))
   }
   const body = await res.json().catch(() => null)
   const requestId = openaiRequestId(body, res, apiKey)
