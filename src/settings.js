@@ -140,7 +140,9 @@ function normalizeSettings(raw) {
       if (typeof saved.geminiBaseUrl !== 'string' || !saved.geminiBaseUrl.trim()) return ''
       try { return normalizeGeminiBaseUrl(saved.geminiBaseUrl) } catch { return '' }
     })(),
-    openaiModel: modelsFor('openai').find(model => model.id === saved.openaiModel)?.id ?? modelsFor('openai')[0].id,
+    // openai 提供方常接自建网关（ComfyUI 代理等），模型名放行任意非空字符串
+    openaiModel: (typeof saved.openaiModel === 'string' && saved.openaiModel.trim())
+      ? saved.openaiModel.trim().slice(0, 200) : modelsFor('openai')[0].id,
     openaiKey: typeof saved.openaiKey === 'string' ? saved.openaiKey : '',
     openaiBaseUrl: (() => {
       if (typeof saved.openaiBaseUrl !== 'string' || !saved.openaiBaseUrl.trim()) return ''
@@ -279,10 +281,11 @@ export async function updateSettings(root, body) {
     next.geminiBaseUrl = body.geminiBaseUrl.trim() ? normalizeGeminiBaseUrl(body.geminiBaseUrl) : ''
   }
   if (body.openaiModel !== undefined) {
-    if (!modelsFor('openai').some(model => model.id === body.openaiModel)) {
-      throw Object.assign(new Error('请选择支持的 OpenAI 封面模型。'), { status: 400 })
+    const customModel = typeof body.openaiModel === 'string' ? body.openaiModel.trim().slice(0, 200) : ''
+    if (!customModel) {
+      throw Object.assign(new Error('OpenAI 模型名不能为空。'), { status: 400 })
     }
-    next.openaiModel = body.openaiModel
+    next.openaiModel = customModel
   }
   if (typeof body.openaiKey === 'string') next.openaiKey = body.openaiKey.trim().slice(0, 400)
   if (typeof body.openaiBaseUrl === 'string') {

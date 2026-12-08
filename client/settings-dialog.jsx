@@ -1115,6 +1115,17 @@ export function SettingsDialog({ onOpenPlugin }) {
                     </div>
                   </div>
 
+                  <label className="ws-st-field">
+                    <span className="ws-st-label">
+                      <span>自定义模型名（直填，优先于上方列表）</span>
+                    </span>
+                    <input
+                      value={currentCoverModel || ''}
+                      placeholder="如 sd3.5 / flux.1-dev / my-comfy-workflow"
+                      onChange={event => setCoverModels(prev => ({ ...prev, [providerValue]: event.target.value }))}
+                    />
+                  </label>
+
                   <div className="ws-st-section">
                     <label className="ws-st-field">
                       <span className="ws-st-label">

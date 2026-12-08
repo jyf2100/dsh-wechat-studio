@@ -180,8 +180,8 @@ export function normalizeGeminiBaseUrl(value) {
   if (typeof value !== 'string' || !value.trim()) return GEMINI_DEFAULT_BASE_URL
   const trimmed = value.trim().slice(0, 500)
   const parsed = URL.canParse(trimmed) ? new URL(trimmed) : null
-  if (!parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
-    throw Object.assign(new Error('Google Gemini API 地址需要是不带账号密码的 https:// 地址。'), { status: 400 })
+  if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw Object.assign(new Error('Google Gemini API 地址需要是不带账号密码的 http(s):// 地址。'), { status: 400 })
   }
   let pathname = parsed.pathname.replace(/\/+$/, '')
   pathname = pathname.replace(/\/v1beta$/i, '').replace(/\/+$/, '')
@@ -333,8 +333,8 @@ export function normalizeOpenAIBaseUrl(value) {
   if (typeof value !== 'string' || !value.trim()) return OPENAI_DEFAULT_BASE_URL
   const trimmed = value.trim().slice(0, 500)
   const parsed = URL.canParse(trimmed) ? new URL(trimmed) : null
-  if (!parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
-    throw Object.assign(new Error('OpenAI API 地址需要是不带账号密码的 https:// 地址。'), { status: 400 })
+  if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw Object.assign(new Error('OpenAI API 地址需要是不带账号密码的 http(s):// 地址。'), { status: 400 })
   }
   let pathname = parsed.pathname.replace(/\/+$/, '')
   pathname = pathname.replace(/\/images\/(?:generations|edits)$/i, '').replace(/\/+$/, '')
