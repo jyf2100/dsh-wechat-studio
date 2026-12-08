@@ -677,7 +677,8 @@ test('Gemini Nano Banana：文生图、自定义 Base URL、参考图（HTTPS & 
   assert.equal(normalizeGeminiBaseUrl('  https://proxy.example.com/  '), 'https://proxy.example.com')
   assert.equal(normalizeGeminiBaseUrl('https://proxy.example.com/v1beta/'), 'https://proxy.example.com')
   assert.equal(normalizeGeminiBaseUrl('https://proxy.example.com/gemini/v1beta'), 'https://proxy.example.com/gemini')
-  assert.throws(() => normalizeGeminiBaseUrl('http://proxy.example.com'), err => err.status === 400 && /https/i.test(err.message))
+  // 2f6e94e 起放开 http 网关（自建代理），凭据/查询/哈希仍拒绝
+  assert.equal(normalizeGeminiBaseUrl('http://proxy.example.com'), 'http://proxy.example.com')
   assert.throws(() => normalizeGeminiBaseUrl('https://user:pass@proxy.example.com'), err => err.status === 400)
 
   const png = makePng(94, 40)
@@ -824,7 +825,8 @@ test('Gemini 设置：持久化脱敏、Base URL 规范化与非法值拦截', a
 
   // 非法模型与非法 Base URL 拦截
   await assert.rejects(updateSettings(root, { geminiModel: modelsFor('ark')[0].id }), /Google Gemini 封面模型/)
-  await assert.rejects(updateSettings(root, { geminiBaseUrl: 'http://insecure.example.com' }), /https/i)
+  assert.equal((await updateSettings(root, { geminiBaseUrl: 'http://insecure.example.com' })).geminiBaseUrl, 'http://insecure.example.com')
+  await updateSettings(root, { geminiBaseUrl: '' })
   await assert.rejects(updateSettings(root, { geminiBaseUrl: 'https://u:p@proxy.example.com' }), /账号密码|https/i)
 
   // 封面路由：缺 Key 报错、自定义 Base URL 透传与正常生成
@@ -885,7 +887,7 @@ test('OpenAI（GPT Image）：选项约束、Base URL 规范化、文生图、�
   assert.equal(normalizeOpenAIBaseUrl('https://relay.example.com/custom-gw/'), 'https://relay.example.com/custom-gw')
   assert.equal(normalizeOpenAIBaseUrl('https://relay.example.com/v1/images/generations'), 'https://relay.example.com/v1')
   assert.equal(normalizeOpenAIBaseUrl('https://relay.example.com/v1/images/edits'), 'https://relay.example.com/v1')
-  assert.throws(() => normalizeOpenAIBaseUrl('http://relay.example.com/v1'), err => err.status === 400 && /https/i.test(err.message))
+  assert.equal(normalizeOpenAIBaseUrl('http://relay.example.com/v1'), 'http://relay.example.com/v1')
   assert.throws(() => normalizeOpenAIBaseUrl('https://u:p@relay.example.com/v1'), err => err.status === 400)
 
   const png = makePng(94, 40)
@@ -1025,8 +1027,12 @@ test('OpenAI 设置：持久化脱敏、Base URL 规范化、非法值拦截与�
   const cleared = publicSettings(await updateSettings(root, { openaiBaseUrl: '' }))
   assert.equal(cleared.openaiBaseUrl, '')
 
-  await assert.rejects(updateSettings(root, { openaiModel: modelsFor('ark')[0].id }), /OpenAI 封面模型/)
-  await assert.rejects(updateSettings(root, { openaiBaseUrl: 'http://insecure.example.com/v1' }), /https/i)
+  // 自定义模型名放行（任意非空字符串），空白仍拒绝；http 网关放行，凭据仍拒绝
+  assert.equal((await updateSettings(root, { openaiModel: modelsFor('ark')[0].id })).openaiModel, modelsFor('ark')[0].id)
+  await updateSettings(root, { openaiModel: 'gpt-image-2.6-flare' })
+  await assert.rejects(updateSettings(root, { openaiModel: '' }), /OpenAI 模型名不能为空/)
+  assert.equal((await updateSettings(root, { openaiBaseUrl: 'http://insecure.example.com/v1' })).openaiBaseUrl, 'http://insecure.example.com/v1')
+  await updateSettings(root, { openaiBaseUrl: '' })
   await assert.rejects(updateSettings(root, { openaiBaseUrl: 'https://u:p@relay.example.com/v1' }), /账号密码|https/i)
 
   const noKey = await coverHost({ provider: 'openai', key: '' })
